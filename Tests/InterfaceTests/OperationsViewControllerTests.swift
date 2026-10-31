@@ -241,9 +241,7 @@ private func cycleStarts(of bar: NSProgressIndicator) -> [CFTimeInterval] {
 /// is never shown, so each flush commits the animations as a shown one would.
 @MainActor @Test func movingBarsStartedApartShareOneCycle() throws {
     let fixture = Fixture()
-    let window = NSWindow(
-        contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.borderless],
-        backing: .buffered, defer: false)
+    let window = testWindow(size: NSSize(width: 400, height: 300), deferred: false)
     window.contentView = fixture.controller.view
 
     fixture.controller.show([snapshot(1, .preparing)])
@@ -353,8 +351,9 @@ private func cycleStarts(of bar: NSProgressIndicator) -> [CFTimeInterval] {
 
     fixture.controller.show([snapshot(1, .done)])
     fixture.controller.show([])
+    // The finish cancelled the wait, so no advance can end it.
+    #expect(fixture.clock.waitingSleeps == 0)
     fixture.clock.advance(by: .seconds(2))
-    try? await Task.sleep(for: .milliseconds(20))
 
     #expect(fixture.log.attention == 0)
 }
@@ -365,7 +364,8 @@ private func cycleStarts(of bar: NSProgressIndicator) -> [CFTimeInterval] {
     await settle { fixture.clock.waitingSleeps == 1 }
 
     fixture.clock.advance(by: .milliseconds(999))
-    try? await Task.sleep(for: .milliseconds(20))
+    // The wait goes on, so the panel can't be asked for before the next advance.
+    #expect(fixture.clock.waitingSleeps == 1)
     #expect(fixture.log.attention == 0)
     fixture.clock.advance(by: .milliseconds(1))
 
@@ -559,8 +559,9 @@ private let bigTotal = TreeSizeWalker.Total(bytes: 6_000_000_000, files: 700, is
     ])
     fixture.controller.show([snapshot(1, .done)])
     fixture.controller.show([])
+    // The finish cancelled the wait, so no advance can end it.
+    #expect(fixture.clock.waitingSleeps == 0)
     fixture.clock.advance(by: .seconds(2))
-    try? await Task.sleep(for: .milliseconds(20))
 
     #expect(fixture.log.attention == 0)
 }
@@ -575,7 +576,7 @@ private let bigTotal = TreeSizeWalker.Total(bytes: 6_000_000_000, files: 700, is
     // The user closes the panel; the operation goes on ticking.
     fixture.controller.show([snapshot(1, .running)])
     fixture.clock.advance(by: .seconds(1))
-    try? await Task.sleep(for: .milliseconds(20))
+    try await waitOutQuietPeriod()
     #expect(fixture.clock.waitingSleeps == 0)
     #expect(fixture.log.attention == 1)
 
@@ -595,12 +596,13 @@ private let bigTotal = TreeSizeWalker.Total(bytes: 6_000_000_000, files: 700, is
         snapshot(1, .running, copied: CopyProgress(bytes: 10_000_000, files: 1), total: bigTotal)
     ])
     #expect(fixture.log.attention == 1)
+    // The ask cancelled the one-second wait, so no advance can end it.
+    #expect(fixture.clock.waitingSleeps == 0)
 
     fixture.clock.advance(by: .seconds(1))
     fixture.controller.show([
         snapshot(1, .running, copied: CopyProgress(bytes: 20_000_000, files: 2), total: bigTotal)
     ])
-    try? await Task.sleep(for: .milliseconds(20))
     #expect(fixture.log.attention == 1)
 }
 

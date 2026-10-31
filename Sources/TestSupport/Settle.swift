@@ -11,6 +11,11 @@ public let patience: TimeInterval = 60
 /// can show; anything that must happen is waited for with `settle` or `poll`.
 public let quietPeriod: Duration = .milliseconds(300)
 
+/// Waits `quietPeriod`, before a check that something didn't happen.
+public func waitOutQuietPeriod() async throws {
+    try await Task.sleep(for: quietPeriod)
+}
+
 /// Services the main queue until `condition` holds; fails the test after `patience`.
 ///
 /// The location parameters are literals rather than `#_sourceLocation`, a Testing macro that a

@@ -53,7 +53,7 @@ private struct Fixture {
             pane: pane, iconCache: TypeIconCache { _ in NSImage() }, formatter: .init(),
             tableView: table, monitorsFolders: monitors,
             status: PaneStatusView(clock: clock))
-        controller.view.frame = NSRect(x: 0, y: 0, width: 800, height: 400)
+        controller.view.frame = testListFrame
     }
 
     static let folders = [
@@ -225,7 +225,7 @@ private func downKey(isARepeat: Bool) throws -> NSEvent {
     let controller = PaneViewController(
         pane: pane, iconCache: TypeIconCache { _ in NSImage() }, formatter: .init(),
         tableView: ListingTableView(), monitorsFolders: false)
-    controller.view.frame = NSRect(x: 0, y: 0, width: 800, height: 400)
+    controller.view.frame = testListFrame
 
     clock.advance(by: LoadTimeouts.giveUp)
     await settle {
@@ -321,7 +321,7 @@ private final class MainThreadRecord: @unchecked Sendable {
         pane: pane, iconCache: TypeIconCache { _ in NSImage() }, formatter: .init(),
         tableView: ListingTableView(), monitorsFolders: false,
         status: PaneStatusView(clock: clock))
-    controller.view.frame = NSRect(x: 0, y: 0, width: 800, height: 400)
+    controller.view.frame = testListFrame
     let note = controller.status.note
 
     // The read has started, so the volume and mount table reads before it are done.
@@ -925,7 +925,7 @@ private func columnsWithPreview() async throws -> (
 /// first responder, loaded.
 @MainActor
 private final class WindowFixture {
-    let window = testWindow(size: NSSize(width: 800, height: 400))
+    let window = testWindow(size: testListSize)
     let fixture: Fixture
 
     init(folders: [String: [DirectoryEntry]] = Fixture.folders) async {

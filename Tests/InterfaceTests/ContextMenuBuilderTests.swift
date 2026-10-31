@@ -24,7 +24,7 @@ private func ids(_ items: [ContextMenuBuilder.Item]) -> [CommandID] {
 /// row. The window is never ordered in.
 @MainActor
 private struct ListWindow {
-    let window = testWindow(size: NSSize(width: 800, height: 400))
+    let window = testWindow(size: testListSize)
     let list: ListingViewController
 
     init(showing entries: [DirectoryEntry]) async throws {

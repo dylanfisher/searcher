@@ -22,7 +22,7 @@ private final class RecordingPanel: PreviewPanel {
 /// closing and beeps are only counted.
 @MainActor
 private final class Fixture {
-    let window = testWindow(size: NSSize(width: 800, height: 400))
+    let window = testWindow(size: testListSize)
     let pane: Pane
     let actions = StubSystemActions()
     let controller: PaneViewController
@@ -46,7 +46,7 @@ private final class Fixture {
         controller = PaneViewController(
             pane: pane, iconCache: TypeIconCache { _ in NSImage() }, formatter: .init(),
             tableView: ListingTableView(), monitorsFolders: false)
-        controller.view.frame = NSRect(x: 0, y: 0, width: 800, height: 400)
+        controller.view.frame = testListFrame
         window.isReleasedWhenClosed = false
         window.contentView?.addSubview(controller.view)
         window.makeFirstResponder(table)

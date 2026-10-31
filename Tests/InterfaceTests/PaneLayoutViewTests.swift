@@ -22,10 +22,7 @@ private struct TwoPanes {
         try splitPane(&layout, axis, in: Rect(CGRect(origin: .zero, size: size)))
         view = makeView(layout, paneViews(for: layout))
         view.frame = NSRect(origin: .zero, size: size)
-        window = NSWindow(
-            contentRect: view.frame, styleMask: [.titled, .resizable], backing: .buffered,
-            defer: true)
-        window.isReleasedWhenClosed = false
+        window = testWindow(size: size)
         window.contentView = view
     }
 

@@ -1391,13 +1391,13 @@ private func configuredSettings(
     try Data(#"{"appearance": "dark"}"#.utf8).write(to: file, options: .atomic)
     watch.change()
     await settle {
-        fixture.window.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        fixture.window.effectiveAppearance.isDark
     }
 
     try Data(#"{"appearance": "light"}"#.utf8).write(to: file, options: .atomic)
     watch.change()
     await settle {
-        fixture.window.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .aqua
+        !fixture.window.effectiveAppearance.isDark
             && fixture.window.appearance?.name == .aqua
     }
 }

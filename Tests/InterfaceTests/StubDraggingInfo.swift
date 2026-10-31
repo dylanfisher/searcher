@@ -10,8 +10,12 @@ final class StubDraggingInfo: NSObject, @preconcurrency NSDraggingInfo {
     let draggingSource: Any?
     private(set) var resets = 0
 
+    /// The mask AppKit gives a destination when no key is held, from a source that allows every
+    /// operation, as Finder and the list do.
+    nonisolated static let noKeys: NSDragOperation = [.copy, .move, .generic, .link]
+
     init(
-        pasteboard: NSPasteboard, mask: NSDragOperation = [.copy, .move, .generic, .link],
+        pasteboard: NSPasteboard, mask: NSDragOperation = noKeys,
         source: Any? = nil
     ) {
         draggingPasteboard = pasteboard

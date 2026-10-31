@@ -614,7 +614,7 @@ extension Fixture {
     let columnsView = fixture.controller.columnsView
     let end = clip.bounds.maxX
 
-    drag(try #require(fixture.controller.grip(forColumnAt: 2)), by: -100)
+    try drag(try #require(fixture.controller.grip(forColumnAt: 2)), by: -100)
 
     #expect(columnsView.frame.width == end)
     #expect(clip.bounds.maxX == end)
@@ -791,7 +791,7 @@ extension Fixture {
 @MainActor @Test func makingAColumnsTableFirstResponderFocusesItsColumn() async throws {
     let fixture = await Fixture()
     await fixture.openThreeColumns()
-    let window = testWindow(size: NSSize(width: 800, height: 400))
+    let window = testWindow(size: testListSize)
     window.contentView?.addSubview(fixture.controller.view)
 
     #expect(window.makeFirstResponder(fixture.tables[2]))
@@ -832,7 +832,7 @@ extension Fixture {
 @MainActor @Test func aRealPressInAnotherColumnSelectsItsRowWhileTheButtonIsDown() async throws {
     let fixture = await Fixture()
     await fixture.select("docs", inColumn: 0)
-    let window = testWindow(size: NSSize(width: 800, height: 400))
+    let window = testWindow(size: testListSize)
     window.contentView?.addSubview(fixture.controller.view)
     window.contentView?.layoutSubtreeIfNeeded()
     SecondDisplay.orderFront(window)
@@ -930,7 +930,7 @@ private struct LoadingThirdColumn {
             clock: clock)
         controller.startMonitor = { _ in }
         pane.onChange = { [weak controller] in controller?.paneDidChange() }
-        controller.view.frame = NSRect(x: 0, y: 0, width: 800, height: 400)
+        controller.view.frame = testListFrame
         self.controller = controller
         let trail = try #require(pane.columnTrail)
         self.trail = trail
@@ -951,8 +951,9 @@ private struct LoadingThirdColumn {
     let spinners = try fixture.spinners()
     #expect(spinners.allSatisfy { $0.isHidden })
 
-    // Real time passing doesn't show a spinner; only the injected clock does.
-    try await Task.sleep(for: .milliseconds(300))
+    // Real time passing doesn't show a spinner; only the injected clock does. The wait is
+    // past the spinner's own delay, not the quiet period, since that delay is what it tests.
+    try await Task.sleep(for: LoadTimeouts.spinnerDelay * 2)
     #expect(spinners.allSatisfy { $0.isHidden })
 
     fixture.clock.advance(by: LoadTimeouts.spinnerDelay)
@@ -1099,7 +1100,7 @@ private func fieldsBottom(_ view: ColumnPreviewView) throws -> Double {
     #expect(view.iconView.shadow == nil)
     #expect(view.iconView.layer?.shadowOpacity == 0)
     for offset in [0.0, 37, 123] {
-        if offset > 0 { drag(grip, by: offset) }
+        if offset > 0 { try drag(grip, by: offset) }
         fixture.controller.view.layoutSubtreeIfNeeded()
         let image = view.iconView.convert(view.iconView.bounds, to: document)
         let rows = view.rows[0].convert(view.rows[0].bounds, to: document)
@@ -1161,7 +1162,7 @@ private func fieldsBottom(_ view: ColumnPreviewView) throws -> Double {
         shown.append(fixture.trail.shownPreview?.thumbnail)
     }
 
-    drag(try #require(fixture.controller.previewGrip), by: 300)
+    try drag(try #require(fixture.controller.previewGrip), by: 300)
 
     #expect(await maker.waitForCalls(before + 1))
     #expect(sides() == [384, ColumnPreview.largestImageSide])
@@ -2037,7 +2038,7 @@ private func aligned(_ view: NSView, in ancestor: NSView) -> NSRect {
     }
 
     let grip = try #require(fixture.controller.previewGrip)
-    drag(grip, by: Settings.columnWidths.upperBound - Settings.defaultColumnWidth)
+    try drag(grip, by: Settings.columnWidths.upperBound - Settings.defaultColumnWidth)
     fixture.controller.view.layoutSubtreeIfNeeded()
 
     #expect(view.dateStyle == .full)
@@ -2147,7 +2148,7 @@ private struct StateColumns {
             clock: clock)
         controller.startMonitor = { _ in }
         pane.onChange = { [weak controller] in controller?.paneDidChange() }
-        controller.view.frame = NSRect(x: 0, y: 0, width: 800, height: 400)
+        controller.view.frame = testListFrame
         self.controller = controller
         let trail = try #require(pane.columnTrail)
         self.trail = trail
@@ -2313,17 +2314,17 @@ private let gripDrags: [[Double]] = [[-30.37, -60.81, -90.13], [-60.4, -20.77, 4
 
     for moves in gripDrags {
         let pressX = grip.frame.midX
-        grip.mouseDown(with: gripEvent(.leftMouseDown, x: 100))
+        try grip.mouseDown(with: gripEvent(.leftMouseDown, x: 100))
         for move in moves {
-            grip.mouseDragged(with: gripEvent(.leftMouseDragged, x: 100 + move))
+            try grip.mouseDragged(with: gripEvent(.leftMouseDragged, x: 100 + move))
             #expect(clip.bounds.origin.x == start, "\(move)")
             #expect(column.frame.minX == left)
             #expect(abs(grip.frame.midX - (pressX + move)) <= 0.5, "\(move)")
         }
-        grip.mouseUp(with: gripEvent(.leftMouseUp, x: 100 + moves.last!))
+        try grip.mouseUp(with: gripEvent(.leftMouseUp, x: 100 + moves.last!))
     }
     // The drags left the column 50 points narrower.
-    drag(grip, by: 50)
+    try drag(grip, by: 50)
 
     #expect(clip.bounds.origin.x == start)
     #expect(grip.frame.midX == gripX)
@@ -2350,9 +2351,9 @@ private let gripDrags: [[Double]] = [[-30.37, -60.81, -90.13], [-60.4, -20.77, 4
 
     for (index, moves) in zip([1, 2, 1, 2], gripDrags + gripDrags) {
         let grip = try #require(fixture.controller.grip(forColumnAt: index))
-        grip.mouseDown(with: gripEvent(.leftMouseDown, x: 100))
+        try grip.mouseDown(with: gripEvent(.leftMouseDown, x: 100))
         for move in moves {
-            grip.mouseDragged(with: gripEvent(.leftMouseDragged, x: 100 + move))
+            try grip.mouseDragged(with: gripEvent(.leftMouseDragged, x: 100 + move))
             window.contentView?.layoutSubtreeIfNeeded()
             window.displayIfNeeded()
             for controller in fixture.controller.columnControllers {
@@ -2369,7 +2370,7 @@ private let gripDrags: [[Double]] = [[-30.37, -60.81, -90.13], [-60.4, -20.77, 4
                 }
             }
         }
-        grip.mouseUp(with: gripEvent(.leftMouseUp, x: 100 + moves.last!))
+        try grip.mouseUp(with: gripEvent(.leftMouseUp, x: 100 + moves.last!))
     }
 }
 
@@ -2380,7 +2381,7 @@ private let gripDrags: [[Double]] = [[-30.37, -60.81, -90.13], [-60.4, -20.77, 4
     await fixture.openThreeColumns()
     let grip = try #require(fixture.controller.grip(forColumnAt: 1))
 
-    drag(grip, by: 60)
+    try drag(grip, by: 60)
 
     let standard = Settings.defaultColumnWidth
     let wide = standard + 60
@@ -2405,7 +2406,7 @@ private let gripDrags: [[Double]] = [[-30.37, -60.81, -90.13], [-60.4, -20.77, 4
     await fixture.select("one.flac", inColumn: 2)
     let preview = try #require(fixture.controller.previewView)
 
-    drag(try #require(fixture.controller.grip(forColumnAt: 0)), by: -45, option: true)
+    try drag(try #require(fixture.controller.grip(forColumnAt: 0)), by: -45, option: true)
 
     let narrow = Settings.defaultColumnWidth - 45
     #expect(columnWidths(fixture) == [narrow, narrow, narrow])
@@ -2425,9 +2426,9 @@ private let gripDrags: [[Double]] = [[-30.37, -60.81, -90.13], [-60.4, -20.77, 4
     let fixture = await Fixture(settings: settings)
     await fixture.openThreeColumns()
     let grip = try #require(fixture.controller.grip(forColumnAt: 1))
-    drag(grip, by: 30)
+    try drag(grip, by: 30)
 
-    drag(grip, by: 0, option: true)
+    try drag(grip, by: 0, option: true)
 
     let standard = Settings.defaultColumnWidth
     #expect(columnWidths(fixture) == [standard, standard + 30, standard])
@@ -2439,10 +2440,10 @@ private let gripDrags: [[Double]] = [[-30.37, -60.81, -90.13], [-60.4, -20.77, 4
     await fixture.openThreeColumns()
     let grip = try #require(fixture.controller.grip(forColumnAt: 0))
 
-    drag(grip, by: -1000)
+    try drag(grip, by: -1000)
     #expect(columnWidths(fixture)[0] == Settings.columnWidths.lowerBound)
 
-    drag(grip, by: 5000)
+    try drag(grip, by: 5000)
     #expect(columnWidths(fixture)[0] == Settings.columnWidths.upperBound)
     try expectPacked(fixture)
 }
@@ -2453,7 +2454,7 @@ private let gripDrags: [[Double]] = [[-30.37, -60.81, -90.13], [-60.4, -20.77, 4
     let preview = try #require(fixture.controller.previewView)
     let grip = try #require(fixture.controller.previewGrip)
 
-    drag(grip, by: 80)
+    try drag(grip, by: 80)
 
     #expect(Double(preview.frame.width) == Settings.defaultColumnWidth + 80)
     #expect(columnWidths(fixture) == [Settings.defaultColumnWidth])
@@ -2478,7 +2479,7 @@ private let gripDrags: [[Double]] = [[-30.37, -60.81, -90.13], [-60.4, -20.77, 4
     #expect(
         line.frame == NSRect(x: preview.frame.maxX, y: 0, width: 1, height: preview.frame.height))
     #expect(grip.frame.midX == line.frame.midX)
-    drag(grip, by: 40)
+    try drag(grip, by: 40)
     #expect(line.frame.minX == preview.frame.maxX)
 
     await fixture.select("docs", inColumn: 0)
@@ -2495,11 +2496,11 @@ private let gripDrags: [[Double]] = [[-30.37, -60.81, -90.13], [-60.4, -20.77, 4
     let minimum = Settings.previewWidths.lowerBound
     #expect(minimum > Settings.columnWidths.lowerBound)
 
-    drag(try #require(fixture.controller.previewGrip), by: -1000)
+    try drag(try #require(fixture.controller.previewGrip), by: -1000)
     #expect(Double(preview.frame.width) == minimum)
     #expect(fixture.pane.previewWidth == minimum)
 
-    drag(try #require(fixture.controller.grip(forColumnAt: 0)), by: -1000, option: true)
+    try drag(try #require(fixture.controller.grip(forColumnAt: 0)), by: -1000, option: true)
     #expect(columnWidths(fixture) == [Settings.columnWidths.lowerBound])
     #expect(Double(preview.frame.width) == minimum)
     #expect(preview.frame.minX == fixture.controller.columnControllers[0].view.frame.maxX + 1)
@@ -2515,7 +2516,7 @@ private let gripDrags: [[Double]] = [[-30.37, -60.81, -90.13], [-60.4, -20.77, 4
     await fixture.select("a.txt", inColumn: 0)
     // On the second display: a field takes the keys through the field editor only in a window
     // that is shown.
-    let window = testWindow(size: NSSize(width: 800, height: 400))
+    let window = testWindow(size: testListSize)
     defer { window.orderOut(nil) }
     window.contentView = fixture.controller.view
     SecondDisplay.orderFront(window)
@@ -2589,7 +2590,7 @@ private let gripDrags: [[Double]] = [[-30.37, -60.81, -90.13], [-60.4, -20.77, 4
     await fixture.select("a.txt", inColumn: 0)
     let view = try #require(fixture.controller.previewView)
     await settle { !view.tagPills.isHidden }
-    drag(try #require(fixture.controller.previewGrip), by: -1000)
+    try drag(try #require(fixture.controller.previewGrip), by: -1000)
     view.modifiedField.stringValue = "Wednesday, September 30, 2026 at 12:50 PM"
     fixture.controller.view.layoutSubtreeIfNeeded()
 
@@ -2651,7 +2652,7 @@ private func nameRoom(_ name: String, in table: NSTableView) throws -> (
     await fixture.select("docs", inColumn: 0)
     await fixture.select(wideName, inColumn: 1)
 
-    doubleClick(try #require(fixture.controller.grip(forColumnAt: 1)))
+    try doubleClick(try #require(fixture.controller.grip(forColumnAt: 1)))
     await fixture.controller.fitting?.value
     fixture.controller.view.layoutSubtreeIfNeeded()
 
@@ -2666,7 +2667,7 @@ private func nameRoom(_ name: String, in table: NSTableView) throws -> (
     #expect(settings.columnWidth == Settings.defaultColumnWidth)
 
     // A column of short names shrinks to the minimum.
-    doubleClick(try #require(fixture.controller.grip(forColumnAt: 2)))
+    try doubleClick(try #require(fixture.controller.grip(forColumnAt: 2)))
     await fixture.controller.fitting?.value
     #expect(columnWidths(fixture)[2] == Settings.columnWidths.lowerBound)
 }
@@ -2676,7 +2677,7 @@ private func nameRoom(_ name: String, in table: NSTableView) throws -> (
     await fixture.select("docs", inColumn: 0)
     await fixture.select("endless", inColumn: 1)
 
-    doubleClick(try #require(fixture.controller.grip(forColumnAt: 2)))
+    try doubleClick(try #require(fixture.controller.grip(forColumnAt: 2)))
     await fixture.controller.fitting?.value
 
     #expect(columnWidths(fixture)[2] == ColumnViewController.fitWidthCap)
@@ -2689,7 +2690,7 @@ private func nameRoom(_ name: String, in table: NSTableView) throws -> (
     await fixture.select("docs", inColumn: 0)
     await fixture.select(wideName, inColumn: 1)
     await fixture.select("o.txt", inColumn: 2)
-    doubleClick(try #require(fixture.controller.grip(forColumnAt: 1)))
+    try doubleClick(try #require(fixture.controller.grip(forColumnAt: 1)))
     await fixture.controller.fitting?.value
     let fitted = columnWidths(fixture)[1]
     #expect(fitted > Settings.defaultColumnWidth)
@@ -2702,7 +2703,7 @@ private func nameRoom(_ name: String, in table: NSTableView) throws -> (
     #expect(firstColumnsRoom > 0)
     let fittedAll = fitted + firstColumnsRoom
 
-    doubleClick(try #require(fixture.controller.grip(forColumnAt: 0)), option: true)
+    try doubleClick(try #require(fixture.controller.grip(forColumnAt: 0)), option: true)
     await fixture.controller.fitting?.value
 
     #expect(columnWidths(fixture) == [fittedAll, fittedAll, fittedAll])
@@ -2714,7 +2715,7 @@ private func nameRoom(_ name: String, in table: NSTableView) throws -> (
 /// Double-clicks `grip`, Option held or not, and waits for the fit to land.
 @MainActor
 private func fit(_ grip: ColumnGripView?, option: Bool = false, in fixture: Fixture) async throws {
-    doubleClick(try #require(grip), option: option)
+    try doubleClick(try #require(grip), option: option)
     await fixture.controller.fitting?.value
 }
 
@@ -2748,7 +2749,7 @@ private func fit(_ grip: ColumnGripView?, option: Bool = false, in fixture: Fixt
     #expect(fixture.pane.columnWidths.width(of: docs) == fitted)
 
     // Dragged off its fit, the column fits again rather than going back.
-    drag(try #require(grip), by: 10)
+    try drag(try #require(grip), by: 10)
     try await fit(grip, in: fixture)
     #expect(columnWidths(fixture)[1] == fitted)
     #expect(settings.columnWidth == 320)
@@ -2786,7 +2787,7 @@ private func fit(_ grip: ColumnGripView?, option: Bool = false, in fixture: Fixt
     #expect(settings.columnWidth == fitted)
 
     // One column off the fit makes the next Option-double-click fit them all again.
-    drag(try #require(fixture.controller.grip(forColumnAt: 2)), by: 10)
+    try drag(try #require(fixture.controller.grip(forColumnAt: 2)), by: 10)
     try await fit(grip, option: true, in: fixture)
     #expect(columnWidths(fixture) == [fitted, fitted, fitted])
     #expect(fixture.controller.previewView.map { Double($0.frame.width) } == fitted)
@@ -2796,7 +2797,7 @@ private func fit(_ grip: ColumnGripView?, option: Bool = false, in fixture: Fixt
 @MainActor @Test func theFocusedColumnIsScrolledIntoViewAtAWiderWidth() async throws {
     let folder = try TemporaryFolder("ColumnViewControllerTests")
     let fixture = await Fixture(width: 500, settings: storedSettings(in: folder))
-    drag(
+    try drag(
         try #require(fixture.controller.grip(forColumnAt: 0)),
         by: 400 - Settings.defaultColumnWidth,
         option: true)
@@ -2902,12 +2903,12 @@ private func hit(_ point: NSPoint, in fixture: Fixture) -> NSView? {
     let fixture = await Fixture(settings: settings)
     await fixture.openThreeColumns()
     let grip = try #require(fixture.controller.grip(forColumnAt: 2))
-    grip.mouseDown(with: gripEvent(.leftMouseDown, x: 100, option: true))
-    grip.mouseDragged(with: gripEvent(.leftMouseDragged, x: 140, option: true))
+    try grip.mouseDown(with: gripEvent(.leftMouseDown, x: 100, option: true))
+    try grip.mouseDragged(with: gripEvent(.leftMouseDragged, x: 140, option: true))
 
     await fixture.select("x.txt", inColumn: 1)
-    grip.mouseDragged(with: gripEvent(.leftMouseDragged, x: 160, option: true))
-    grip.mouseUp(with: gripEvent(.leftMouseUp, x: 160, option: true))
+    try grip.mouseDragged(with: gripEvent(.leftMouseDragged, x: 160, option: true))
+    try grip.mouseUp(with: gripEvent(.leftMouseUp, x: 160, option: true))
 
     // The columns left keep following the drag after its own column closes.
     let wide = Settings.defaultColumnWidth + 60
@@ -2920,11 +2921,11 @@ private func hit(_ point: NSPoint, in fixture: Fixture) -> NSView? {
     let fixture = await Fixture()
     await fixture.openThreeColumns()
     let grip = try #require(fixture.controller.grip(forColumnAt: 2))
-    grip.mouseDown(with: gripEvent(.leftMouseDown, x: 100))
+    try grip.mouseDown(with: gripEvent(.leftMouseDown, x: 100))
 
     await fixture.select("x.txt", inColumn: 1)
-    grip.mouseDragged(with: gripEvent(.leftMouseDragged, x: 160))
-    grip.mouseUp(with: gripEvent(.leftMouseUp, x: 160))
+    try grip.mouseDragged(with: gripEvent(.leftMouseDragged, x: 160))
+    try grip.mouseUp(with: gripEvent(.leftMouseUp, x: 160))
 
     let standard = Settings.defaultColumnWidth
     #expect(columnWidths(fixture) == [standard, standard])
@@ -2936,7 +2937,7 @@ private func hit(_ point: NSPoint, in fixture: Fixture) -> NSView? {
 @MainActor @Test func aFitForAClosedColumnIsDropped() async throws {
     let fixture = await Fixture(folders: fitTree)
     await fixture.select("docs", inColumn: 0)
-    doubleClick(try #require(fixture.controller.grip(forColumnAt: 1)))
+    try doubleClick(try #require(fixture.controller.grip(forColumnAt: 1)))
     let fit = try #require(fixture.controller.fitting)
 
     await fixture.select("a.txt", inColumn: 0)
@@ -2953,10 +2954,10 @@ private func hit(_ point: NSPoint, in fixture: Fixture) -> NSView? {
     let fixture = await Fixture(folders: fitTree)
     await fixture.select("docs", inColumn: 0)
     await fixture.select("endless", inColumn: 1)
-    doubleClick(try #require(fixture.controller.grip(forColumnAt: 2)))
+    try doubleClick(try #require(fixture.controller.grip(forColumnAt: 2)))
     let first = try #require(fixture.controller.fitting)
 
-    doubleClick(try #require(fixture.controller.grip(forColumnAt: 1)))
+    try doubleClick(try #require(fixture.controller.grip(forColumnAt: 1)))
     await first.value
     await fixture.controller.fitting?.value
 
@@ -2990,9 +2991,9 @@ private func hit(_ point: NSPoint, in fixture: Fixture) -> NSView? {
     fixture.pane.onTabChange = { reports += 1 }
     let grip = try #require(fixture.controller.grip(forColumnAt: 1))
 
-    grip.mouseDown(with: gripEvent(.leftMouseDown, x: 100))
+    try grip.mouseDown(with: gripEvent(.leftMouseDown, x: 100))
     for x in stride(from: 110.0, through: 160, by: 10) {
-        grip.mouseDragged(with: gripEvent(.leftMouseDragged, x: x))
+        try grip.mouseDragged(with: gripEvent(.leftMouseDragged, x: x))
     }
 
     let standard = Settings.defaultColumnWidth
@@ -3000,7 +3001,7 @@ private func hit(_ point: NSPoint, in fixture: Fixture) -> NSView? {
     #expect(reports == 0)
     #expect(fixture.pane.columnWidths.isEmpty)
 
-    grip.mouseUp(with: gripEvent(.leftMouseUp, x: 160))
+    try grip.mouseUp(with: gripEvent(.leftMouseUp, x: 160))
 
     #expect(reports == 1)
     #expect(fixture.pane.columnWidths.width(of: Location(path: "/Volumes/r/docs")) == standard + 60)
@@ -3034,9 +3035,9 @@ private func hit(_ point: NSPoint, in fixture: Fixture) -> NSView? {
     let other = await Fixture(settings: settings)
     await fixture.openThreeColumns()
     await other.openThreeColumns()
-    drag(try #require(fixture.controller.grip(forColumnAt: 1)), by: 20)
+    try drag(try #require(fixture.controller.grip(forColumnAt: 1)), by: 20)
 
-    drag(try #require(other.controller.grip(forColumnAt: 0)), by: 55, option: true)
+    try drag(try #require(other.controller.grip(forColumnAt: 0)), by: 55, option: true)
 
     let standard = Settings.defaultColumnWidth
     let wide = standard + 55
@@ -3051,10 +3052,10 @@ private func hit(_ point: NSPoint, in fixture: Fixture) -> NSView? {
     await fixture.openThreeColumns()
     let grip = try #require(fixture.controller.grip(forColumnAt: 1))
 
-    grip.mouseDown(with: gripEvent(.leftMouseDown, x: 100))
-    grip.mouseDragged(with: gripEvent(.leftMouseDragged, x: 140))
-    grip.mouseDragged(with: gripEvent(.leftMouseDragged, x: 100))
-    grip.mouseUp(with: gripEvent(.leftMouseUp, x: 100))
+    try grip.mouseDown(with: gripEvent(.leftMouseDown, x: 100))
+    try grip.mouseDragged(with: gripEvent(.leftMouseDragged, x: 140))
+    try grip.mouseDragged(with: gripEvent(.leftMouseDragged, x: 100))
+    try grip.mouseUp(with: gripEvent(.leftMouseUp, x: 100))
 
     #expect(fixture.pane.columnWidths.isEmpty)
     #expect(columnWidths(fixture)[1] == Settings.defaultColumnWidth)
@@ -3063,8 +3064,8 @@ private func hit(_ point: NSPoint, in fixture: Fixture) -> NSView? {
 @MainActor @Test func theWidthsComeBackAfterTheListAndBack() async throws {
     let fixture = await Fixture()
     await fixture.select("a.txt", inColumn: 0)
-    drag(try #require(fixture.controller.grip(forColumnAt: 0)), by: 40)
-    drag(try #require(fixture.controller.previewGrip), by: 70)
+    try drag(try #require(fixture.controller.grip(forColumnAt: 0)), by: 40)
+    try drag(try #require(fixture.controller.previewGrip), by: 70)
 
     fixture.pane.setViewMode(.list)
     fixture.pane.setViewMode(.column)

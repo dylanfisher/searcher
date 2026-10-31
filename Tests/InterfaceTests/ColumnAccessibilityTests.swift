@@ -50,7 +50,7 @@ private final class Fixture {
             posts.append(Post(element: element, notification: notification))
         }
         pane.onChange = { [weak controller] in controller?.paneDidChange() }
-        controller.view.frame = NSRect(x: 0, y: 0, width: 800, height: 400)
+        controller.view.frame = testListFrame
         controller.view.layoutSubtreeIfNeeded()
         let trail = trail
         await settle { trail.focused.pane.state.isLoaded }
@@ -210,7 +210,7 @@ private final class Fixture {
 /// A click gives the table the keys, and AppKit reports that focus change itself.
 @MainActor @Test func aColumnFocusedByItsTableTakingTheKeysPostsNoSecondFocusChange() async throws {
     let fixture = await Fixture()
-    let window = testWindow(size: NSSize(width: 800, height: 400))
+    let window = testWindow(size: testListSize)
     window.contentView?.addSubview(fixture.controller.view)
 
     #expect(window.makeFirstResponder(fixture.tables[2]))

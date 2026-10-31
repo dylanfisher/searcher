@@ -160,7 +160,7 @@ private func receiver(of item: NSMenuItem, in window: NSWindow) throws -> NSResp
     #expect(source.paneViewController(for: movedID) == nil)
     #expect(try fixture.keyTable(source).isDescendant(of: source.paneViewController.view))
     #expect(source.paneViewController.pane === tab.focusedPane)
-    try? await Task.sleep(for: .milliseconds(50))
+    try await waitOutQuietPeriod()
     #expect(fixture.lister.calls == calls)
 }
 
@@ -212,7 +212,7 @@ private func receiver(of item: NSMenuItem, in window: NSWindow) throws -> NSResp
     await settle { source == nil }
     #expect(monitors.allSatisfy { $0.stopCount == 0 })
     #expect(zip(panes, monitors).allSatisfy { $0.monitor === $1 })
-    try? await Task.sleep(for: .milliseconds(50))
+    try await waitOutQuietPeriod()
     #expect(fixture.lister.calls == calls)
 }
 
@@ -595,7 +595,7 @@ private func stopEverything(_ windows: WorkspaceWindows) async {
 
     #expect(!fixture.windows.shouldQuit(asking: { _ in false }))
 
-    try await Task.sleep(for: .milliseconds(100))
+    try await waitOutQuietPeriod()
     #expect(queue.unfinishedCount == 1)
     #expect(fixture.windows.prompter.shown != nil)
     #expect(fixture.windows.shouldQuit(asking: { _ in true }))

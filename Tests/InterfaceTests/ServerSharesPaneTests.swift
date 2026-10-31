@@ -509,10 +509,7 @@ func anUnmountedShareBesideAnotherServersShareOfItsNameRefusesEverything(_ viewM
     // A drop of a file on the row.
     let pasteboard = testPasteboard()
     defer { pasteboard.releaseGlobally() }
-    let item = NSPasteboardItem()
-    item.setString(URL(fileURLWithPath: "/Users/someone/a.txt").absoluteString, forType: .fileURL)
-    #expect(pasteboard.writeObjects([item]))
-    let info = StubDraggingInfo(pasteboard: pasteboard)
+    let info = dragInfo(of: [URL(fileURLWithPath: "/Users/someone/a.txt")], on: pasteboard)
     #expect(
         list.tableView(table, validateDrop: info, proposedRow: main, proposedDropOperation: .on)
             == [])
