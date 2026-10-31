@@ -1,0 +1,217 @@
+import Base
+import BrowserTestSupport
+import Darwin
+import Foundation
+import TestSupport
+import Testing
+
+@testable import Browser
+
+/// An executable shell script named `name` in `folder` that runs `body`.
+@discardableResult
+private func script(_ name: String, _ body: String, in folder: URL) throws -> URL {
+    let url = folder.appending(path: name)
+    try Data("#!/bin/sh\n\(body)\n".utf8).write(to: url)
+    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
+    return url
+}
+
+/// Whether a process with `pid` exists, a zombie included.
+private func exists(_ pid: pid_t) -> Bool {
+    kill(pid, 0) == 0 || errno != ESRCH
+}
+
+/// Waits for run `id` of `runs` to end.
+@MainActor
+private func end(of id: CommandRuns.ID, in runs: CommandRuns) async {
+    guard let task = runs.task(of: id) else { return }
+    _ = await bounded(task)
+}
+
+/// A folder for a test of runs, with `bin` and `work` folders in it.
+private struct RunFolder {
+    let folder: TemporaryFolder
+    var bin: URL { folder.url.appending(path: "bin") }
+    var work: URL { folder.url.appending(path: "work") }
+
+    init() throws {
+        folder = try TemporaryFolder("CommandRunsTests")
+        try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: false)
+        try FileManager.default.createDirectory(at: work, withIntermediateDirectories: false)
+    }
+}
+
+@MainActor @Test func aProgramIsFoundInTheLoginShellsPathAndRunsInTheFolder() async throws {
+    let folder = try RunFolder()
+    // Stands in for the login shell: what a startup file prints first, then the command `-c`
+    // gives, with a PATH of its own.
+    let shell = try script(
+        "shell",
+        """
+        echo "Last login: today"
+        echo "$1" >> "\(folder.folder.url.path)/shell-args"
+        PATH="/nowhere:\(folder.bin.path)" exec /bin/sh -c "$3"
+        """, in: folder.folder.url)
+    try script(
+        "cc1-mark", #"printf '%s|' "$@" > ran-here; printf '%s' "$PATH" > path-here"#,
+        in: folder.bin)
+    let runs = CommandRuns(searchPath: .loginShell(shell))
+
+    let first = runs.start(
+        title: "Mark", arguments: ["cc1-mark", "a b", "c"], in: folder.work.path, workspace: nil)
+    await end(of: first, in: runs)
+    let second = runs.start(
+        title: "Mark", arguments: ["cc1-mark", "d"], in: folder.work.path, workspace: nil)
+    await end(of: second, in: runs)
+
+    #expect(runs.runs.isEmpty)
+    let ran = try String(contentsOf: folder.work.appending(path: "ran-here"), encoding: .utf8)
+    #expect(ran == "d|")
+    let path = try String(contentsOf: folder.work.appending(path: "path-here"), encoding: .utf8)
+    #expect(path == "/nowhere:\(folder.bin.path)")
+    // Read once, as a login shell.
+    let args = try String(
+        contentsOf: folder.folder.url.appending(path: "shell-args"), encoding: .utf8)
+    #expect(args == "-l\n")
+}
+
+@MainActor @Test func aProgramNotInThePathFailsNamingItAndThePath() async throws {
+    let folder = try RunFolder()
+    let runs = CommandRuns(searchPath: .fixed("/a:\(folder.bin.path)"))
+
+    let id = runs.start(
+        title: "Nope", arguments: ["cc1-nope"], in: folder.work.path, workspace: nil)
+    await end(of: id, in: runs)
+
+    #expect(
+        runs.runs.map(\.phase) == [
+            .failed(
+                CommandRuns.Failure(
+                    reason: "\"cc1-nope\" isn't in the PATH: /a:\(folder.bin.path)", errors: ""))
+        ])
+}
+
+@MainActor @Test func aFailingCommandKeepsItsStatusAndTheEndOfItsErrors() async throws {
+    let folder = try RunFolder()
+    let failing = try script(
+        "fail",
+        "for n in 1 2 3 4 5 6 7 8; do echo \"line $n\" >&2; done; echo out; exit 3",
+        in: folder.bin)
+    let runs = CommandRuns(searchPath: .fixed(""))
+
+    let id = runs.start(
+        title: "Fail", arguments: [failing.path], in: folder.work.path, workspace: nil)
+    await end(of: id, in: runs)
+
+    let errors = (3...8).map { "line \($0)" }.joined(separator: "\n")
+    #expect(
+        runs.runs.map(\.phase) == [
+            .failed(CommandRuns.Failure(reason: "exited with status 3", errors: errors))
+        ])
+    runs.clear(id)
+    #expect(runs.runs.isEmpty)
+}
+
+@MainActor @Test func aProgramPathThatIsntThereFails() async throws {
+    let folder = try RunFolder()
+    let runs = CommandRuns(searchPath: .fixed(""))
+    let missing = folder.bin.appending(path: "missing").path
+
+    let id = runs.start(title: "Gone", arguments: [missing], in: folder.work.path, workspace: nil)
+    await end(of: id, in: runs)
+
+    #expect(
+        runs.runs.map(\.phase) == [
+            .failed(CommandRuns.Failure(reason: "\(missing) isn't there", errors: ""))
+        ])
+}
+
+@MainActor @Test func aRunIsListedWhileItRunsAndLeavesWhenItEndsWell() async throws {
+    let folder = try RunFolder()
+    let runs = CommandRuns(searchPath: .fixed("/usr/bin:/bin"))
+    let workspace = UUID()
+
+    let id = runs.start(
+        title: "Yes", arguments: ["true"], in: folder.work.path, workspace: workspace)
+
+    #expect(
+        runs.runs == [CommandRuns.Run(id: id, title: "Yes", workspace: workspace, phase: .running)])
+    await end(of: id, in: runs)
+    #expect(runs.runs.isEmpty)
+}
+
+@MainActor @Test func stopEndsALongRunWhichIsReapedAndLeaves() async throws {
+    let folder = try RunFolder()
+    let clock = ManualClock()
+    let runs = CommandRuns(searchPath: .fixed(""), clock: clock)
+
+    let id = runs.start(
+        title: "Sleep", arguments: ["/bin/sleep", "600"], in: folder.work.path, workspace: nil)
+    await settle { runs.process(of: id) != nil }
+    let pid = try #require(runs.process(of: id)).pid
+    #expect(exists(pid))
+
+    runs.stop(id)
+    #expect(runs.runs.map(\.phase) == [.stopping])
+    await end(of: id, in: runs)
+
+    #expect(runs.runs.isEmpty)
+    #expect(!exists(pid))
+}
+
+@MainActor @Test func stopKillsARunThatIgnoresItTwoSecondsLater() async throws {
+    let folder = try RunFolder()
+    let clock = ManualClock()
+    let stubborn = try script(
+        "stubborn", "trap '' TERM\necho ready\nexec /bin/sleep 600", in: folder.bin)
+    let runs = CommandRuns(searchPath: .fixed(""), clock: clock)
+
+    let id = runs.start(
+        title: "Stubborn", arguments: [stubborn.path], in: folder.work.path, workspace: nil)
+    await settle { runs.process(of: id) != nil }
+    let process = try #require(runs.process(of: id))
+    // Until the trap is set, a TERM would end it.
+    await settle { process.bytesRead.output == 6 }
+    runs.stop(id)
+    await settle { clock.waitingSleeps == 1 }
+    clock.advance(by: CommandRuns.killDelay)
+    await end(of: id, in: runs)
+
+    #expect(runs.runs.isEmpty)
+    #expect(!exists(process.pid))
+}
+
+@MainActor @Test func aLoginShellThatDoesntAnswerFailsTheRun() async throws {
+    let folder = try RunFolder()
+    let clock = ManualClock()
+    let shell = try script("shell", "exec sleep 600", in: folder.folder.url)
+    let runs = CommandRuns(searchPath: .loginShell(shell), clock: clock)
+
+    let id = runs.start(title: "Any", arguments: ["ls"], in: folder.work.path, workspace: nil)
+    await settle { clock.waitingSleeps == 1 }
+    clock.advance(by: CommandRuns.pathTimeout)
+    await end(of: id, in: runs)
+
+    #expect(
+        runs.runs.map(\.phase) == [
+            .failed(
+                CommandRuns.Failure(
+                    reason: "couldn't read the PATH from \(shell.path): it didn't answer",
+                    errors: ""))
+        ])
+}
+
+@MainActor @Test func handingOverMovesAClosedWindowsRuns() async throws {
+    let folder = try RunFolder()
+    let runs = CommandRuns(searchPath: .fixed(""))
+    let closed = UUID()
+    let heir = UUID()
+    let id = runs.start(
+        title: "Sleep", arguments: ["/bin/sleep", "600"], in: folder.work.path, workspace: closed)
+
+    runs.handOver(from: closed, to: heir)
+
+    #expect(runs.runs.map(\.workspace) == [heir])
+    runs.stop(id)
+    await end(of: id, in: runs)
+}

@@ -54,6 +54,9 @@ public final class BrowserWindowController: NSWindowController, NSWindowDelegate
     let undoHistory: UndoHistory?
     /// The app's Open With cache; nil in a window the UI bench opens, where Open With is off.
     let openWith: OpenWith?
+    /// The runs of the user's commands, which the operations panel lists; nil in a window the
+    /// UI bench opens, where those commands are off.
+    let commandRuns: CommandRuns?
     /// The folders the app's panes have visited, for the palette; nil in a window the UI bench
     /// opens, whose palette lists no visited folder.
     let folderVisits: FolderVisits?
@@ -174,7 +177,8 @@ public final class BrowserWindowController: NSWindowController, NSWindowDelegate
     /// window's view controller for a pane that moved into `workspace`. `fileOperations` runs
     /// the file commands, which are off without it; the clipboard commands are off without
     /// `clipboard`, drops without `fileOperations` and `mountTable`, Undo and Redo without
-    /// `undoHistory`, and Open With without `openWith`. The sidebar and the palette open a saved
+    /// `undoHistory`, Open With without `openWith`, and the user's commands without
+    /// `commandRuns`. The sidebar and the palette open a saved
     /// workspace with `openSavedWorkspace`; the palette lists the folders in `folderVisits`.
     init(
         workspace: Workspace, workspaces: WorkspaceList, favorites: Favorites,
@@ -182,7 +186,7 @@ public final class BrowserWindowController: NSWindowController, NSWindowDelegate
         fileOperations: FileOperationQueue? = nil,
         clipboard: CutState? = nil,
         mountTable: MountTable? = nil, undoHistory: UndoHistory? = nil, openWith: OpenWith? = nil,
-        folderVisits: FolderVisits? = nil,
+        commandRuns: CommandRuns? = nil, folderVisits: FolderVisits? = nil,
         takePaneController: @escaping @MainActor (PaneID, Pane) -> PaneViewController? = {
             _, _ in nil
         },
@@ -203,12 +207,15 @@ public final class BrowserWindowController: NSWindowController, NSWindowDelegate
         self.volumes = volumes
         self.undoHistory = undoHistory
         self.openWith = openWith
+        self.commandRuns = commandRuns
         self.folderVisits = folderVisits
         self.settings = settings
         self.freeSpace = freeSpace
         hidesEmptyOperations = settings.hideEmptyOperationsPanel
         operations = OperationsViewController(
-            control: fileOperations.map(OperationsViewController.Control.sending(to:)) ?? .none)
+            control: fileOperations.map(OperationsViewController.Control.sending(to:)) ?? .none,
+            commandControl: commandRuns.map(OperationsViewController.CommandControl.sending(to:))
+                ?? .none)
         operations.view.isHidden = true
         let content = NSView()
         panesOverOperations = tabHost.bottomAnchor.constraint(equalTo: operations.view.topAnchor)
@@ -912,6 +919,7 @@ public final class BrowserWindowController: NSWindowController, NSWindowDelegate
             showItemPalette: { [weak self] in self?.showItemPalette() },
             fileOperations: fileOperations, clipboard: clipboard, mountTable: mountTable,
             volumes: volumes, undoHistory: undoHistory, openWith: openWith,
+            commandRuns: commandRuns,
             didRunCommand: { [weak self] in
                 self?.onCommand?()
                 self?.showWorkspace()

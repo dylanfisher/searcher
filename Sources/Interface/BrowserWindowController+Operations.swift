@@ -7,6 +7,11 @@ extension BrowserWindowController {
         operations.show(snapshots)
     }
 
+    /// Shows the runs of user commands the window lists in the panel.
+    func showCommandRuns(_ runs: [CommandRuns.Run]) {
+        operations.show(commandRuns: runs)
+    }
+
     func toggleOperations() {
         userOpenedOperations = operations.view.isHidden
         setOperationsShown(userOpenedOperations)

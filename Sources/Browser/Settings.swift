@@ -309,11 +309,11 @@ public final class Settings {
     /// (docs/decisions/0106-primary-and-alternate-shortcuts.md). The config file holds them
     /// under `shortcuts`. `KeyBindings` applies them.
     ///
-    /// - Precondition: every ID is a command's in `AppCommands.commands`.
+    /// - Precondition: every ID is a command's in `AppCommands.commands` or `commands`.
     public var shortcuts: [CommandID: ShortcutOverride] = [:] {
         didSet {
             guard !isApplyingConfig else { return }
-            let normal = Self.normalized(shortcuts, changedFrom: oldValue)
+            let normal = normalized(shortcuts, changedFrom: oldValue)
             if normal != shortcuts {
                 isApplyingConfig = true
                 shortcuts = normal
@@ -331,6 +331,11 @@ public final class Settings {
             }
         }
     }
+
+    /// The user's own commands, as the config file's `commands` defines them, in its order;
+    /// none by default. Only a read of the file changes them: the app never writes them
+    /// (docs/decisions/0141-config-commands.md).
+    public private(set) var commands: [UserCommand] = []
 
     /// Where the palette's panel opens, on the screen of the window that opens it; nil for its
     /// own place, centered near the top. Dragging the panel sets it. No pane follows it, so a
@@ -546,18 +551,15 @@ public final class Settings {
     /// made in the app and not yet written are applied on top, so a read the store sent before
     /// it took one doesn't undo it. Tells the observers when anything changed.
     func applyConfig(_ load: ConfigLoad) {
-        let before = (Self.preferences.map { value(of: $0.key) }, shortcuts, readErrors)
+        let before = (Self.preferences.map { value(of: $0.key) }, shortcuts, commands, readErrors)
         switch load.outcome {
-        case .missing:
-            replace(with: ConfigFile.Contents(values: [:], shortcuts: [:]))
-            readErrors = []
-        case .values(let values, let shortcuts):
-            replace(with: ConfigFile.Contents(values: values, shortcuts: shortcuts))
+        case .missing, .values:
+            replace(with: load.contents)
             readErrors = []
         case .failed(let errors):
             readErrors = errors
         }
-        if before != (Self.preferences.map { value(of: $0.key) }, shortcuts, readErrors) {
+        if before != (Self.preferences.map { value(of: $0.key) }, shortcuts, commands, readErrors) {
             notifyObservers()
         }
     }
@@ -567,8 +569,10 @@ public final class Settings {
         var contents = contents
         for (_, patch) in unwritten { patch.apply(to: &contents) }
         values = contents.values
+        // Before the shortcuts, which may name them.
+        commands = contents.commands
         isApplyingConfig = true
-        shortcuts = Self.normalized(contents.shortcuts, changedFrom: [:])
+        shortcuts = normalized(contents.shortcuts, changedFrom: [:])
         isApplyingConfig = false
     }
 
@@ -635,7 +639,7 @@ public final class Settings {
 
     /// What the settings write to a config file made new.
     private var configContents: ConfigFile.Contents {
-        ConfigFile.Contents(values: values, shortcuts: shortcuts)
+        ConfigFile.Contents(values: values, shortcuts: shortcuts, commands: commands)
     }
 
     /// Hands `patch`, a change made in the app, to the store, which writes it into the file at
@@ -788,16 +792,24 @@ public final class Settings {
         AppCommands.commands.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
 
     /// `shortcuts` with each override that differs from `old`'s
-    /// `ShortcutOverride.normalized(for:preset:)`, and those that change nothing left out.
+    /// `ShortcutOverride.normalized(for:preset:)`, and those that change nothing left out. An
+    /// override of a user command the file no longer defines is left out too: a change made in
+    /// the app just before a save that took the command away, which the file then refuses.
     ///
-    /// - Precondition: each ID whose override differs from `old`'s is a command's.
-    private static func normalized(
+    /// - Precondition: each ID whose override differs from `old`'s is a built-in command's or a
+    ///   user command's.
+    private func normalized(
         _ shortcuts: [CommandID: ShortcutOverride], changedFrom old: [CommandID: ShortcutOverride]
     ) -> [CommandID: ShortcutOverride] {
         var normal = shortcuts
         for (id, override) in shortcuts where old[id] != override {
-            guard let command = commands[id] else {
-                preconditionFailure("no command has the ID \(id)")
+            guard
+                let command = Self.commands[id]
+                    ?? commands.first(where: { $0.id == id })?.command
+            else {
+                precondition(UserCommand.isUser(id), "no command has the ID \(id)")
+                normal[id] = nil
+                continue
             }
             let kept = override.normalized(for: command, preset: FileCommands.commanderFKeys[id])
             normal[id] = kept.isStandard ? nil : kept

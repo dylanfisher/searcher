@@ -231,11 +231,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
 
     /// Promised files still on their way when the app quits leave their hidden drop folders;
     /// those are removed now. A server's share list still running is ended, so its process
-    /// doesn't outlive the app (docs/decisions/0115-server-shares.md).
+    /// doesn't outlive the app (docs/decisions/0115-server-shares.md), and so is each user
+    /// command still running (docs/decisions/0141-config-commands.md).
     func applicationWillTerminate(_ notification: Notification) {
         guard bench == nil else { return }
         windows.removeDropFoldersBeforeQuit()
         service.shares?.stop()
+        windows.commandRuns.stopAll()
     }
 
     /// Another app may have written the clipboard while the user was in it, which ends a cut,

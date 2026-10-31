@@ -392,6 +392,31 @@ private let textEdit = URL(fileURLWithPath: "/System/Applications/TextEdit.app")
     #expect(quickLook.note == ShortcutsSettings.plainKeyNote)
 }
 
+/// The config file's own commands are listed after the menus' and record like any command's,
+/// into `shortcuts` by their ID (docs/decisions/0141-config-commands.md).
+@MainActor @Test func theUsersCommandsHaveRowsOfTheirOwnThatRecord() async throws {
+    let config = try await ConfigFixture(
+        "SettingsWindowControllerTests",
+        text: #"{"commands": [{"title": "Pull", "run": ["git", "pull"]}]}"#)
+    let model = ShortcutsSettings(settings: config.settings)
+    let pull = CommandID("user.pull")
+
+    let section = try #require(model.sections.last)
+    #expect(section.title == "Commands")
+    #expect(section.rows.map(\.id) == [pull])
+    #expect(section.rows.map(\.title) == ["Pull"])
+
+    let chord = KeyChord("p", modifiers: [.control, .option, .command])
+    model.record(.chords([chord]), for: pull, at: .primary)
+
+    #expect(config.settings.shortcuts[pull]?.primary == .chord(chord))
+    #expect(PaneViewController.registry(for: config.settings).command(for: chord)?.id == pull)
+    await config.settings.flushConfigBounded()
+    #expect(
+        try String(contentsOf: config.file, encoding: .utf8).contains(
+            #""user.pull": {"primary": "ctrl+opt+cmd+p"}"#))
+}
+
 @MainActor @Test func searchFiltersByTitleOrChordSymbols() throws {
     let (controller, _) = controller()
     let model = controller.shortcuts

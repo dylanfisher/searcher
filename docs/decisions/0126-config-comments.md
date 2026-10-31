@@ -1,7 +1,7 @@
 # 0126. The config file has comments, and a change in the app keeps the user's text
 
 - **Date:** 2026-10-28
-- **Status:** accepted
+- **Status:** accepted; amended by [0141](0141-config-commands.md) (the `commands` key)
 - **Amends:** [0123](0123-config-is-the-settings.md) (the file's format, how a patch is
   written, what a new file looks like)
 

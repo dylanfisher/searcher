@@ -91,10 +91,14 @@ final class ShortcutsSettings {
         }
     }
 
-    /// The menus' commands as rows, those matching `search` only, in sections with rows.
+    /// The menus' commands as rows, then the user's commands from the config file under the
+    /// title of the menu that lists them, those matching `search` only, in sections with rows.
     var sections: [Section] {
         let query = search.trimmingCharacters(in: .whitespaces)
-        return MainMenuBuilder.commandsByMenu.compactMap { menu, ids in
+        let user = bindings.registry.commands.map(\.id).filter(UserCommand.isUser)
+        let menus =
+            MainMenuBuilder.commandsByMenu + (user.isEmpty ? [] : [(UserCommand.menuTitle, user)])
+        return menus.compactMap { menu, ids in
             let rows = ids.map(row).filter { matches($0, query) }
             return rows.isEmpty ? nil : Section(title: menu, rows: rows)
         }
