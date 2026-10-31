@@ -45,14 +45,14 @@ extension BrowserWindowController {
     /// Gives the keys to the focused pane, as Esc in the sidebar does and as going to a saved
     /// workspace does.
     func giveKeysBack() {
-        guard !isClosed, !workspace.isClosed else { return }
+        guard isLive else { return }
         window?.makeFirstResponder(paneViewController.keyView)
     }
 
     /// The split view resized: a drag of its divider may have collapsed or opened the sidebar,
     /// which the workspace keeps. Resizes during a command's animation are the command's.
     func sidebarDidResize() {
-        guard !isClosed, !workspace.isClosed, sidebarTarget == nil,
+        guard isLive, sidebarTarget == nil,
             workspace.showsSidebar == sidebarItem.isCollapsed
         else { return }
         workspace.showsSidebar = !sidebarItem.isCollapsed
