@@ -123,6 +123,11 @@ before the step that builds it, and the list is under "For Dylan to check".
   of an enumeration is cancelled (its pane left the server), the process is terminated the same
   way. At app quit `ServerShares.stop()` terminates what is running, called from `main.swift`'s
   terminate path. A missing executable is `ShareListError.toolMissing`, not a trap.
+  *(2026-10-31, [0141](0141-config-commands.md))* The runner is now Base's `ChildProcess`, shared
+  with the config file's commands. After `terminate()` its wait returns once the process has
+  exited, without waiting for the pipes, which a process it left in the background may hold
+  open; so a run that exits on its own just as it is given up on may hand back partial output,
+  which the given-up or cancelled result discards.
 - **Result and failure types.** `ShareListError` is `rejected` (exit 77), `unreachable` (give-up
   or timeout), `failed(String)` (any other exit, the first line of stderr), `unparsable`,
   `toolMissing`. It is its own type: `ListingError.reason` is switched exhaustively in many

@@ -98,7 +98,9 @@ arguments and the selection.
   once, and a process that starts for it after is ended at once. A stopped run is no failure.
   Quitting calls `CommandRuns.stopAll()` from `applicationWillTerminate`, beside
   `ServerShares.stop()`, which sends `SIGTERM` and doesn't wait; a program that ignores it
-  outlives the app and is reaped by launchd.
+  outlives the app and is reaped by launchd. A command that leaves a process in the background
+  holding its stdout or stderr open stays running until that process exits or Stop is pressed,
+  since a run ends when both pipes are drained.
 - **No undo.** A command does what its program does, which the app can't see or reverse. Its
   results show as the folder's watch reports them. It isn't in the undo history.
 - **Registered with the built-ins.** `AppCommands.keyBindings(settings:…)` registers

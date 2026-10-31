@@ -4,10 +4,11 @@ import Browser
 
 /// The operations panel at the bottom of a browser window: one `OperationRowView` per running
 /// or queued file operation, and one `CommandRunRowView` per run of a user command the window
-/// started (docs/decisions/0141-config-commands.md), each in the order the panel first saw it. It shows only the queue's snapshots and sends
-/// pause, resume and cancel through `Control`, so it never reads the file system or waits on the
-/// queue. A finished operation leaves the panel, unless it failed, was refused, or left part of
-/// an item behind: that row stays, showing why, until the user clears it.
+/// started (docs/decisions/0141-config-commands.md), each in the order the panel first saw it.
+/// It shows only the queue's snapshots and sends pause, resume and cancel through `Control`, so
+/// it never reads the file system or waits on the queue. A finished operation leaves the panel,
+/// unless it failed, was refused, or left part of an item behind: that row stays, showing why,
+/// until the user clears it.
 ///
 /// It asks to be shown (`onNeedsAttention`) when an operation is still unfinished
 /// `attentionDelay` after the panel first saw it, or finishes in trouble, so a short operation
