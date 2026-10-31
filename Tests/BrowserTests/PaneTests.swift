@@ -9,7 +9,8 @@ import UniformTypeIdentifiers
 @testable import Browser
 
 /// A pane over a `GatedLister`, in a tab of its own. Every call is released unless the test
-/// passes `held`. Its service makes thumbnails with `thumbnails`, or none.
+/// passes `held`. Its service makes thumbnails with `thumbnails`, or none, and keeps time on
+/// `clock`, so a held load goes slow only when a test moves it.
 @MainActor
 struct PaneFixture {
     let pane: Pane
@@ -23,7 +24,7 @@ struct PaneFixture {
         settings: Settings = untouchedSettings(), sortedBy column: SortColumn = .name,
         ascending: Bool = true, thumbnails: ThumbnailService? = nil,
         recentListings: RecentListings? = nil, volume: VolumeIdentity = ListingService.listerVolume,
-        mounts: MountTable? = nil, viewMode: ViewMode = .list
+        mounts: MountTable? = nil, viewMode: ViewMode = .list, clock: ManualClock = ManualClock()
     ) {
         lister = GatedLister(folders.mapValues { .batches([$0]) })
         if !held { lister.releaseAll() }
@@ -31,7 +32,7 @@ struct PaneFixture {
         pane = Pane(
             location: Location(path: path),
             service: ListingService(
-                lister: lister, volumeOf: { _ in volume }, thumbnails: thumbnails,
+                lister: lister, clock: clock, volumeOf: { _ in volume }, thumbnails: thumbnails,
                 recentListings: recentListings, mounts: mounts),
             systemActions: actions, settings: settings, sortedBy: column, ascending: ascending,
             viewMode: viewMode)
@@ -950,7 +951,8 @@ private func holdLinkChecks(of pane: Pane) -> HeldLinkChecks {
                 ($0, .batches([]))
             }))
     defer { lister.releaseAll() }
-    let service = ListingService(lister: lister)
+    // No load goes slow and gives up its slot, so `/normal` never finds a second one free.
+    let service = ListingService(lister: lister, clock: ManualClock())
     for path in others {
         service.load(Location(path: path)) { _ in }
     }
@@ -962,6 +964,8 @@ private func holdLinkChecks(of pane: Pane) -> HeldLinkChecks {
     _ = Pane(
         location: Location(path: "/pane"), service: service, systemActions: StubSystemActions(),
         settings: untouchedSettings(), isFocused: true)
+    // Both volumes are known before the slot frees, so the choice between them is the queue's.
+    #expect(await poll { await service.placedWaitingCount() == 2 })
 
     lister.release(focusedHold)
 
@@ -1122,7 +1126,8 @@ private final class HeldLister: Lister, @unchecked Sendable {
     let gate = GatedLister(["/root": .batches([])])
     let held = HeldLister(lister, gate, heldFrom: 2)
     let pane = Pane(
-        location: Location(path: "/root"), service: ListingService(lister: held),
+        location: Location(path: "/root"),
+        service: ListingService(lister: held, clock: ManualClock()),
         systemActions: StubSystemActions(), settings: untouchedSettings())
     await settle { pane.state.names == ["a"] }
     pane.reload()
@@ -1146,7 +1151,7 @@ private final class HeldLister: Lister, @unchecked Sendable {
     let gate = GatedLister(["/root": .batches([])])
     let pane = Pane(
         location: Location(path: "/root"),
-        service: ListingService(lister: HeldLister(lister, gate)),
+        service: ListingService(lister: HeldLister(lister, gate), clock: ManualClock()),
         systemActions: StubSystemActions(), settings: untouchedSettings())
     #expect(await gate.waitForCalls(1))
 

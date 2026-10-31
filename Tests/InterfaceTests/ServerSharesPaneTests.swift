@@ -66,7 +66,8 @@ private final class World {
 }
 
 /// A focused pane at `testServer` in `viewMode`, in a window with a clipboard, a queue, the
-/// world's mount table and `volumes` in its sidebar.
+/// world's mount table and `volumes` in its sidebar. Column view waits out
+/// `ColumnTrail.openDelay` and `ColumnTrail.previewHold` on the world's clock.
 @MainActor
 private struct Window {
     let pane: Pane
@@ -86,6 +87,8 @@ private struct Window {
             location: .server(testServer), service: world.service,
             systemActions: systemActions, settings: settings, isFocused: true,
             viewMode: viewMode)
+        pane.columnOpenClock = world.clock
+        pane.previewHoldClock = world.clock
         clipboard = CutState(clipboard: MemoryClipboard())
         let listTable = ClickedRowTableView()
         self.listTable = listTable
@@ -719,8 +722,6 @@ private func atServer(_ world: World, viewMode: ViewMode = .list) async throws
     -> (Window, ListingViewController)
 {
     let window = try Window(world, viewMode: viewMode)
-    // Column view waits out `ColumnTrail.openDelay` on the world's clock.
-    window.pane.columnOpenClock = world.clock
     // A second window lists the server from the cache.
     if world.shares.cachedNames(for: dylans) == nil {
         await world.answer(.success(["main", "music"]))
@@ -840,7 +841,6 @@ extension Window {
 @MainActor @Test func heldArrowsMountOnlyTheShareTheyStopOn() async throws {
     let world = await World([mountedShare("music")])
     let window = try Window(world, viewMode: .column)
-    window.pane.columnOpenClock = world.clock
     let names = ["a", "b", "c", "d", "e", "f", "g", "music"]
     await world.answer(.success(ShareList(names: names)))
     let list = try await window.shows(names)

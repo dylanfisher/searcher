@@ -69,11 +69,7 @@ private struct Fixture {
 
 @MainActor @Test func aShareRowShowsTheShareIconOnceReadAndTheVolumesUntilThen() async throws {
     let read = DispatchSemaphore(value: 0)
-    let icon = NSImage(size: NSSize(width: 32, height: 32))
-    icon.lockFocus()
-    NSColor.red.drawSwatch(in: NSRect(x: 0, y: 0, width: 32, height: 32))
-    icon.unlockFocus()
-    let data = try #require(icon.tiffRepresentation)
+    let data = try redSquareData(side: 32)
     let asked = OSAllocatedUnfairLock(initialState: [String]())
     let fixture = await Fixture(readIcons: { names in
         asked.withLock { $0 += names }
@@ -92,7 +88,9 @@ private struct Fixture {
         (try? fixture.cell(row: 0, column: "Name").imageView?.image) !== Fixture.typeIcon
     }
     #expect(asked.withLock { $0 } == ["GenericSharepoint"])
-    #expect(try fixture.cell(row: 0, column: "Name").imageView?.image?.size == icon.size)
+    #expect(
+        try fixture.cell(row: 0, column: "Name").imageView?.image?.size
+            == NSSize(width: 32, height: 32))
 }
 
 @MainActor @Test func aServerWithNoShareSaysItIsntConnected() async {
@@ -251,5 +249,5 @@ private struct Fixture {
     await settle { pane.state.isLoaded }
     window.contentView?.layoutSubtreeIfNeeded()
     let cache = TypeIconCache.shared
-    await settle { cache.shareIcon {} !== cache.icon(for: .volume) }
+    await settle { cache.shareIcon(for: controller) {} !== cache.icon(for: .volume) }
 }

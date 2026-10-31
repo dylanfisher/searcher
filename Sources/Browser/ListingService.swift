@@ -494,6 +494,14 @@ public final class ListingService: Sendable {
         }
     }
 
+    /// The waiting loads whose volume is known, so `next` may pick them, counted on `scheduler`
+    /// like `runningLoadCount`, for tests.
+    func placedWaitingCount() async -> Int {
+        await withCheckedContinuation { continuation in
+            scheduler.async { continuation.resume(returning: self.queue.placedWaiting) }
+        }
+    }
+
     /// Runs on `scheduler`.
     private func startWaitingLoads() {
         while let load = queue.next(slotsFree: Self.mostRunningLoads - queue.running) {
@@ -716,6 +724,8 @@ public final class ListingService: Sendable {
         private var reads: [VolumeIdentity: Int] = [:]
 
         var running: Int { holdingSlots.count }
+
+        var placedWaiting: Int { waiting.count { $0.volume != nil } }
 
         func add(_ load: ListingLoad) {
             waiting.append(load)

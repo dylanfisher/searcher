@@ -19,8 +19,8 @@ public final class TypeIconCache {
     /// The read of the share icon, started the first time a row asks for it.
     private var shareIconRead: Task<Void, Never>?
     private var readShareIcon: NSImage?
-    /// What runs once the share icon's read lands, for the calls made while it ran.
-    private var shareIconWaiters: [@MainActor () -> Void] = []
+    /// What runs once the share icon's read lands, one for each owner that called while it ran.
+    private var shareIconWaiters: [ObjectIdentifier: @MainActor () -> Void] = [:]
 
     /// `makeIcon` is called once per type. Rows share the image it returns, so callers must not
     /// change it. `readIcons` gives the bytes of the CoreTypes icon files named, as
@@ -37,25 +37,26 @@ public final class TypeIconCache {
     /// The icon of a server's share row: CoreTypes' `GenericSharepoint`, read once off the main
     /// thread as the sidebar's glyphs are (`CoreTypesIcons`), and decoded here from memory. Until
     /// the read lands, and if the bundle lacks it, a volume's type icon stands in. The first call
-    /// starts the read; `shown` runs once it lands with the icon, for every call made while it
-    /// ran, so rows on screen can take it (docs/decisions/0114-server-location.md).
-    func shareIcon(shown: @escaping @MainActor () -> Void) -> NSImage {
+    /// starts the read; once it lands with the icon, `shown` runs once for each `owner` that
+    /// called while it ran, the last `shown` that owner gave, so rows on screen can take it
+    /// however often they were drawn meanwhile (docs/decisions/0114-server-location.md).
+    func shareIcon(for owner: AnyObject, shown: @escaping @MainActor () -> Void) -> NSImage {
         if let readShareIcon { return readShareIcon }
         guard shareIconRead == nil || !shareIconWaiters.isEmpty else {
             // Read already, and the bundle has no such icon.
             return icon(for: .volume)
         }
-        shareIconWaiters.append(shown)
+        shareIconWaiters[ObjectIdentifier(owner)] = shown
         if shareIconRead == nil {
             shareIconRead = Task { [readIcons] in
                 let files = await readIcons([Self.shareIconName])
                 let waiters = shareIconWaiters
-                shareIconWaiters = []
+                shareIconWaiters = [:]
                 guard let data = files[Self.shareIconName], let image = NSImage(data: data) else {
                     return
                 }
                 readShareIcon = image
-                for waiter in waiters { waiter() }
+                for waiter in waiters.values { waiter() }
             }
         }
         return icon(for: .volume)
