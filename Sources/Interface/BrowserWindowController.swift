@@ -195,13 +195,15 @@ public final class BrowserWindowController: NSWindowController, NSWindowDelegate
     /// `undoHistory`, Open With without `openWith`, and the user's commands without
     /// `commandRuns`. The sidebar and the palette open a saved
     /// workspace with `openSavedWorkspace`; the palette lists the folders in `folderVisits`.
+    /// The window is made at `frame`, as a restored one is, so it is laid out once, at the size
+    /// it shows at; without one it is the size `settings` gives a new window, and centered.
     init(
         workspace: Workspace, workspaces: WorkspaceList, favorites: Favorites,
         volumes: SidebarVolumes, freeSpace: FreeSpace = FreeSpace(), settings: Settings,
         fileOperations: FileOperationQueue? = nil,
         clipboard: CutState? = nil,
         mountTable: MountTable? = nil, undoHistory: UndoHistory? = nil, openWith: OpenWith? = nil,
-        commandRuns: CommandRuns? = nil, folderVisits: FolderVisits? = nil,
+        commandRuns: CommandRuns? = nil, folderVisits: FolderVisits? = nil, frame: CGRect? = nil,
         takePaneController: @escaping @MainActor (PaneID, Pane) -> PaneViewController? = {
             _, _ in nil
         },
@@ -209,7 +211,7 @@ public final class BrowserWindowController: NSWindowController, NSWindowDelegate
             preconditionFailure("this window can't open saved workspace \(id)")
         }
     ) {
-        let window = Self.makeWindow(size: settings.newWindowSize)
+        let window = Self.makeWindow(frame: frame, size: settings.newWindowSize)
         self.workspace = workspace
         self.workspaces = workspaces
         self.takePaneController = takePaneController
@@ -250,7 +252,7 @@ public final class BrowserWindowController: NSWindowController, NSWindowDelegate
         toolbar.run = { [weak self] id in self?.runToolbarCommand(id) }
         window.toolbar = toolbar.toolbar
         showToolbar()
-        let splitView = layOut(content, in: window)
+        let splitView = layOut(content, in: window, centered: frame == nil)
         wireSidebar(favorites: favorites, splitView: splitView)
         wireCallbacks(window: window)
         showConfigErrors()
@@ -264,14 +266,18 @@ public final class BrowserWindowController: NSWindowController, NSWindowDelegate
         fatalError("BrowserWindowController is built in code")
     }
 
-    /// A window for `init` to fill, `size` big.
-    private static func makeWindow(size: NSSize) -> BrowserWindow {
+    /// A window for `init` to fill: at `frame`, or with a content area `size` big.
+    private static func makeWindow(frame: CGRect?, size: NSSize) -> BrowserWindow {
         // The window has its own tab strip; AppKit's tabs would add a second kind of tab and
         // their items in the Window menu.
         NSWindow.allowsAutomaticWindowTabbing = false
+        let style: NSWindow.StyleMask = [
+            .titled, .closable, .miniaturizable, .resizable, .fullSizeContentView,
+        ]
         let window = BrowserWindow(
-            contentRect: NSRect(origin: .zero, size: size),
-            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+            contentRect: frame.map { NSWindow.contentRect(forFrameRect: $0, styleMask: style) }
+                ?? NSRect(origin: .zero, size: size),
+            styleMask: style,
             backing: .buffered,
             defer: false
         )
@@ -282,13 +288,22 @@ public final class BrowserWindowController: NSWindowController, NSWindowDelegate
         window.toolbarStyle = .unified
         window.tabbingMode = .disallowed
         window.isReleasedWhenClosed = false
+        if let frame {
+            // Exactly `frame`: made from a content rect, the frame can come out a fraction of a
+            // point off it, as one at y 150.5 does. With nothing in the window yet, this lays
+            // nothing out.
+            window.setFrame(frame, display: false)
+        }
         return window
     }
 
     /// Puts the tab host and the operations panel in `content`, the banner and the tab strip
-    /// over it, and `content` right of the sidebar in `window`, sized as `settings` says for a
-    /// new window and centered. Returns the split view between the sidebar and `content`.
-    private func layOut(_ content: NSView, in window: BrowserWindow) -> NSSplitView {
+    /// over it, and `content` right of the sidebar in `window`, at the size the window was made,
+    /// and centers the window if `centered`. Returns the split view between the sidebar and
+    /// `content`.
+    private func layOut(_ content: NSView, in window: BrowserWindow, centered: Bool)
+        -> NSSplitView
+    {
         for view in [tabHost, operations.view] {
             view.translatesAutoresizingMaskIntoConstraints = false
             content.addSubview(view)
@@ -309,14 +324,18 @@ public final class BrowserWindowController: NSWindowController, NSWindowDelegate
         split.splitViewItems = [sidebarItem, panesItem]
         placeTopBars(in: panesItem, over: content)
         placeStatusBar(in: panesItem)
+        // Setting the content view controller sizes the window to its view: at the window's
+        // size, so the window keeps it. Each resize of the window lays out its toolbar, sidebar
+        // and panes there and then, which a restored session pays for every window.
+        split.view.setFrameSize(window.contentRect(forFrameRect: window.frame).size)
         window.contentViewController = split
-        // Setting the content view controller sizes the window to it.
-        window.setContentSize(settings.newWindowSize)
         // Collapsed only now: a sidebar collapsed when the window takes the split view gets a
         // hard scroll edge effect over its part of the toolbar, which stays once it shows and
         // covers the top of its glass (docs/decisions/0136-sidebar-glass-to-the-top.md).
         sidebarItem.isCollapsed = !workspace.showsSidebar
-        window.center()
+        if centered {
+            window.center()
+        }
         return split.splitView
     }
 

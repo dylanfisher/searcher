@@ -1001,6 +1001,7 @@ public final class WorkspaceWindows {
             fileOperations: fileOperations,
             clipboard: clipboard, mountTable: mountTable, undoHistory: undoHistory,
             openWith: openWith, commandRuns: commandRuns, folderVisits: folderVisits,
+            frame: frame.map { Self.placed($0, on: screens()) },
             takePaneController: { [weak self] id, pane in self?.takePaneController(id, of: pane) },
             openSavedWorkspace: { [weak self] id in self?.open(savedWorkspace: id) })
         controller.onCommand = { [weak self, weak controller] in
@@ -1023,9 +1024,8 @@ public final class WorkspaceWindows {
         controller.showOperations(operations(of: controller))
         controller.showCommandRuns(commandRuns(of: controller))
         let window = controller.requiredWindow
-        if let frame {
-            window.setFrame(Self.placed(frame, on: screens()), display: false)
-        } else if let stored = settings.newWindowFrame {
+        // A window given a frame was made at it.
+        if frame == nil, let stored = settings.newWindowFrame {
             // Where the user last put a window, stepped down and right from each open window
             // already there, as Finder's new windows step from the last one.
             let size = window.frame.size
@@ -1036,7 +1036,7 @@ public final class WorkspaceWindows {
                 topLeft = window.cascadeTopLeft(from: topLeft)
             }
             window.setFrameTopLeftPoint(topLeft)
-        } else if let front {
+        } else if frame == nil, let front {
             window.setFrameTopLeftPoint(
                 window.cascadeTopLeft(from: NSPoint(x: front.frame.minX, y: front.frame.maxY)))
         }

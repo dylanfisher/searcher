@@ -322,3 +322,22 @@ private func pathBar(
         }
     }
 }
+
+@MainActor @Test func segmentsMeasureAsTitledButtonsMadeBorderless() {
+    let bar = pathBar(showing: "/Users/dylan/a fairly long folder name/Projects")
+
+    for segment in bar.segments {
+        // A segment as `NSButton(title:target:action:)` makes it, then made borderless.
+        let titled = NSButton(title: segment.title, target: nil, action: nil)
+        titled.isBordered = false
+        titled.font = .smallSystem
+        titled.lineBreakMode = .byTruncatingMiddle
+        #expect(segment.intrinsicContentSize == titled.intrinsicContentSize, "\(segment.title)")
+        #expect(
+            segment.firstBaselineOffsetFromTop == titled.firstBaselineOffsetFromTop,
+            "\(segment.title)")
+        #expect(segment.alignment == titled.alignment, "\(segment.title)")
+        #expect(segment.imageScaling == titled.imageScaling, "\(segment.title)")
+        #expect(segment.cell?.wraps == titled.cell?.wraps, "\(segment.title)")
+    }
+}

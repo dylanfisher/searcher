@@ -105,9 +105,14 @@ final class PathBarView: NSView {
         hoveredSegment = nil
         segments = ancestors.enumerated().map { index, ancestor in
             // `/` is titled by its volume; a server, first in a share's bar, by its name.
-            let button = Segment(
-                title: index == 0 && ancestor.isFolder ? rootVolumeName : ancestor.name,
-                target: self, action: #selector(segmentClicked(_:)))
+            // Made as `NSButton(title:target:action:)` makes a button, without the bordered
+            // button it sizes to fit, which costs a layout of a view graph for each segment;
+            // `layout` sizes the segment.
+            let button = Segment(frame: .zero)
+            button.title = index == 0 && ancestor.isFolder ? rootVolumeName : ancestor.name
+            button.target = self
+            button.action = #selector(segmentClicked(_:))
+            button.imageScaling = .scaleProportionallyDown
             button.isBordered = false
             button.font = Self.font
             button.contentTintColor = titleColor
