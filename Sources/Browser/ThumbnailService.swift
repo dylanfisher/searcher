@@ -192,9 +192,9 @@ public final class ThumbnailService: Sendable {
     }
 
     /// The folders refused an icon, each with the mount table's `changeCount` when it was asked.
-    /// Only those at the latest change are kept: a refusal under an older table is dropped as
-    /// the next one is kept, so the set holds at most the folders refused since the table last
-    /// changed.
+    /// Only those at the latest change are kept: inserting a refusal at a newer count clears
+    /// every refusal kept at an older one, so the set holds at most the folders refused since the
+    /// table last changed.
     private final class Refusals: @unchecked Sendable {
         // `lock` guards everything below.
         private let lock = NSLock()
@@ -209,8 +209,8 @@ public final class ThumbnailService: Sendable {
         func insert(_ key: ThumbnailCache.Key, at change: Int) {
             lock.withLock {
                 if change != self.change {
-                    // A request asked under an older table answering late is dropped; one under
-                    // a newer table drops the older refusals.
+                    // A refusal at an older count, from a request answering late, isn't kept; one
+                    // at a newer count clears the refusals kept at the older one, then is kept.
                     guard change > self.change else { return }
                     self.change = change
                     keys = []

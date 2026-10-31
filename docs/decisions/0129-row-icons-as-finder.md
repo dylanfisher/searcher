@@ -159,7 +159,11 @@ through a link can be, and a folder gone or evicted between its listing and the 
   count drops the older refusals. The rows already ask again when a read changes the table, so
   after a mount or an unmount each refused folder on screen asks once more, and an unmounted
   volume's folder gets its icon. A caller without a mount table, as some tests make, keeps no
-  refusal, as before.
+  refusal, as before. A folder refused while it was gone or evicted, then brought back with the
+  same date and tags, as Put Back, an iCloud download or a restore from a backup can, keeps its
+  type icon until the next mount change or relaunch. That is accepted: the ask has to land in
+  the moment the folder is missing, and a listed folder that comes back normally has a new date,
+  so a new cache key that asks again.
 - **The mount-point check is a set lookup.** `MountTable` keeps its mount points in
   `FileOperation.comparable` form as a set, built when a read lands, so `isMountPoint` folds the
   path once and looks it up, where it scanned every mount. A row checks
