@@ -1,9 +1,11 @@
 import Foundation
 
 /// The config file's format: one JSON object that holds every preference in
-/// `Settings.preferences` under its name, and the shortcuts the user changed under `shortcuts`,
-/// each command's in the shape `Settings` keeps them: `{"primary": "cmd+k", "alternate": ""}`,
-/// where "" takes the slot's chord away (docs/decisions/0123-config-is-the-settings.md). It may
+/// `Settings.preferences` under its name, the user's own commands under `commands`
+/// (docs/decisions/0141-config-commands.md), and the shortcuts the user changed under
+/// `shortcuts`, each command's in the shape `Settings` keeps them:
+/// `{"primary": "cmd+k", "alternate": ""}`, where "" takes the slot's chord away
+/// (docs/decisions/0123-config-is-the-settings.md). It may
 /// have `//` and `/* */` comments and a comma after an object's last key, and a file the app
 /// writes has a comment above each key (docs/decisions/0126-config-comments.md).
 ///
@@ -15,12 +17,19 @@ public enum ConfigFile {
     public static let name = "config.json"
     /// The key that holds the shortcuts.
     public static let shortcutsKey = "shortcuts"
+    /// The key that holds the user's commands, a list of `{"title": …, "run": […]}`; the app
+    /// never changes it, and a new file has it empty.
+    public static let commandsKey = "commands"
+    /// The keys a command in `commands` has.
+    static let commandTitleKey = "title"
+    static let commandRunKey = "run"
 
     /// What the app writes: the preferences' values, a preference missing from it at its
-    /// default, and the shortcuts the user changed.
+    /// default, the shortcuts the user changed, and the user's commands as the file had them.
     public struct Contents: Equatable, Sendable {
         let values: [Settings.Key: Settings.Value]
         let shortcuts: [CommandID: ShortcutOverride]
+        var commands: [UserCommand] = []
     }
 
     /// How an error names `id`'s slot at `position`: `shortcuts.window.showPalette.primary`.
@@ -70,10 +79,19 @@ public enum ConfigFile {
         if !duplicates.isEmpty { return .failed(duplicates) }
         var values: [Settings.Key: Settings.Value] = [:]
         var shortcuts: [CommandID: ShortcutOverride] = [:]
+        var commands: [UserCommand] = []
         var errors: [ConfigError] = []
+        // First, since `shortcuts` may name them.
+        if let json = dictionary[commandsKey] {
+            switch self.commands(json) {
+            case .success(let read): commands = read
+            case .failure(let failure): errors += failure.errors
+            }
+        }
         for (name, json) in dictionary.sorted(by: { $0.key < $1.key }) {
+            if name == commandsKey { continue }
             if name == shortcutsKey {
-                switch self.shortcuts(json) {
+                switch self.shortcuts(json, userCommands: Set(commands.map(\.id))) {
                 case .success(let read): shortcuts = read
                 case .failure(let failure): errors += failure.errors
                 }
@@ -89,13 +107,23 @@ public enum ConfigFile {
             }
         }
         return errors.isEmpty
-            ? ConfigLoad(outcome: .values(values, shortcuts: shortcuts)) : .failed(errors)
+            ? ConfigLoad(outcome: .values(values, shortcuts: shortcuts, commands: commands))
+            : .failed(errors)
     }
 
     /// What the comment above `shortcuts` says, a line to each item.
     static let shortcutsComment = [
         "The shortcuts you changed, by command ID. \"primary\" and \"alternate\" each take a",
         "shortcut such as \"cmd+shift+k\", or \"\" for none. A slot left out keeps its default.",
+    ]
+
+    /// What the comment above `commands` says, a line to each item.
+    static let commandsComment = [
+        "Your own commands, for the palette, File > Commands and the menu of a row. Each runs a",
+        "program with no shell, as {\"title\": \"Pull\", \"run\": [\"git\", \"-C\", \"$folder\", \"pull\"]}.",
+        "In \"run\", $selection is the selected items, or the folder with none; $folder is the",
+        "pane's folder, $other the other pane's, and $$ a $. A shortcut for one goes under",
+        "\"shortcuts\" by its ID: \"user.\" and its title in lowercase with dashes, as user.pull.",
     ]
 
     /// What the comment above `preference`'s key says, a line to each item: what it does, and
@@ -116,6 +144,18 @@ public enum ConfigFile {
                     + text(contents.values[preference.key] ?? preference.defaultValue)
             )
         }
+        let userCommands = contents.commands.map { command in
+            let run = command.run.map(text).joined(separator: ", ")
+            return "    {\(text(commandTitleKey)): \(text(command.title)),"
+                + " \(text(commandRunKey)): [\(run)]}"
+        }
+        entries.append(
+            (
+                commandsComment,
+                "\"\(commandsKey)\": "
+                    + (userCommands.isEmpty
+                        ? "[]" : "[\n\(userCommands.joined(separator: ",\n"))\n  ]")
+            ))
         let commands = contents.shortcuts.sorted { $0.key.rawValue < $1.key.rawValue }.map {
             id, override in
             let slots = ShortcutOverride.Position.allCases.compactMap { position in
@@ -279,8 +319,82 @@ public enum ConfigFile {
             Failure(key: name, "\(name) must be \(preference.takes), not \(spelled(json))"))
     }
 
-    /// The shortcuts `json` sets, by command, or every error in them.
-    private static func shortcuts(_ json: Any) -> Result<[CommandID: ShortcutOverride], Failure> {
+    /// The commands `json` defines, in its order, or every error in them.
+    private static func commands(_ json: Any) -> Result<[UserCommand], Failure> {
+        guard let list = json as? [Any] else {
+            return .failure(
+                Failure(
+                    key: commandsKey,
+                    "\(commandsKey) must be a list of commands, each {\"\(commandTitleKey)\": …,"
+                        + " \"\(commandRunKey)\": […]}, not \(spelled(json))"))
+        }
+        var commands: [UserCommand] = []
+        var keys: [CommandID: String] = [:]
+        var errors: [ConfigError] = []
+        for (index, item) in list.enumerated() {
+            let key = "\(commandsKey)[\(index)]"
+            func fail(_ key: String, _ reason: String) {
+                errors.append(ConfigError(line: nil, key: key, reason: reason))
+            }
+            guard let entry = item as? [String: Any] else {
+                fail(
+                    key,
+                    "\(key) must be an object with \"\(commandTitleKey)\" and"
+                        + " \"\(commandRunKey)\", not \(spelled(item))")
+                continue
+            }
+            var isGood = true
+            for name in entry.keys.sorted() where name != commandTitleKey && name != commandRunKey {
+                fail(
+                    "\(key).\(name)",
+                    "\(key) has no key \"\(name)\": a command has \"\(commandTitleKey)\" and"
+                        + " \"\(commandRunKey)\"")
+                isGood = false
+            }
+            let titleKey = "\(key).\(commandTitleKey)"
+            let title = entry[commandTitleKey] as? String
+            if title?.isEmpty ?? true {
+                fail(
+                    titleKey,
+                    "\(titleKey) must be a string that isn't empty, not"
+                        + " \(entry[commandTitleKey].map(spelled) ?? "missing")")
+                isGood = false
+            }
+            let runKey = "\(key).\(commandRunKey)"
+            let run = entry[commandRunKey] as? [Any]
+            let arguments = run?.compactMap { $0 as? String }
+            if run == nil || arguments?.count != run?.count || arguments?.isEmpty == true {
+                fail(
+                    runKey,
+                    "\(runKey) must be a non-empty list of strings, not"
+                        + " \(entry[commandRunKey].map(spelled) ?? "missing")")
+                isGood = false
+            }
+            guard isGood, let title, let arguments else { continue }
+            let command: UserCommand
+            do {
+                command = try UserCommand(title: title, run: arguments, key: key)
+            } catch {
+                errors.append(error)
+                continue
+            }
+            if let first = keys[command.id] {
+                fail(
+                    key,
+                    "\(key) and \(first) both have the ID \(command.id): give one another title")
+                continue
+            }
+            keys[command.id] = key
+            commands.append(command)
+        }
+        return errors.isEmpty ? .success(commands) : .failure(Failure(errors))
+    }
+
+    /// The shortcuts `json` sets, by command, or every error in them. A key names a built-in
+    /// command or one of `userCommands`.
+    private static func shortcuts(_ json: Any, userCommands: Set<CommandID>)
+        -> Result<[CommandID: ShortcutOverride], Failure>
+    {
         guard let commands = json as? [String: Any] else {
             return .failure(
                 Failure(
@@ -295,7 +409,7 @@ public enum ConfigFile {
             func fail(_ key: String, _ reason: String) {
                 errors.append(ConfigError(line: nil, key: key, reason: reason))
             }
-            guard commandIDs.contains(id) else {
+            guard commandIDs.contains(id) || userCommands.contains(id) else {
                 fail(key, "\(shortcutsKey) has no command \"\(name)\"")
                 continue
             }

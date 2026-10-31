@@ -32,7 +32,7 @@ enum ConfigPatch: Equatable, Sendable {
     /// Whether `load`, a good read or no file, already sets what the patch sets, so writing it
     /// would change nothing but the file's spelling.
     func isSatisfied(by load: ConfigLoad) -> Bool {
-        var contents = ConfigFile.Contents(values: load.values, shortcuts: load.shortcuts)
+        var contents = load.contents
         let before = Self.effective(target, in: contents)
         apply(to: &contents)
         return Self.effective(target, in: contents) == before
@@ -40,7 +40,7 @@ enum ConfigPatch: Equatable, Sendable {
 
     /// `target` as `load` sets it, a missing value or slot at its default.
     static func value(of target: Target, in load: ConfigLoad) -> String {
-        effective(target, in: ConfigFile.Contents(values: load.values, shortcuts: load.shortcuts))
+        effective(target, in: load.contents)
     }
 
     /// `target` as `contents` sets it, a missing value or slot at its default.
@@ -69,7 +69,8 @@ enum ConfigPatch: Equatable, Sendable {
             override[position] = slot
             shortcuts[id] = override.isStandard ? nil : override
         }
-        contents = ConfigFile.Contents(values: values, shortcuts: shortcuts)
+        contents = ConfigFile.Contents(
+            values: values, shortcuts: shortcuts, commands: contents.commands)
     }
 
     /// Sets what the patch sets in `text`, the file's text as read, changing only that key's

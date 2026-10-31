@@ -95,6 +95,9 @@ public final class PaneViewController: NSViewController {
         let undoHistory: UndoHistory?
         /// The app's Open With cache; nil where there is none, and Open With is off then.
         let openWith: OpenWith?
+        /// The runs of the user's commands; nil where there are none, and those commands are
+        /// off then.
+        let commandRuns: CommandRuns?
         /// Runs after each command, so the window shows what it changed.
         let didRunCommand: @MainActor () -> Void
     }
@@ -166,7 +169,10 @@ public final class PaneViewController: NSViewController {
 
     /// The settings the last bindings were made for, and those bindings.
     private static var madeBindings:
-        (shortcuts: [CommandID: ShortcutOverride], commanderFKeys: Bool, bindings: KeyBindings)?
+        (
+            shortcuts: [CommandID: ShortcutOverride], commanderFKeys: Bool,
+            commands: [UserCommand], bindings: KeyBindings
+        )?
 
     /// The app's commands with the chords `settings` gives them: `keyBindings(for:)`'s registry.
     /// The menus use the same one.
@@ -174,14 +180,14 @@ public final class PaneViewController: NSViewController {
         keyBindings(for: settings).registry
     }
 
-    /// The bindings `settings` gives the app's commands: the Commander F-key preset while it is
-    /// on and the user's shortcuts (`AppCommands.keyBindings(settings:reserved:fixed:)`), with
+    /// The bindings `settings` gives the app's commands, the user's own among them: the
+    /// Commander F-key preset while it is on and the user's shortcuts (`AppCommands.keyBindings(settings:reserved:fixed:)`), with
     /// `MainMenuBuilder.reservedChords` kept for the menus and the Edit items' chords
     /// (`MainMenuBuilder.fixedChords`) kept for their commands. Made again only when those
     /// settings change, never per key; the Settings window records chords against the same ones.
     public static func keyBindings(for settings: Settings) -> KeyBindings {
         if let made = madeBindings, made.shortcuts == settings.shortcuts,
-            made.commanderFKeys == settings.commanderFKeys
+            made.commanderFKeys == settings.commanderFKeys, made.commands == settings.commands
         {
             return made.bindings
         }
@@ -197,7 +203,7 @@ public final class PaneViewController: NSViewController {
         for dropped in bindings.dropped {
             logger.error("\(dropped.description, privacy: .public)")
         }
-        madeBindings = (settings.shortcuts, settings.commanderFKeys, bindings)
+        madeBindings = (settings.shortcuts, settings.commanderFKeys, settings.commands, bindings)
         return bindings
     }
 
@@ -485,8 +491,12 @@ public final class PaneViewController: NSViewController {
         binding(for: id).title?(context())
     }
 
+    /// A built-in command's binding, or a user command's from the settings as they are now.
     private func binding(for id: CommandID) -> CommandBinding {
-        guard let binding = Self.bindings[id] else {
+        guard
+            let binding = Self.bindings[id]
+                ?? pane.settings.commands.first(where: { $0.id == id })?.binding
+        else {
             preconditionFailure("no command is bound to \(id)")
         }
         return binding
@@ -518,7 +528,7 @@ public final class PaneViewController: NSViewController {
             showPalette: link.showPalette, showItemPalette: link.showItemPalette, folder: folder,
             fileOperations: link.fileOperations,
             editName: { [weak self] in self?.editName() }, clipboard: link.clipboard,
-            undoHistory: link.undoHistory,
+            undoHistory: link.undoHistory, commandRuns: link.commandRuns,
             beep: { [weak self] in self?.keyListing.tableView.beep() }, isKeyRepeat: isKeyRepeat)
     }
 

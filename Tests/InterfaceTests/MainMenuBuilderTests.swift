@@ -1,10 +1,10 @@
 import AppKit
-import Browser
 import BrowserTestSupport
 import Foundation
 import TestSupport
 import Testing
 
+@testable import Browser
 @testable import Interface
 
 /// Every item in `menu` and its submenus, depth first.
@@ -82,7 +82,13 @@ private func buildMenu(_ registry: CommandRegistry) throws -> NSMenu {
 }
 
 @MainActor @Test func everyRegisteredCommandHasAMenuItem() throws {
-    let registry = try AppCommands.registry()
+    // The user's commands from the config file among them
+    // (docs/decisions/0141-config-commands.md).
+    let load = configLoad(
+        #"{"commands": [{"title": "Pull", "run": ["git", "pull"]}, {"title": "List", "run": ["ls"]}]}"#
+    )
+    try #require(load.errors.isEmpty)
+    let registry = try AppCommands.registry(userCommands: load.commands)
     let menu = try buildMenu(registry)
     // A hidden item runs its command on a second chord; it doesn't list it.
     var listed = Set(
@@ -91,7 +97,8 @@ private func buildMenu(_ registry: CommandRegistry) throws -> NSMenu {
     // the keys.
     listed.formUnion(MainMenuBuilder.actionsRunningCommands.compactMap(\.command))
 
-    let missing = AppCommands.bindings.map(\.command).filter { !listed.contains($0.id) }
+    #expect(registry.commands.count == AppCommands.commands.count + 2)
+    let missing = registry.commands.filter { !listed.contains($0.id) }
 
     #expect(
         missing.isEmpty,
@@ -455,7 +462,8 @@ private struct TextFieldWindow {
             "Copy to Other Pane", "Move to Other Pane", "", "Open With",
             "Show Package Contents", "Quick Look",
             "Reveal in Finder",
-            "Open Terminal Here", "", "Move to Trash", "", "Filter", "", TagCommands.menuTitle,
+            "Open Terminal Here", "", "Move to Trash", "", "Filter", "", TagCommands.menuTitle, "",
+            UserCommand.menuTitle,
         ])
     let edit = try #require(menu.items.first { $0.title == "Edit" }?.submenu)
     #expect(edit.items.filter { !$0.isHidden }.map(\.title).contains("Copy Path"))

@@ -19,6 +19,9 @@ enum ContextMenuBuilder {
         case share
         /// Finder's tag dots for the selection (`TagDotsView`).
         case tags
+        /// A Commands submenu of the user's commands in the registry, left out when there are
+        /// none (docs/decisions/0141-config-commands.md).
+        case userCommands
         case separator
     }
 
@@ -53,6 +56,7 @@ enum ContextMenuBuilder {
         .tags,
         .separator,
         .command(SystemCommands.revealInFinder.id),
+        .userCommands,
         .separator,
         .command(FileCommands.moveToTrash.id),
     ]
@@ -125,16 +129,19 @@ enum ContextMenuBuilder {
                 let item = NSMenuItem()
                 item.view = dots
                 menu.addItem(item)
+            case .userCommands:
+                let commands = registry.commands.filter { UserCommand.isUser($0.id) }
+                guard !commands.isEmpty else { continue }
+                let submenu = NSMenu(title: UserCommand.menuTitle)
+                for command in commands {
+                    submenu.addItem(commandItem(command, target: target))
+                }
+                let item = NSMenuItem(title: UserCommand.menuTitle, action: nil, keyEquivalent: "")
+                item.submenu = submenu
+                menu.addItem(item)
             case .command(let id):
                 guard let command = registry.command(for: id) else { throw .unregistered(id) }
-                let menuItem = NSMenuItem(
-                    title: command.title, action: #selector(ListingTableView.runMenuCommand(_:)),
-                    keyEquivalent: "")
-                menuItem.representedObject = id
-                menuItem.target = target
-                if let chord = MainMenuBuilder.menuChords(of: command).first {
-                    MainMenuBuilder.set(chord, on: menuItem)
-                }
+                let menuItem = commandItem(command, target: target)
                 if let symbol = symbols[id] {
                     guard
                         let image = NSImage(
@@ -148,5 +155,18 @@ enum ContextMenuBuilder {
             }
         }
         return menu
+    }
+
+    /// An item that runs `command` on `target`, with its first chord.
+    private static func commandItem(_ command: Command, target: ListingTableView) -> NSMenuItem {
+        let item = NSMenuItem(
+            title: command.title, action: #selector(ListingTableView.runMenuCommand(_:)),
+            keyEquivalent: "")
+        item.representedObject = command.id
+        item.target = target
+        if let chord = MainMenuBuilder.menuChords(of: command).first {
+            MainMenuBuilder.set(chord, on: item)
+        }
+        return item
     }
 }

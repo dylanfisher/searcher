@@ -438,9 +438,11 @@ public actor ConfigStore {
     /// `load` with the patches waiting set in it; a load with an error as it is.
     private func withPatches(_ load: ConfigLoad) -> ConfigLoad {
         guard load.errors.isEmpty, !queue.isEmpty else { return load }
-        var contents = ConfigFile.Contents(values: load.values, shortcuts: load.shortcuts)
+        var contents = load.contents
         for (patch, _) in queue.values { patch.apply(to: &contents) }
-        return ConfigLoad(outcome: .values(contents.values, shortcuts: contents.shortcuts))
+        return ConfigLoad(
+            outcome: .values(
+                contents.values, shortcuts: contents.shortcuts, commands: contents.commands))
     }
 
     /// Sends a change in whether the writes fail, and logs a failure.

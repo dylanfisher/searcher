@@ -3,10 +3,12 @@ import Base
 import Browser
 
 /// The operations panel at the bottom of a browser window: one `OperationRowView` per running
-/// or queued file operation, in the order queued. It shows only the queue's snapshots and sends
-/// pause, resume and cancel through `Control`, so it never reads the file system or waits on the
-/// queue. A finished operation leaves the panel, unless it failed, was refused, or left part of
-/// an item behind: that row stays, showing why, until the user clears it.
+/// or queued file operation, and one `CommandRunRowView` per run of a user command the window
+/// started (docs/decisions/0141-config-commands.md), each in the order the panel first saw it.
+/// It shows only the queue's snapshots and sends pause, resume and cancel through `Control`, so
+/// it never reads the file system or waits on the queue. A finished operation leaves the panel,
+/// unless it failed, was refused, or left part of an item behind: that row stays, showing why,
+/// until the user clears it.
 ///
 /// It asks to be shown (`onNeedsAttention`) when an operation is still unfinished
 /// `attentionDelay` after the panel first saw it, or finishes in trouble, so a short operation
@@ -46,6 +48,22 @@ final class OperationsViewController: NSViewController {
             cancel: { preconditionFailure("\($0) has no queue to cancel it") })
     }
 
+    /// What a command run's row button sends.
+    struct CommandControl {
+        let stop: @MainActor (CommandRuns.ID) -> Void
+        let clear: @MainActor (CommandRuns.ID) -> Void
+
+        /// Sends each call to `runs`.
+        static func sending(to runs: CommandRuns) -> CommandControl {
+            CommandControl(stop: { runs.stop($0) }, clear: { runs.clear($0) })
+        }
+
+        /// For a window with no command runs, which lists none.
+        static let none = CommandControl(
+            stop: { preconditionFailure("\($0) has no runs to stop it in") },
+            clear: { preconditionFailure("\($0) has no runs to clear it from") })
+    }
+
     /// Runs when an operation has been unfinished for `attentionDelay`, or finished in trouble.
     var onNeedsAttention: (@MainActor () -> Void)?
     /// Runs when the user clears a finished row, so every window can clear it with `clear`.
@@ -53,6 +71,7 @@ final class OperationsViewController: NSViewController {
     var onClear: (@MainActor (FileOperationQueue.ID) -> Void)?
 
     private let control: Control
+    private let commandControl: CommandControl
     private let formatter = EntryCellFormatter()
     /// Starts a wait of the given length on the clock, taking the deadline at once.
     private let startWait: DeadlineWait.Start
@@ -74,9 +93,20 @@ final class OperationsViewController: NSViewController {
     private var samples: [FileOperationQueue.ID: (at: Duration, bytes: Int64)] = [:]
     /// Unfinished operations the panel has asked to be shown for, by the wait or the estimate.
     private var asked: Set<FileOperationQueue.ID> = []
+    private var commandRows: [CommandRuns.ID: CommandRunRowView] = [:]
+    /// The unfinished runs' waits for `attentionDelay`.
+    private var commandWaits: [CommandRuns.ID: Task<Void, Never>] = [:]
+    /// The runs the panel has asked to be shown for by the wait, and those it has asked for by
+    /// failing: each asks once each way, so a failure shows even after the user closed the
+    /// panel the run brought up.
+    private var commandsAsked: Set<CommandRuns.ID> = []
+    private var commandsFailed: Set<CommandRuns.ID> = []
 
-    init<C: Clock<Duration>>(control: Control, clock: C = ContinuousClock()) {
+    init<C: Clock<Duration>>(
+        control: Control, commandControl: CommandControl = .none, clock: C = ContinuousClock()
+    ) {
         self.control = control
+        self.commandControl = commandControl
         startWait = DeadlineWait.make(on: clock)
         let start = clock.now
         elapsed = { start.duration(to: clock.now) }
@@ -92,14 +122,18 @@ final class OperationsViewController: NSViewController {
         rows[id]
     }
 
+    func commandRow(for id: CommandRuns.ID) -> CommandRunRowView? {
+        commandRows[id]
+    }
+
     /// Whether the panel has no rows.
-    var isEmpty: Bool { rows.isEmpty }
+    var isEmpty: Bool { rows.isEmpty && commandRows.isEmpty }
 
     /// Shows the queue's latest snapshots: every unfinished operation, and those finished since
     /// the last ones.
     func show(_ snapshots: [FileOperationQueue.Snapshot]) {
         _ = view
-        let wasEmpty = rows.isEmpty
+        let wasEmpty = isEmpty
         let listed = Set(snapshots.map(\.id))
         for snapshot in snapshots {
             let id = snapshot.id
@@ -124,6 +158,59 @@ final class OperationsViewController: NSViewController {
             removeRow(id)
         }
         showEmpty(wasEmpty: wasEmpty)
+    }
+
+    /// Shows the runs of user commands the window lists, every one of them: a row leaves when
+    /// its run does. The panel asks to be shown for a run still going `attentionDelay` after it
+    /// first saw it, as for a file operation, and for one that failed, once for each.
+    func show(commandRuns runs: [CommandRuns.Run]) {
+        _ = view
+        let wasEmpty = isEmpty
+        for run in runs {
+            let row = commandRows[run.id] ?? addCommandRow(for: run.id)
+            row.show(run)
+            if CommandRunRowView.isFailed(run.phase) {
+                commandWaits.removeValue(forKey: run.id)?.cancel()
+                if commandsFailed.insert(run.id).inserted { onNeedsAttention?() }
+            } else if !commandsAsked.contains(run.id), commandWaits[run.id] == nil {
+                commandWaits[run.id] = commandWait(for: run.id)
+            }
+        }
+        let listed = Set(runs.map(\.id))
+        for id in commandRows.keys where !listed.contains(id) {
+            commandWaits.removeValue(forKey: id)?.cancel()
+            commandsAsked.remove(id)
+            commandsFailed.remove(id)
+            commandRows.removeValue(forKey: id)?.removeFromSuperview()
+        }
+        showEmpty(wasEmpty: wasEmpty)
+    }
+
+    private func addCommandRow(for id: CommandRuns.ID) -> CommandRunRowView {
+        let row = CommandRunRowView()
+        let control = commandControl
+        row.onStop = { control.stop(id) }
+        row.onClear = { control.clear(id) }
+        commandRows[id] = row
+        stack.addArrangedSubview(row)
+        row.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+        return row
+    }
+
+    private func askForCommand(_ id: CommandRuns.ID) {
+        commandsAsked.insert(id)
+        commandWaits.removeValue(forKey: id)?.cancel()
+        onNeedsAttention?()
+    }
+
+    /// Asks to be shown if run `id` is still listed once `attentionDelay` has passed.
+    private func commandWait(for id: CommandRuns.ID) -> Task<Void, Never> {
+        let wait = startWait(Self.attentionDelay)
+        return Task { [weak self] in
+            guard await DeadlineWait.reached(wait) else { return }
+            guard let self, !Task.isCancelled, commandWaits[id] != nil else { return }
+            askForCommand(id)
+        }
     }
 
     override func loadView() {
@@ -193,7 +280,7 @@ final class OperationsViewController: NSViewController {
 
     /// Drops the finished row of `id`, if there is one.
     func clear(_ id: FileOperationQueue.ID) {
-        let wasEmpty = rows.isEmpty
+        let wasEmpty = isEmpty
         kept.remove(id)
         removeRow(id)
         showEmpty(wasEmpty: wasEmpty)
@@ -203,11 +290,11 @@ final class OperationsViewController: NSViewController {
     /// rows have the margin above and below them; the empty line, centered in its own height,
     /// has none.
     private func showEmpty(wasEmpty: Bool) {
-        emptyRow.isHidden = !rows.isEmpty
-        let margin = rows.isEmpty ? 0 : Margin.standard
+        emptyRow.isHidden = !isEmpty
+        let margin = isEmpty ? 0 : Margin.standard
         stack.edgeInsets.top = margin
         stack.edgeInsets.bottom = margin
-        if rows.isEmpty, !wasEmpty { onEmptied?() }
+        if isEmpty, !wasEmpty { onEmptied?() }
     }
 
     /// Drops the wait, sample and ask of a finished or vanished operation.

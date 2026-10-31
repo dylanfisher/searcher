@@ -1,4 +1,6 @@
-/// The one list of command sets the app registers.
+/// The one list of command sets the app registers. The user's own commands from the config file
+/// (`Settings.commands`) are registered after them, and change as the file does
+/// (docs/decisions/0141-config-commands.md).
 public enum AppCommands {
     public static let sets: [any CommandSet.Type] = [
         NavigationCommands.self,
@@ -27,13 +29,16 @@ public enum AppCommands {
         bindings.map(\.command)
     }
 
-    /// A registry holding every command in `sets` with its default chords; throws if two share
-    /// an ID or a chord.
-    public static func registry() throws(CommandRegistry.Conflict) -> CommandRegistry {
-        try KeyBindings(commands: commands).registry
+    /// A registry holding every command in `sets` with its default chords, then `userCommands`;
+    /// throws if two share an ID or a chord.
+    public static func registry(userCommands: [UserCommand] = [])
+        throws(CommandRegistry.Conflict) -> CommandRegistry
+    {
+        try KeyBindings(commands: commands + userCommands.map(\.command)).registry
     }
 
-    /// The bindings `settings` asks for: every command in `sets`, with the Commander F-keys
+    /// The bindings `settings` asks for: every command in `sets`, then the user's commands
+    /// (`Settings.commands`), with the Commander F-keys
     /// (`FileCommands.commanderFKeys`) as default alternates while `Settings.commanderFKeys` is
     /// on, and `Settings.shortcuts` over both. No command takes a chord in `reserved`, and each
     /// `fixed` chord stays its command's primary. Throws only for a clash between defaults, as
@@ -43,7 +48,7 @@ public enum AppCommands {
         settings: Settings, reserved: Set<KeyChord>, fixed: [KeyChord: CommandID]
     ) throws(CommandRegistry.Conflict) -> KeyBindings {
         try KeyBindings(
-            commands: commands,
+            commands: commands + settings.commands.map(\.command),
             preset: settings.commanderFKeys ? FileCommands.commanderFKeys : [:],
             overrides: settings.shortcuts, reserved: reserved, fixed: fixed)
     }

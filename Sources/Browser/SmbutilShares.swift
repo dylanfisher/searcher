@@ -20,8 +20,9 @@ public protocol ShareEnumeration: Sendable {
 }
 
 /// Lists a server's shares with `smbutil view -N`, which reuses the session a mounted share
-/// holds and never prompts. The tool runs with no shell, its output in UTF-8, and is always
-/// waited for, so it is reaped and never left a zombie (docs/decisions/0115-server-shares.md).
+/// holds and never prompts. The tool runs as a `ChildProcess`, with no shell and its output in
+/// UTF-8, and is always waited for, so it is reaped and never left a zombie
+/// (docs/decisions/0115-server-shares.md).
 public struct SmbutilShares: ShareEnumerator {
     /// Where the system installs `smbutil`.
     public static let tool = URL(fileURLWithPath: "/usr/bin/smbutil")
@@ -54,130 +55,49 @@ public struct SmbutilShares: ShareEnumerator {
 
     /// Starts `smbutil` for `request`. A missing tool throws `toolMissing`.
     func launch(_ request: ShareRequest) throws(ShareListError) -> SmbutilRun {
-        BlockingCallThread.requireCurrent()
-        let process = Process()
-        process.executableURL = executable
-        process.arguments = Self.arguments(for: request)
         var environment = ProcessInfo.processInfo.environment
         environment["LC_ALL"] = "en_US.UTF-8"
-        process.environment = environment
-        process.standardInput = FileHandle.nullDevice
-        let output = Pipe()
-        let errors = Pipe()
-        process.standardOutput = output
-        process.standardError = errors
-        let run = SmbutilRun(process: process, startWait: startWait)
         do {
-            try process.run()
+            return SmbutilRun(
+                process: try ChildProcess.launch(
+                    executable, arguments: Self.arguments(for: request), environment: environment,
+                    keepingOutput: .first(Self.outputCap), errors: .first(Self.outputCap),
+                    killDelay: Self.killDelay, startWait: startWait))
         } catch {
-            // The handler holds the run, which holds the process: let go of it.
-            process.terminationHandler = nil
-            if let error = error as? CocoaError, error.code == .fileNoSuchFile {
-                throw .toolMissing
+            switch error {
+            case .missing: throw .toolMissing
+            case .failed(let reason): throw .failed(reason)
             }
-            throw .failed("\(executable.path) didn't start: \(error.localizedDescription)")
         }
-        run.drain(output.fileHandleForReading, isOutput: true)
-        run.drain(errors.fileHandleForReading, isOutput: false)
-        return run
     }
 }
 
-/// One `smbutil` process. Its stdout and stderr are each drained on a thread of their own, since
-/// a full pipe would stall it; its end is waited for with a semaphore its termination handler
-/// signals, not `waitUntilExit`, which runs the run loop.
-final class SmbutilRun: ShareEnumeration, @unchecked Sendable {
-    private let process: Process
-    private let startWait: DeadlineWait.Start
-    /// Signalled once the process has exited and been reaped.
-    private let exitedSignal = DispatchSemaphore(value: 0)
-    /// Signalled once per pipe drained to its end.
-    private let drainedSignal = DispatchSemaphore(value: 0)
+/// One `smbutil` process, its end read as a share list.
+final class SmbutilRun: ShareEnumeration, Sendable {
+    private let process: ChildProcess
 
-    // `lock` guards everything below.
-    private let lock = NSLock()
-    private var output = Data()
-    private var errors = Data()
-    private var counts = (output: 0, errors: 0)
-    private var readFailure: String?
-    private var exited = false
-    private var terminated = false
-
-    init(
-        process: Process,
-        startWait: @escaping DeadlineWait.Start
-    ) {
+    init(process: ChildProcess) {
         self.process = process
-        self.startWait = startWait
-        process.terminationHandler = { process in
-            // The handler holds the run, which holds the process: let go of it.
-            process.terminationHandler = nil
-            self.lock.withLock { self.exited = true }
-            self.exitedSignal.signal()
-        }
     }
 
     /// The process's id, once it has started.
-    var pid: pid_t { process.processIdentifier }
+    var pid: pid_t { process.pid }
 
     /// The bytes read so far from stdout and from stderr.
-    var bytesRead: (output: Int, errors: Int) {
-        lock.withLock { counts }
-    }
-
-    /// Reads `handle` to its end on a thread of its own. Stdout keeps at most
-    /// `SmbutilShares.outputCap` bytes, and stderr as much; the rest is read and dropped.
-    func drain(_ handle: FileHandle, isOutput: Bool) {
-        BlockingCallThread.start { [self] in
-            defer { drainedSignal.signal() }
-            var buffer = [UInt8](repeating: 0, count: 64 * 1024)
-            while true {
-                // `read(2)`, not `FileHandle.read(upToCount:)`, which waits for a full buffer.
-                let count = buffer.withUnsafeMutableBytes {
-                    read(handle.fileDescriptor, $0.baseAddress, $0.count)
-                }
-                if count < 0, errno == EINTR { continue }
-                if count < 0 {
-                    let code = errno
-                    lock.withLock {
-                        readFailure =
-                            "reading smbutil's output failed: \(String(cString: strerror(code)))"
-                    }
-                    return
-                }
-                if count == 0 { return }
-                let chunk = Data(buffer[..<count])
-                lock.withLock {
-                    if isOutput {
-                        counts.output += chunk.count
-                        if output.count <= SmbutilShares.outputCap { output.append(chunk) }
-                    } else {
-                        counts.errors += chunk.count
-                        if errors.count <= SmbutilShares.outputCap { errors.append(chunk) }
-                    }
-                }
-            }
-        }
-    }
+    var bytesRead: (output: Int, errors: Int) { process.bytesRead }
 
     func wait() -> Result<ShareList, ShareListError> {
-        BlockingCallThread.requireCurrent()
-        exitedSignal.wait()
-        drainedSignal.wait()
-        drainedSignal.wait()
-        let (output, errors, outputCount, readFailure) = lock.withLock {
-            (self.output, self.errors, counts.output, self.readFailure)
-        }
-        if let readFailure { return .failure(.failed(readFailure)) }
-        if process.terminationReason == .uncaughtSignal { return .failure(.unreachable) }
-        switch process.terminationStatus {
+        let end = process.wait()
+        if let readFailure = end.readFailure { return .failure(.failed(readFailure)) }
+        if end.isSignal { return .failure(.unreachable) }
+        switch end.status {
         case 0:
-            guard outputCount <= SmbutilShares.outputCap else { return .failure(.unparsable) }
-            return Result { () throws(ShareListError) in try ShareNames.parse(output) }
+            guard end.outputCount <= SmbutilShares.outputCap else { return .failure(.unparsable) }
+            return Result { () throws(ShareListError) in try ShareNames.parse(end.output) }
         case 77:
             return .failure(.rejected)
         case let status:
-            let firstLine = String(decoding: errors, as: UTF8.self)
+            let firstLine = String(decoding: end.errors, as: UTF8.self)
                 .split(separator: "\n").first.map(String.init)
             return .failure(.failed(firstLine ?? "smbutil exited with status \(status)"))
         }
@@ -185,20 +105,6 @@ final class SmbutilRun: ShareEnumeration, @unchecked Sendable {
 
     /// Sends the process `SIGTERM`, and `SIGKILL` if it is still running `killDelay` later.
     func terminate() {
-        let first = lock.withLock {
-            guard !exited, !terminated else { return false }
-            terminated = true
-            process.terminate()
-            return true
-        }
-        guard first else { return }
-        let wait = startWait(SmbutilShares.killDelay)
-        Task { [self] in
-            guard await DeadlineWait.reached(wait) else { return }
-            lock.withLock {
-                guard !exited else { return }
-                kill(pid, SIGKILL)
-            }
-        }
+        process.terminate()
     }
 }

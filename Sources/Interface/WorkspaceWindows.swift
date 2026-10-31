@@ -123,6 +123,9 @@ public final class WorkspaceWindows {
     /// The space free on each volume, for every window's status bar. A finished file operation
     /// has it read again.
     let freeSpace: FreeSpace
+    /// The runs of the user's commands, each listed in the operations panel of the window that
+    /// started it (docs/decisions/0141-config-commands.md). The app stops them as it quits.
+    public let commandRuns: CommandRuns
     /// The unfinished operations in the queue's latest snapshots, for a window that takes over
     /// another's operations as it closes.
     private var unfinished: [FileOperationQueue.Snapshot] = []
@@ -143,11 +146,13 @@ public final class WorkspaceWindows {
     /// Windows whose workspaces and session are saved to `store`; nil saves nothing.
     /// `mountTable` is the app's one table: the one `service` lists servers from, when it has
     /// one, since each table made reads the mounts again on every mount event. `freeSpace`
-    /// reads the volumes' free space for the status bars.
+    /// reads the volumes' free space for the status bars. `commandRuns` runs the user's
+    /// commands.
     public init(
         service: ListingService, mountTable: MountTable, systemActions: any SystemActions,
         settings: Settings, folderSizes: FolderSizeService?, clipboard: any FileClipboard,
-        store: WorkspaceStore?, cache: ListingCache? = nil, freeSpace: FreeSpace = FreeSpace()
+        store: WorkspaceStore?, cache: ListingCache? = nil, freeSpace: FreeSpace = FreeSpace(),
+        commandRuns: CommandRuns = CommandRuns()
     ) {
         precondition(
             service.mounts.map { $0 === mountTable } ?? true,
@@ -160,6 +165,7 @@ public final class WorkspaceWindows {
         self.folderSizes = folderSizes
         self.cache = cache
         self.freeSpace = freeSpace
+        self.commandRuns = commandRuns
         folderVisits = FolderVisits(store: store)
         favorites = Favorites(settings: settings)
         self.clipboard = CutState(clipboard: clipboard)
@@ -201,6 +207,7 @@ public final class WorkspaceWindows {
         }
         list.onForget = { [weak self] id in self?.forgetSnapshot(id) }
         list.onSnapshot = { [weak self] snapshot in self?.snapshotChanged(snapshot) }
+        commandRuns.observe(for: self) { [weak self] in self?.commandRunsChanged() }
     }
 
     /// Cancels every file operation as the app quits, so a copy removes what it was writing and
@@ -989,7 +996,7 @@ public final class WorkspaceWindows {
             freeSpace: freeSpace, settings: settings,
             fileOperations: fileOperations,
             clipboard: clipboard, mountTable: mountTable, undoHistory: undoHistory,
-            openWith: openWith, folderVisits: folderVisits,
+            openWith: openWith, commandRuns: commandRuns, folderVisits: folderVisits,
             takePaneController: { [weak self] id, pane in self?.takePaneController(id, of: pane) },
             openSavedWorkspace: { [weak self] id in self?.open(savedWorkspace: id) })
         controller.onCommand = { [weak self] in self?.showList() }
@@ -1008,6 +1015,7 @@ public final class WorkspaceWindows {
             owners[operation.id] = workspace.id
         }
         controller.showOperations(operations(of: controller))
+        controller.showCommandRuns(commandRuns(of: controller))
         let window = controller.requiredWindow
         if let frame {
             window.setFrame(Self.placed(frame, on: screens()), display: false)
@@ -1100,6 +1108,23 @@ public final class WorkspaceWindows {
         prompter.operationsChanged(snapshots)
     }
 
+    /// The runs `controller`'s window lists: those it started, and while it is the most recently
+    /// active window, those whose window is gone.
+    private func commandRuns(of controller: BrowserWindowController) -> [CommandRuns.Run] {
+        let front = frontController
+        return commandRuns.runs.filter { run in
+            if run.workspace == controller.workspace.id { return true }
+            return controller === front && run.workspace.flatMap(self.controller(of:)) == nil
+        }
+    }
+
+    /// Shows each window the runs it lists.
+    private func commandRunsChanged() {
+        for controller in controllers {
+            controller.showCommandRuns(commandRuns(of: controller))
+        }
+    }
+
     /// The user cleared the finished row of `id`: it goes for good.
     private func clearOperation(_ id: FileOperationQueue.ID) {
         troubled.removeAll { $0.id == id }
@@ -1127,6 +1152,7 @@ public final class WorkspaceWindows {
         controllers.removeAll { $0 === controller }
         list.windowClosed(controller.workspace)
         handOverOperations(of: controller.workspace.id)
+        commandRuns.handOver(from: controller.workspace.id, to: frontController?.workspace.id)
         forgetWindow(controller.workspace.id)
         snapshotFramesShown[controller.workspace.id] = nil
         unsaved.remove(ObjectIdentifier(controller.workspace))

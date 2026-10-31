@@ -57,6 +57,10 @@ public struct CommandContext {
     /// The app's undo history of file changes, for Undo and Redo. Nil where there is none; those
     /// commands are off then, and without `fileOperations`, which runs them.
     public let undoHistory: UndoHistory?
+    /// Runs the user's commands from the config file, each listed in the window that started
+    /// it. Nil where there is none, as in a window the UI bench opens; those commands are off
+    /// then.
+    public let commandRuns: CommandRuns?
     /// Plays the alert sound, as AppKit does for a key whose menu item is off: for Undo or Redo
     /// pressed with nothing it can do. Only the view can; a context built without it traps when
     /// a press finds nothing to do.
@@ -113,6 +117,7 @@ public struct CommandContext {
         editName: (@MainActor () -> Void)? = nil,
         clipboard: CutState? = nil,
         undoHistory: UndoHistory? = nil,
+        commandRuns: CommandRuns? = nil,
         beep: @escaping @MainActor () -> Void = {
             preconditionFailure("this command context can't beep")
         },
@@ -143,6 +148,7 @@ public struct CommandContext {
         self.editName = editName
         self.clipboard = clipboard
         self.undoHistory = undoHistory
+        self.commandRuns = commandRuns
         self.beep = beep
         self.isKeyRepeat = isKeyRepeat
     }

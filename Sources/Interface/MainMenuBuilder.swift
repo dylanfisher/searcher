@@ -40,6 +40,9 @@ public enum MainMenuBuilder {
         case submenu(Menu)
         /// The Open With submenu for the selection of the table with the keys.
         case openWith
+        /// The Commands submenu: the user's commands in the registry, or Open Config File, where
+        /// they are defined, while there are none (docs/decisions/0141-config-commands.md).
+        case userCommands
         case separator
     }
 
@@ -75,6 +78,13 @@ public enum MainMenuBuilder {
         required init(coder: NSCoder) {
             preconditionFailure("menu items aren't decoded")
         }
+    }
+
+    /// The Commands submenu, which `showUserCommands` fills again when the user's commands
+    /// change.
+    final class UserCommandsMenu: NSMenu {
+        /// The IDs and titles of the commands its items run, as last filled; nil before.
+        fileprivate var shown: (ids: [CommandID], titles: [String])?
     }
 
     /// Why the menus couldn't be built from the registry.
@@ -228,7 +238,7 @@ public enum MainMenuBuilder {
                 case .command(let id): [id]
                 case .standard(let standard): standard.command.map { [$0] } ?? []
                 case .submenu(let submenu): commands(in: submenu)
-                case .openWith, .separator: []
+                case .openWith, .userCommands, .separator: []
                 }
             }
         }
@@ -248,7 +258,7 @@ public enum MainMenuBuilder {
                 switch item {
                 case .command(let id): shows ? [] : [id]
                 case .submenu(let submenu): commands(in: submenu, showsChords: shows)
-                case .standard, .openWith, .separator: []
+                case .standard, .openWith, .userCommands, .separator: []
                 }
             }
         }
@@ -282,11 +292,13 @@ public enum MainMenuBuilder {
                 // Where Finder puts Find.
                 .command(ViewCommands.filter.id),
                 .separator,
-                // Where Finder puts Tags… and its tag dots, last.
+                // Where Finder puts Tags… and its tag dots.
                 .submenu(
                     Menu(
                         title: TagCommands.menuTitle,
                         items: TagCommands.commands.map { .command($0.command.id) })),
+                .separator,
+                .userCommands,
             ]),
         Menu(
             title: "Edit",
@@ -379,10 +391,7 @@ public enum MainMenuBuilder {
     {
         let bar = try build(appName: appName, registry: PaneViewController.registry(for: settings))
         showChecks(in: bar, settings: settings)
-        settings.observe(for: bar) { [weak bar, weak settings] in
-            guard let bar, let settings else { return }
-            showChords(in: bar, registry: PaneViewController.registry(for: settings))
-        }
+        follow(settings, in: bar)
         app.mainMenu = bar
         app.windowsMenu = submenu(titled: windowMenu.title, in: bar)
         app.helpMenu = submenu(titled: helpMenu.title, in: bar)
@@ -391,6 +400,18 @@ public enum MainMenuBuilder {
         }
         app.servicesMenu = submenu(titled: servicesMenu.title, in: appMenu)
         app.registerServicesMenuSendTypes(ListingViewController.serviceSendTypes, returnTypes: [])
+    }
+
+    /// Has `bar` show the user's commands and every command's chords as `settings` gives
+    /// them after each change, for as long as `bar` exists. A change of the commands fills the
+    /// Commands submenus again, once; any other change leaves them.
+    static func follow(_ settings: Settings, in bar: NSMenu) {
+        settings.observe(for: bar) { [weak bar, weak settings] in
+            guard let bar, let settings else { return }
+            let registry = PaneViewController.registry(for: settings)
+            showUserCommands(in: bar, registry: registry)
+            showChords(in: bar, registry: registry)
+        }
     }
 
     static func build(appName: String, registry: CommandRegistry) throws(BuildError) -> NSMenu {
@@ -535,6 +556,12 @@ public enum MainMenuBuilder {
                         .openWith()
                 }).item
             ]
+        case .userCommands:
+            let submenu = UserCommandsMenu(title: UserCommand.menuTitle)
+            fill(submenu, registry: registry)
+            let item = NSMenuItem(title: UserCommand.menuTitle, action: nil, keyEquivalent: "")
+            item.submenu = submenu
+            return [item]
         case .command(let id):
             guard let command = registry.command(for: id) else {
                 throw .unregistered(id, menu: menu.title)
@@ -570,6 +597,49 @@ public enum MainMenuBuilder {
                 showsChords: menu.showsChords)
             hide(alternate)
             return [menuItem, alternate]
+        }
+    }
+
+    /// Fills each Commands submenu in `bar` again with the user's commands in `registry`, if
+    /// they changed since it was filled. `showChords` gives the items their chords.
+    static func showUserCommands(in bar: NSMenu, registry: CommandRegistry) {
+        for case let menu as UserCommandsMenu in allItems(in: bar).compactMap(\.submenu) {
+            fill(menu, registry: registry)
+        }
+    }
+
+    /// Gives `menu` an item for each user command in `registry`, in its order, with a hidden one
+    /// beside it for its second chord; or, with none, an item for Open Config File, which
+    /// shows no chord, as the app menu's item has it. Changes nothing when the commands' IDs
+    /// and titles are those it shows.
+    private static func fill(_ menu: UserCommandsMenu, registry: CommandRegistry) {
+        let commands = registry.commands.filter { UserCommand.isUser($0.id) }
+        let shown = (ids: commands.map(\.id), titles: commands.map(\.title))
+        if let old = menu.shown, old.ids == shown.ids, old.titles == shown.titles { return }
+        menu.shown = shown
+        menu.removeAllItems()
+        let action = #selector(ListingTableView.runMenuCommand(_:))
+        guard !commands.isEmpty else {
+            let id = SystemCommands.openConfigFile.id
+            guard let command = registry.command(for: id) else {
+                preconditionFailure("the Commands menu lists \(id), which isn't registered")
+            }
+            let item = CommandItem(
+                title: command.title, action: action, command: id, position: 0,
+                showsChords: false)
+            item.representedObject = id
+            menu.addItem(item)
+            return
+        }
+        for command in commands {
+            for position in 0..<2 {
+                let item = CommandItem(
+                    title: command.title, action: action, command: command.id,
+                    position: position, showsChords: true)
+                item.representedObject = command.id
+                if position > 0 { hide(item) }
+                menu.addItem(item)
+            }
         }
     }
 

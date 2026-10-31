@@ -1,7 +1,8 @@
 # 0067. Operations panel: one app queue, each operation listed in its own window
 
 - **Date:** 2026-10-23
-- **Status:** accepted
+- **Status:** accepted; amended by [0141](0141-config-commands.md) (the panel lists the
+  runs of the user's commands)
 
 ## Context
 

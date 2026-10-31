@@ -108,7 +108,10 @@ private func changedValue(_ preference: Settings.Preference) -> Settings.Value {
     let keys = text.split(separator: "\n").filter { $0.hasPrefix("  \"") }.map {
         String($0.dropFirst(3).prefix { $0 != "\"" })
     }
-    #expect(keys == Settings.preferences.map(\.name) + [ConfigFile.shortcutsKey])
+    #expect(
+        keys == Settings.preferences.map(\.name) + [
+            ConfigFile.commandsKey, ConfigFile.shortcutsKey,
+        ])
 }
 
 /// The default text sets every preference to its default and changes no shortcut, and has a
