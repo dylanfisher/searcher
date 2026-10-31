@@ -155,10 +155,6 @@ private func localVolume(of path: String) async throws -> VolumeIdentity {
     }
 }
 
-private func makeFile(_ path: String, size: Int) throws {
-    try Data(count: size).write(to: URL(fileURLWithPath: path))
-}
-
 @Test func aFolderOnDiskGetsTheWalkersTotal() async throws {
     let folder = try TemporaryFolder("FolderSizeServiceTests")
     let root = folder.url.path + "/tree"

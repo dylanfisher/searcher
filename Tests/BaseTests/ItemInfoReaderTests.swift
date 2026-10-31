@@ -29,7 +29,7 @@ private func tag(_ url: URL, _ names: [String]) throws {
 @Test func readsAPackageAsAFile() throws {
     let folder = try TemporaryFolder("ItemInfoReaderTests")
     let url = folder.url.appending(path: "Tool.app", directoryHint: .isDirectory)
-    try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false)
+    try makeFolder(url)
     try tag(url, ["Blue"])
 
     let info = try ItemInfoReader().info(at: url.path)

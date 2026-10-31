@@ -485,8 +485,7 @@ extension ListingState {
 
 @MainActor @Test func openOnAPackageHandsItToTheSystemAsAFile() async throws {
     let root = try TemporaryFolder("PaneTests")
-    try FileManager.default.createDirectory(
-        at: root.url.appending(path: "App.app/Contents"), withIntermediateDirectories: true)
+    try makeFolder(root.url.appending(path: "App.app/Contents"))
     let actions = StubSystemActions()
     let pane = Pane(
         location: Location(path: root.url.path), service: ListingService(),
@@ -506,8 +505,7 @@ extension ListingState {
 private func linkTree() async throws -> (Pane, StubSystemActions, TemporaryFolder) {
     let root = try TemporaryFolder("PaneTests")
     let path = root.url.path
-    try FileManager.default.createDirectory(
-        atPath: path + "/folder", withIntermediateDirectories: false)
+    try makeFolder(path + "/folder")
     try Data().write(to: root.url.appending(path: "folder/inside.txt"))
     try Data().write(to: root.url.appending(path: "file.txt"))
     for (link, target) in [
@@ -570,12 +568,10 @@ private func linkTree() async throws -> (Pane, StubSystemActions, TemporaryFolde
 @MainActor
 private func packageLinkTree() async throws -> (Pane, StubSystemActions, TemporaryFolder) {
     let root = try TemporaryFolder("PaneTests")
-    try FileManager.default.createDirectory(
-        at: root.url.appending(path: "Real.app/Contents"), withIntermediateDirectories: true)
+    try makeFolder(root.url.appending(path: "Real.app/Contents"))
     try FileManager.default.createSymbolicLink(
         atPath: root.url.path + "/app link", withDestinationPath: "Real.app")
-    try FileManager.default.createDirectory(
-        at: root.url.appending(path: "plain"), withIntermediateDirectories: false)
+    try makeFolder(root.url.appending(path: "plain"))
     try Data().write(to: root.url.appending(path: "plain/inside.txt"))
     try FileManager.default.createSymbolicLink(
         atPath: root.url.path + "/plain link", withDestinationPath: "plain")
@@ -860,8 +856,7 @@ private func holdLinkChecks(of pane: Pane) -> HeldLinkChecks {
     // it lands last.
     let root = try TemporaryFolder("PaneTests")
     let path = root.url.path
-    try FileManager.default.createDirectory(
-        atPath: path + "/folder", withIntermediateDirectories: false)
+    try makeFolder(path + "/folder")
     try FileManager.default.createSymbolicLink(
         atPath: path + "/folder link", withDestinationPath: "folder")
     let link = DirectoryEntry(

@@ -328,7 +328,7 @@ private func openConfigBinding() throws -> CommandBinding {
 @MainActor @Test func aFolderAtTheConfigFilesPathIsReported() async throws {
     let folder = try TemporaryFolder("SystemCommandsTests")
     let file = folder.url.appending(path: "config.json")
-    try FileManager.default.createDirectory(at: file, withIntermediateDirectories: false)
+    try makeFolder(file)
     let settings = await configured(folder, file: file)
     let actions = StubSystemActions(defaultApplications: [.plainText: textEdit])
 

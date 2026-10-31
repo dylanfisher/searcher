@@ -309,8 +309,7 @@ private let f8 = KeyChord(.function(8))
 @MainActor @Test func newFolderInColumnViewMakesTheFolderInTheSelectedFolder() async throws {
     let folder = try TemporaryFolder("FileCommandsTests")
     try write("a.txt", in: folder.url.path)
-    try FileManager.default.createDirectory(
-        atPath: folder.url.path + "/_test", withIntermediateDirectories: false)
+    try makeFolder(folder.url.path + "/_test")
     let window = await Window(at: folder.url.path)
     let inner = try await window.showColumns(selectingFolder: "_test")
     let monitor = try await watch(inner)
@@ -330,8 +329,7 @@ private let f8 = KeyChord(.function(8))
 @MainActor @Test func aSelectionMadeWhileNewFolderRunsDoesntMoveItsFolder() async throws {
     let folder = try TemporaryFolder("FileCommandsTests")
     try write("a.txt", in: folder.url.path)
-    try FileManager.default.createDirectory(
-        atPath: folder.url.path + "/_test", withIntermediateDirectories: false)
+    try makeFolder(folder.url.path + "/_test")
     let window = await Window(at: folder.url.path)
     _ = try await window.showColumns(selectingFolder: "_test")
     let trail = try #require(window.tab.focusedPane.columnTrail)

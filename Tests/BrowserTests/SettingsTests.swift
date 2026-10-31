@@ -567,7 +567,7 @@ private func bindings(_ settings: Settings) throws -> KeyBindings {
     let folder = try TemporaryFolder("SettingsTests")
     let file = folder.url.appending(path: "config.json")
     let dropbox = folder.url.appending(path: "Dropbox")
-    try FileManager.default.createDirectory(at: dropbox, withIntermediateDirectories: true)
+    try makeFolder(dropbox)
     let chosen = dropbox.appending(path: "searcher.json")
     try Data(#"{"show-hidden": true}"#.utf8).write(to: chosen)
     let defaults = temporarySuite(in: folder.url.path)
@@ -602,7 +602,7 @@ private func bindings(_ settings: Settings) throws -> KeyBindings {
     let folder = try TemporaryFolder("SettingsTests")
     let file = folder.url.appending(path: "config.json")
     let dropbox = folder.url.appending(path: "Dropbox")
-    try FileManager.default.createDirectory(at: dropbox, withIntermediateDirectories: true)
+    try makeFolder(dropbox)
     let settings = await connected(file, in: folder)
     settings.foldersFirst = true
 
@@ -869,8 +869,7 @@ private func heldSettings(
     let file = folder.url.appending(path: "config.json")
     try Data("{".utf8).write(to: file)
     let chosen = folder.url.appending(path: "Dropbox/searcher.json")
-    try FileManager.default.createDirectory(
-        at: chosen.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try makeFolder(chosen.deletingLastPathComponent())
     try Data(#"{"appearance": "dark"}"#.utf8).write(to: chosen)
     let clock = ManualClock()
     let settings = await connected(file, in: folder, clock: clock)
@@ -897,7 +896,7 @@ private func heldSettings(
     let file = folder.url.appending(path: "config.json")
     try Data("{".utf8).write(to: file)
     let dropbox = folder.url.appending(path: "Dropbox")
-    try FileManager.default.createDirectory(at: dropbox, withIntermediateDirectories: true)
+    try makeFolder(dropbox)
     let clock = ManualClock()
     let settings = await connected(file, in: folder, clock: clock)
     settings.showHidden = true
@@ -957,7 +956,7 @@ private func heldSettings(
     let folder = try TemporaryFolder("SettingsTests")
     let file = folder.url.appending(path: "config.json")
     let dropbox = folder.url.appending(path: "Dropbox")
-    try FileManager.default.createDirectory(at: dropbox, withIntermediateDirectories: true)
+    try makeFolder(dropbox)
     let settings = await connected(file, in: folder)
 
     settings.showHidden = true

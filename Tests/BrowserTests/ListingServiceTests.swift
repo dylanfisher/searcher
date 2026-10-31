@@ -418,7 +418,7 @@ private func waitUntilLoadFinishes(_ service: ListingService, _ lister: GatedLis
 @Test func deniedFolderFailsWithTheError() async throws {
     let folder = FileManager.default.temporaryDirectory
         .appending(path: "ListingServiceTests-\(UUID().uuidString)")
-    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+    try makeFolder(folder)
     defer {
         chmod(folder.path, 0o755)
         do {

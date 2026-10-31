@@ -173,8 +173,7 @@ func intoItselfIgnoresCaseAndTrailingSlashes(source: String, into folder: String
 @Test func measureCountsAFileATreeAndASymlinkAsTheCopierDoes() async throws {
     let folder = try TemporaryFolder("OperationPlanTests")
     let root = folder.url.path
-    try FileManager.default.createDirectory(
-        atPath: root + "/tree/inner", withIntermediateDirectories: true)
+    try makeFolder(root + "/tree/inner")
     try Data(count: 1_000).write(to: URL(fileURLWithPath: root + "/tree/one.bin"))
     try Data(count: 24).write(to: URL(fileURLWithPath: root + "/tree/inner/two.bin"))
     try FileManager.default.createSymbolicLink(

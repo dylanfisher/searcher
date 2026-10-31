@@ -196,7 +196,7 @@ private func freshListing(of folder: String) throws -> Listing {
     @Test func eventsOneLevelInsideAChildFolderReadThatChildOnce() throws {
         let folder = try TemporaryFolder("FolderMonitorTests")
         let sub = folder.url.appending(path: "sub")
-        try FileManager.default.createDirectory(at: sub, withIntermediateDirectories: false)
+        try makeFolder(sub)
         try Data().write(to: sub.appending(path: "a"))
         let events = (0..<500).map {
             FileEvent(path: sub.appending(path: "download-\($0)").path, flags: [.created])
@@ -214,7 +214,7 @@ private func freshListing(of folder: String) throws -> Listing {
     @Test func aWriteInsideAChildFolderIsIgnored() throws {
         let folder = try TemporaryFolder("FolderMonitorTests")
         let sub = folder.url.appending(path: "sub")
-        try FileManager.default.createDirectory(at: sub, withIntermediateDirectories: false)
+        try makeFolder(sub)
         try Data().write(to: folder.url.appending(path: "log"))
         let write = FileEvent(path: sub.appending(path: "x").path, flags: [.modified])
 
@@ -314,7 +314,7 @@ private func freshListing(of folder: String) throws -> Listing {
     @Test func renamingTheWatchedFolderRequestsRelist() async throws {
         let parent = try TemporaryFolder("FolderMonitorTests")
         let watched = parent.url.appending(path: "watched")
-        try FileManager.default.createDirectory(at: watched, withIntermediateDirectories: false)
+        try makeFolder(watched)
         let log = EventLog<FolderChange>()
         let monitor = try FolderMonitor(
             location: Location(path: watched.path), volume: .local, onChange: log.append)

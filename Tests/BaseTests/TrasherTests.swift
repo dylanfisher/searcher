@@ -49,7 +49,7 @@ import os
     @Test func anItemWhoseACLDeniesDeletingItIsTrashedAndPutBackKeepingIt() async throws {
         let image = try await DiskImage("TrasherTests")
         let folder = image.mountPoint + "/Downloads copy"
-        try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: false)
+        try makeFolder(folder)
         try denyDelete(folder)
         let acl = try #require(aclText(folder))
         #expect(acl.contains("deny") && acl.contains("delete"))
@@ -72,7 +72,7 @@ import os
     @Test func aSecondRefusalPutsTheACLBackAndThrowsTheFirst() throws {
         let folder = try TemporaryFolder("TrasherTests")
         let item = folder.url.appending(path: "Downloads copy").path
-        try FileManager.default.createDirectory(atPath: item, withIntermediateDirectories: false)
+        try makeFolder(item)
         try denyDelete(item)
         defer { #expect(throws: Never.self) { try removeACL(item) } }
         let acl = aclText(item)
@@ -131,8 +131,7 @@ import os
     @Test func deletePermanentlyRemovesAFolderAndItsContents() throws {
         let folder = try TemporaryFolder("TrasherTests")
         let tree = folder.url.appending(path: "tree")
-        try FileManager.default.createDirectory(
-            at: tree.appending(path: "inner"), withIntermediateDirectories: true)
+        try makeFolder(tree.appending(path: "inner"))
         try Data().write(to: tree.appending(path: "inner/file"))
 
         try Trasher.deletePermanently(tree.path)

@@ -38,7 +38,7 @@ import Testing
 @Test func resolvingAFolderMakesItsBookmarkAndFollowsItWhenRenamed() async throws {
     let temp = try TemporaryFolder("FavoriteTests")
     let folder = temp.url.appending(path: "a")
-    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+    try makeFolder(folder)
 
     let first = await BlockingCallThread.run { Favorite.resolve(Favorite(path: folder.path)) }
 
@@ -60,7 +60,7 @@ import Testing
     let file = temp.url.appending(path: "a.txt")
     let package = temp.url.appending(path: "Tool.app")
     try Data().write(to: file)
-    try FileManager.default.createDirectory(at: package, withIntermediateDirectories: false)
+    try makeFolder(package)
 
     let fileResolution = await BlockingCallThread.run {
         Favorite.resolve(Favorite(path: file.path))
@@ -85,7 +85,7 @@ import Testing
     let temp = try TemporaryFolder("FavoriteTests")
     let folder = temp.url.appending(path: "target")
     let link = temp.url.appending(path: "link")
-    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+    try makeFolder(folder)
     try FileManager.default.createSymbolicLink(at: link, withDestinationURL: folder)
 
     let first = await BlockingCallThread.run { Favorite.resolve(Favorite(path: link.path)) }
@@ -102,8 +102,8 @@ import Testing
     let temp = try TemporaryFolder("FavoriteTests")
     let folder = temp.url.appending(path: "a")
     let trash = temp.url.appending(path: ".Trash")
-    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
-    try FileManager.default.createDirectory(at: trash, withIntermediateDirectories: false)
+    try makeFolder(folder)
+    try makeFolder(trash)
     let bookmarked = await BlockingCallThread.run { Favorite.resolve(Favorite(path: folder.path)) }
         .favorite
     try FileManager.default.moveItem(at: folder, to: trash.appending(path: "a"))
@@ -112,7 +112,7 @@ import Testing
 
     #expect(trashed == Favorite.Resolution(favorite: bookmarked, state: .missing))
 
-    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+    try makeFolder(folder)
     let remade = await BlockingCallThread.run { Favorite.resolve(bookmarked) }
 
     #expect(remade.state == .folder)
@@ -127,7 +127,7 @@ import Testing
 @Test func aBookmarkThatDoesNotResolveFallsBackToThePathWithAFreshBookmark() async throws {
     let temp = try TemporaryFolder("FavoriteTests")
     let folder = temp.url.appending(path: "a")
-    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+    try makeFolder(folder)
     let dead = Favorite(path: folder.path, bookmark: Data([1, 2, 3]))
 
     let resolution = await BlockingCallThread.run { Favorite.resolve(dead) }

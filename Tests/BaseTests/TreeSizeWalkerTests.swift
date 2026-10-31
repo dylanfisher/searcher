@@ -32,10 +32,6 @@ private func ftsTotal(_ path: String) throws -> TreeSizeWalker.Total {
     return TreeSizeWalker.Total(bytes: bytes, files: files, isPartial: isPartial)
 }
 
-private func makeFile(_ path: String, size: Int) throws {
-    try Data(count: size).write(to: URL(fileURLWithPath: path))
-}
-
 /// Nested folders, a symlink to a large file outside the tree and one to a folder above it, a
 /// file with a second hard link, and enough files in one folder to take several buffers.
 private func makeTree(in root: String, outside: String) throws {

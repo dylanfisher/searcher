@@ -242,11 +242,9 @@ private func names(in folder: String) throws -> Set<String> {
 @MainActor @Test func aCopiedFoldersURLEndsInASlash() async throws {
     let folder = try TemporaryFolder("ClipboardCommandsTests")
     try write("a.txt", in: folder.url.path)
-    try FileManager.default.createDirectory(
-        atPath: folder.url.path + "/docs", withIntermediateDirectories: false)
+    try makeFolder(folder.url.path + "/docs")
     // A package is a folder on disk, and Finder writes its URL with the slash too.
-    try FileManager.default.createDirectory(
-        atPath: folder.url.path + "/App.app", withIntermediateDirectories: false)
+    try makeFolder(folder.url.path + "/App.app")
     let window = await Window(at: folder.url.path)
     window.select("a.txt", "docs", "App.app")
 
@@ -520,8 +518,7 @@ private func names(in folder: String) throws -> Set<String> {
     let destination = try TemporaryFolder("ClipboardCommandsTests")
     try write("a.txt", in: source.url.path)
     try write("z.txt", in: destination.url.path)
-    try FileManager.default.createDirectory(
-        atPath: destination.url.path + "/_test", withIntermediateDirectories: false)
+    try makeFolder(destination.url.path + "/_test")
     let from = await Window(at: source.url.path)
     let to = await Window(at: destination.url.path, clipboard: from.clipboard)
     let inner = try await to.showColumns(selectingFolder: "_test")
@@ -542,8 +539,7 @@ private func names(in folder: String) throws -> Set<String> {
     let source = try TemporaryFolder("ClipboardCommandsTests")
     let destination = try TemporaryFolder("ClipboardCommandsTests")
     try write("a.txt", in: source.url.path)
-    try FileManager.default.createDirectory(
-        atPath: destination.url.path + "/_test", withIntermediateDirectories: false)
+    try makeFolder(destination.url.path + "/_test")
     let from = await Window(at: source.url.path)
     let to = await Window(at: destination.url.path, clipboard: from.clipboard)
     let inner = try await to.showColumns(selectingFolder: "_test")
@@ -568,8 +564,7 @@ private func names(in folder: String) throws -> Set<String> {
     let destination = try TemporaryFolder("ClipboardCommandsTests")
     try write("a.txt", in: source.url.path)
     try write("z.txt", in: destination.url.path)
-    try FileManager.default.createDirectory(
-        atPath: destination.url.path + "/_test", withIntermediateDirectories: false)
+    try makeFolder(destination.url.path + "/_test")
     let from = await Window(at: source.url.path)
     let to = await Window(at: destination.url.path, clipboard: from.clipboard)
     let owner = to.workspace.selectedTab.focusedPane
@@ -603,8 +598,7 @@ private func names(in folder: String) throws -> Set<String> {
     let destination = try TemporaryFolder("ClipboardCommandsTests")
     try write("a.txt", "b.txt", in: source.url.path)
     try write("z.txt", in: destination.url.path)
-    try FileManager.default.createDirectory(
-        atPath: destination.url.path + "/_test", withIntermediateDirectories: false)
+    try makeFolder(destination.url.path + "/_test")
     let from = await Window(at: source.url.path)
     let to = await Window(at: destination.url.path, clipboard: from.clipboard)
     _ = try await to.showColumns(selectingFolder: "_test")
@@ -632,8 +626,7 @@ private func names(in folder: String) throws -> Set<String> {
     let destination = try TemporaryFolder("ClipboardCommandsTests")
     try write("a.txt", in: source.url.path)
     try write("z.txt", in: destination.url.path)
-    try FileManager.default.createDirectory(
-        atPath: destination.url.path + "/_test", withIntermediateDirectories: false)
+    try makeFolder(destination.url.path + "/_test")
     let from = await Window(at: source.url.path)
     let to = await Window(at: destination.url.path, clipboard: from.clipboard)
     _ = try await to.showColumns(selectingFolder: "_test")

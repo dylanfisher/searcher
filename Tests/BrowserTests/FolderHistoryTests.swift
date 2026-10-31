@@ -26,8 +26,7 @@ private func load(
     _ json: String, in folder: TemporaryFolder, problems: EventLog<StoreProblem>
 ) async throws -> FolderHistory {
     let file = historyFile(folder)
-    try FileManager.default.createDirectory(
-        at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try makeFolder(file.deletingLastPathComponent())
     try Data(json.utf8).write(to: file)
     return await store(folder, problems: problems).loadFolderHistory()
 }
@@ -120,8 +119,7 @@ private func load(
 @Test func aHistoryOfAnotherShapeIsDeletedAndReported() async throws {
     let folder = try TemporaryFolder()
     let file = historyFile(folder)
-    try FileManager.default.createDirectory(
-        at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try makeFolder(file.deletingLastPathComponent())
     try Data(#"{"folders":{"/a":{"count":1,"last":0}},"version":2}"#.utf8).write(to: file)
     let problems = EventLog<StoreProblem>()
 

@@ -244,7 +244,7 @@ private func navigate(_ fixture: PaneFixture, to path: String) async {
     let a = root.url.appending(path: "a").path
     let b = root.url.appending(path: "b").path
     for path in [a, b] {
-        try FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: false)
+        try makeFolder(path)
     }
     let pane = Pane(
         location: Location(path: a), service: ListingService(),

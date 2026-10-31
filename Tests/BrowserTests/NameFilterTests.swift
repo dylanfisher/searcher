@@ -225,8 +225,7 @@ private func filterPane() async -> PaneFixture {
 @MainActor @Test func openingALinkToAFolderClearsTheFilterAndALinkToAFileKeepsIt() async throws {
     let root = try TemporaryFolder("NameFilterTests")
     let path = root.url.path
-    try FileManager.default.createDirectory(
-        atPath: path + "/folder", withIntermediateDirectories: false)
+    try makeFolder(path + "/folder")
     try Data().write(to: root.url.appending(path: "folder/inside.txt"))
     try Data().write(to: root.url.appending(path: "file.txt"))
     for (link, target) in [("folder link", "folder"), ("file link", "file.txt")] {

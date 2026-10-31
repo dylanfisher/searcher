@@ -542,7 +542,7 @@ private let cmdJ = KeyChord("j", modifiers: .command)
 @Test func aLinkIsWrittenThroughAndStaysALink() async throws {
     let folder = try TemporaryFolder("ConfigStoreTests")
     let dotfiles = folder.url.appending(path: "dotfiles")
-    try FileManager.default.createDirectory(at: dotfiles, withIntermediateDirectories: true)
+    try makeFolder(dotfiles)
     let target = dotfiles.appending(path: "searcher.json")
     try Data(#"{"show-hidden": true}"#.utf8).write(to: target)
     let file = folder.url.appending(path: "config.json")
@@ -765,8 +765,7 @@ private let cmdJ = KeyChord("j", modifiers: .command)
     }
 
     let writer = Task {
-        try FileManager.default.createDirectory(
-            at: file.deletingLastPathComponent(), withIntermediateDirectories: false)
+        try makeFolder(file.deletingLastPathComponent())
         for write in 1... {
             // Spaces that change each time, so each write is a change on disk.
             let text = "{" + String(repeating: " ", count: write) + #""show-hidden": true}"#

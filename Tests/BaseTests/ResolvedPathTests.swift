@@ -7,7 +7,7 @@ import Testing
 @Test func aResolvedPathFollowsLinksAndDropsDots() throws {
     let folder = try TemporaryFolder("ResolvedPathTests")
     let target = folder.url.appending(path: "Ünïcødé 📁").path
-    try FileManager.default.createDirectory(atPath: target, withIntermediateDirectories: false)
+    try makeFolder(target)
     let link = folder.url.appending(path: "link").path
     try FileManager.default.createSymbolicLink(atPath: link, withDestinationPath: target)
 

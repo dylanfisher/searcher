@@ -1054,7 +1054,7 @@ func pause() async throws {
 @Test func aDropFolderIsListedWithoutFollowingASymlinkInItsPlace() throws {
     let root = try TemporaryFolder("FileOperationQueueTests")
     let real = root.url.appending(path: "real")
-    try FileManager.default.createDirectory(at: real, withIntermediateDirectories: false)
+    try makeFolder(real)
     try Data("x".utf8).write(to: real.appending(path: "x"))
     let link = root.url.appending(path: "link").path
     try FileManager.default.createSymbolicLink(atPath: link, withDestinationPath: real.path)
@@ -1371,12 +1371,6 @@ private func crossVolumeQueue(
     ) { _ in }
 }
 
-private func makeFolders(_ paths: String...) throws {
-    for path in paths {
-        try FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: true)
-    }
-}
-
 private func contents(of path: String) throws -> String {
     try String(contentsOfFile: path, encoding: .utf8)
 }
@@ -1384,7 +1378,8 @@ private func contents(of path: String) throws -> String {
 @Test func aCrossVolumeMoveOfRealFilesDeletesEachSourceOnceItsCopyIsThere() async throws {
     let folder = try TemporaryFolder("FileOperationQueueTests")
     let root = folder.url.path
-    try makeFolders(root + "/src/album/disc 1", root + "/dst")
+    try makeFolder(root + "/src/album/disc 1")
+    try makeFolder(root + "/dst")
     try Data("one".utf8).write(to: URL(fileURLWithPath: root + "/src/album/disc 1/one.txt"))
     try Data("a".utf8).write(to: URL(fileURLWithPath: root + "/src/a.txt"))
     let queue = crossVolumeQueue(to: root + "/dst")
@@ -1407,7 +1402,8 @@ private func contents(of path: String) throws -> String {
 @Test func aCrossVolumeMoveOfARealFileThatGrewWhileItWasCopiedKeepsIt() async throws {
     let folder = try TemporaryFolder("FileOperationQueueTests")
     let root = folder.url.path
-    try makeFolders(root + "/src", root + "/dst")
+    try makeFolder(root + "/src")
+    try makeFolder(root + "/dst")
     let source = root + "/src/a.txt"
     try Data("a".utf8).write(to: URL(fileURLWithPath: source))
     let queue = crossVolumeQueue(to: root + "/dst") { path in
@@ -1432,7 +1428,8 @@ private func contents(of path: String) throws -> String {
 @Test func aCrossVolumeMoveKeepsARealFolderAFileInWhichChangedWhileItWasCopied() async throws {
     let folder = try TemporaryFolder("FileOperationQueueTests")
     let root = folder.url.path
-    try makeFolders(root + "/src/album/disc 1", root + "/dst")
+    try makeFolder(root + "/src/album/disc 1")
+    try makeFolder(root + "/dst")
     let file = root + "/src/album/disc 1/one.txt"
     try Data("one".utf8).write(to: URL(fileURLWithPath: file))
     let queue = crossVolumeQueue(to: root + "/dst") { _ in
@@ -1460,7 +1457,7 @@ private func contents(of path: String) throws -> String {
 @Test func aCopyIntoASymlinkedSubfolderOfTheSourceIsRefused() async throws {
     let folder = try TemporaryFolder("FileOperationQueueTests")
     let root = folder.url.path
-    try makeFolders(root + "/A/sub")
+    try makeFolder(root + "/A/sub")
     try FileManager.default.createSymbolicLink(
         atPath: root + "/L", withDestinationPath: root + "/A/sub")
     let queue = FileOperationQueue(prompts: .unexpected) { _ in }
@@ -1480,7 +1477,8 @@ private func contents(of path: String) throws -> String {
 @Test func aCopyIntoASiblingReachedThroughASymlinkRuns() async throws {
     let folder = try TemporaryFolder("FileOperationQueueTests")
     let root = folder.url.path
-    try makeFolders(root + "/A/sub", root + "/B")
+    try makeFolder(root + "/A/sub")
+    try makeFolder(root + "/B")
     try FileManager.default.createSymbolicLink(
         atPath: root + "/M", withDestinationPath: root + "/B")
     let queue = FileOperationQueue(prompts: .unexpected) { _ in }
