@@ -125,6 +125,10 @@ final class ColumnPreviewView: NSView {
         field.font = detailFont
         return field
     }()
+    /// The one-line widths of the dates `measuringField` measured, by text, so a grip's drag,
+    /// which picks the dates' form again on every frame, measures each form once. Emptied for
+    /// each file shown.
+    private var dateWidths: [String: CGFloat] = [:]
     /// The Information rows, in `stack`.
     private let rowStack = NSStackView()
     private lazy var imageWidth = iconView.widthAnchor.constraint(
@@ -158,6 +162,7 @@ final class ColumnPreviewView: NSView {
     func show(_ preview: ColumnPreview) {
         guard preview != shown else { return }
         shown = preview
+        dateWidths.removeAll(keepingCapacity: true)
         let entry = preview.entry
         iconView.image =
             preview.thumbnail.map(NSImage.init(thumbnail:))
@@ -220,8 +225,7 @@ final class ColumnPreviewView: NSView {
             styles.first { style in
                 pairs.allSatisfy { row, date in
                     let room = row.value.preferredMaxLayoutWidth
-                    measuringField.stringValue = formatter.longDate(date, style: style)
-                    return room == 0 || measuringField.intrinsicContentSize.width <= room
+                    return room == 0 || width(of: formatter.longDate(date, style: style)) <= room
                 }
             } ?? styles[styles.count - 1]
         dateStyle = style
@@ -229,6 +233,15 @@ final class ColumnPreviewView: NSView {
             let text = formatter.longDate(date, style: style)
             if row.value.stringValue != text { row.value.stringValue = text }
         }
+    }
+
+    /// The width of `date`, a date's text, on one line in the rows' type.
+    private func width(of date: String) -> CGFloat {
+        if let width = dateWidths[date] { return width }
+        measuringField.stringValue = date
+        let width = measuringField.intrinsicContentSize.width
+        dateWidths[date] = width
+        return width
     }
 
     /// Sizes the image as Finder's preview does: as wide as the fields, at the image's aspect,

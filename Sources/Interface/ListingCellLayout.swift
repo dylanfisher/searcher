@@ -239,11 +239,7 @@ enum ListingCellLayout {
     }
 
     static func badge(in cell: NSTableCellView) -> NSImageView {
-        guard
-            let badge = cell.subviews.first(where: {
-                $0.identifier == ListingViewController.notDownloadedBadgeIdentifier
-            }) as? NSImageView
-        else {
+        guard let badge = (cell as? ListingNameCellView)?.badge else {
             preconditionFailure("the name cell has no badge view: \(cell.subviews)")
         }
         return badge
@@ -314,7 +310,6 @@ enum ListingCellLayout {
             badge.autoresizingMask = [.minXMargin, .minYMargin, .maxYMargin]
             badge.setAccessibilityElement(false)
             badge.isHidden = true
-            cell.addSubview(badge)
             // In the badge's place, for a share whose mount is taking a while.
             let spinner = NSProgressIndicator(frame: badge.frame)
             spinner.identifier = ListingViewController.connectingSpinnerIdentifier
@@ -324,7 +319,10 @@ enum ListingCellLayout {
             spinner.autoresizingMask = badge.autoresizingMask
             spinner.setAccessibilityLabel(ListingViewController.connectingLabel)
             spinner.isHidden = true
-            cell.addSubview(spinner)
+            guard let named = cell as? ListingNameCellView else {
+                preconditionFailure("the name column's cell is a \(type(of: cell))")
+            }
+            named.addBadge(badge, spinner: spinner)
         }
         return cell
     }

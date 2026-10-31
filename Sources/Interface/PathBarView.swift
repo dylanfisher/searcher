@@ -54,6 +54,10 @@ final class PathBarView: NSView {
     private var rootVolumeName: String?
     private var ancestors: [Location] = []
     private var separators: [NSImageView] = []
+    /// The separators' sizes and the segments' natural widths, measured once for each row shown:
+    /// the mouse's every move over the bar reads them. Measured again when the appearance or the
+    /// backing scale changes, which can change a segment's size.
+    private var measures: (separatorSizes: [NSSize], natural: [CGFloat])?
 
     /// The index of the segment the button is down on, if any. Its cell's highlight redraws the
     /// bar (`SegmentCell`).
@@ -97,6 +101,7 @@ final class PathBarView: NSView {
             view.removeFromSuperview()
         }
         self.ancestors = ancestors
+        measures = nil
         hoveredSegment = nil
         segments = ancestors.enumerated().map { index, ancestor in
             // `/` is titled by its volume; a server, first in a share's bar, by its name.
@@ -132,6 +137,21 @@ final class PathBarView: NSView {
         needsLayout = true
     }
 
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        remeasure()
+    }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        remeasure()
+    }
+
+    private func remeasure() {
+        measures = nil
+        needsLayout = true
+    }
+
     override func mouseEntered(with event: NSEvent) {
         hover(at: convert(event.locationInWindow, from: nil))
     }
@@ -160,15 +180,7 @@ final class PathBarView: NSView {
     private func row(expanding: Int?) -> (
         widths: [CGFloat], minXs: [CGFloat], separatorSizes: [NSSize], natural: [CGFloat]
     ) {
-        // A view's intrinsic size is its alignment rect, which can be smaller than the frame its
-        // content needs, so each separator gets the frame around that rect.
-        let separatorSizes = separators.map {
-            let size = $0.frame(
-                forAlignmentRect: NSRect(origin: .zero, size: $0.intrinsicContentSize)
-            ).size
-            return NSSize(width: ceil(size.width) + 2 * Self.separatorPadding, height: size.height)
-        }
-        let natural = segments.map { ceil($0.intrinsicContentSize.width) }
+        let (separatorSizes, natural) = measured()
         let widths = Self.widths(
             natural: natural,
             available: bounds.width - 2 * Margin.standard
@@ -184,6 +196,22 @@ final class PathBarView: NSView {
             x += widths[index]
         }
         return (widths, minXs, separatorSizes, natural)
+    }
+
+    /// `measures`, measured if they aren't.
+    private func measured() -> (separatorSizes: [NSSize], natural: [CGFloat]) {
+        if let measures { return measures }
+        // A view's intrinsic size is its alignment rect, which can be smaller than the frame its
+        // content needs, so each separator gets the frame around that rect.
+        let separatorSizes = separators.map {
+            let size = $0.frame(
+                forAlignmentRect: NSRect(origin: .zero, size: $0.intrinsicContentSize)
+            ).size
+            return NSSize(width: ceil(size.width) + 2 * Self.separatorPadding, height: size.height)
+        }
+        let natural = segments.map { ceil($0.intrinsicContentSize.width) }
+        measures = (separatorSizes, natural)
+        return (separatorSizes, natural)
     }
 
     override func layout() {

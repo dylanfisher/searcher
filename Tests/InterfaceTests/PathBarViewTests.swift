@@ -297,3 +297,28 @@ private func pathBar(
     let highlight = try #require(bar.highlightFrame)
     #expect(segment.convert(segment.focusRingMaskBounds, to: bar) == highlight)
 }
+
+/// The bar measures its row once for each path shown, not on each move of the mouse: a new
+/// path's segments are hovered where they lie, and the bar's appearance changing, light to dark,
+/// leaves each segment hovered over its own frame.
+@MainActor @Test func theMouseFindsItsSegmentAfterANewPathOrAppearance() throws {
+    let bar = pathBar(showing: "/Users/dylan/Projects", width: 400)
+    bar.mouseMoved(with: try mouseEvent(.mouseMoved, at: middle(of: 2, in: bar)))
+    let long = "/Users/dylan/a fairly long folder name/another fairly long folder name/x/y"
+    bar.show(Location(path: long).ancestors, rootVolumeName: "Macintosh HD")
+    bar.layoutSubtreeIfNeeded()
+
+    for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+        bar.appearance = NSAppearance(named: appearance)
+        bar.layoutSubtreeIfNeeded()
+        for index in bar.segments.indices {
+            bar.mouseExited(with: try mouseEvent(.mouseExited))
+            bar.layoutSubtreeIfNeeded()
+            let point = middle(of: index, in: bar)
+            bar.mouseMoved(with: try mouseEvent(.mouseMoved, at: point))
+            bar.layoutSubtreeIfNeeded()
+            #expect(bar.hoveredSegment == index, "\(appearance.rawValue)")
+            #expect(bar.segments[index].frame.contains(point), "\(appearance.rawValue)")
+        }
+    }
+}
