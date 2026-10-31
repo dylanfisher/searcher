@@ -100,6 +100,31 @@ private func frame(of controller: BrowserWindowController) throws -> CGRect {
     #expect(!rebuiltBack.workspace.isActive)
 }
 
+@MainActor @Test func aRestoredWindowIsMadeAtItsSavedFrameAndNeverResized() async throws {
+    let folder = try TemporaryFolder("WorkspaceWindowsRestoreTests")
+    let saving = makeWindows(store: diskStore(folder))
+    let saved = CGRect(x: 100, y: 200, width: 1100, height: 700)
+    try #require(saving.open(at: Location(path: "/root")).window).setFrame(saved, display: false)
+    #expect(await saveAll(saving))
+    let contents = await diskStore(folder).load()
+    let resized = EventLog<ObjectIdentifier>()
+    let observer = NotificationCenter.default.addObserver(
+        forName: NSWindow.didResizeNotification, object: nil, queue: nil
+    ) { note in
+        if let window = note.object as? NSWindow { resized.append(ObjectIdentifier(window)) }
+    }
+    defer { NotificationCenter.default.removeObserver(observer) }
+
+    let restoring = makeWindows(store: nil)
+    let restored = try #require(await restoring.restore(contents))
+
+    let window = try #require(restored.window)
+    #expect(window.frame == saved)
+    // Each resize lays the toolbar, the sidebar and the panes out again: a window made at the
+    // default size and then moved to its saved frame is laid out twice before it shows.
+    #expect(!resized.all.contains(ObjectIdentifier(window)))
+}
+
 @MainActor @Test func aSessionNamingAMissingWorkspaceSkipsIt() async throws {
     let folder = try TemporaryFolder("WorkspaceWindowsRestoreTests")
     let saving = makeWindows(store: diskStore(folder))

@@ -119,3 +119,37 @@ keeps only the CI run's launches.
 - **Quitting waits for the folder history.** `saveBeforeQuit` waits for `FolderVisits` to hand
   the store its last save before it flushes, so a folder visited just before quitting is in the
   folder history the quit writes.
+
+## Amendment: each restored window laid out once (2026-10-31)
+
+The `restored-session` launch measured 731 ms median, 770 ms p95, over B1's 500 ms, where it was
+351 ms on 2026-10-27. Linking the current SDK ([0134](0134-link-against-the-current-sdk.md))
+lays AppKit's controls out through SwiftUI view graphs, so each layout pass costs more, and a
+sample of the launch showed two passes for every restored window inside `restore`: one when
+`BrowserWindowController` sized the window for a new one (`setContentSize`, then `center`), one
+when `WorkspaceWindows` moved it to its saved frame. Setting the window's content view
+controller resized it a third time, to the split view's own size.
+
+- **A restored window is made at its frame.** `BrowserWindowController` takes the frame, placed
+  on the displays as **Frames** says, and the window is made at it before anything is in it. The
+  split view is given the window's content size before it goes in, so setting it as the content
+  view controller leaves the window's size alone. The window is not resized again before it
+  shows, so its toolbar, sidebar and panes are laid out once, in the first display cycle, at the
+  size they show at. A new window is made at `Settings.newWindowSize` and centered as before,
+  then placed by `WorkspaceWindows` as [0057](0057-windows-and-tear-out.md) says, and is not
+  resized while it is built either. The sidebar still collapses only after the window takes the
+  split view ([0136](0136-sidebar-glass-to-the-top.md)).
+- **Path bar segments are made without `NSButton(title:target:action:)`.** That initializer
+  sizes a bordered push button to fit its title, a layout of a view graph for each segment, which
+  the bar throws away: it makes the segment borderless and `layout` sizes it. Each restored
+  pane with views builds its bar when its rows land: 52 ms of the sampled launch. A segment is now made with `init(frame:)` and
+  given the title, target, action and image scaling the initializer gives; a test checks its
+  intrinsic size, baseline and cell against a button made the old way.
+- **Measured** with `./scripts/bench --ui --scenario restored-session` on an idle machine, 20
+  launches each: before, median 731 ms, p95 770 ms; after, median 605 ms, p95 627 ms (605 and
+  626 in an earlier run), still over budget. What is left is mostly the first display cycle's
+  layout of the three windows, the making of the panes' views, and the windows' toolbars.
+- **Alternatives considered.** Making the panes of windows that aren't key lazily — not done:
+  it changes what a restored window holds before it shows, which is Dylan's call. Building the
+  windows at the default size and deferring the move to their frames until after the first
+  display — rejected: the first frame would show them at the wrong size.

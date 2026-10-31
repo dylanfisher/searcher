@@ -83,6 +83,34 @@ private func shiftedBracket(_ typed: String, keyCode: UInt16) throws -> NSEvent 
     #expect(fixture.window.tabbingMode == .disallowed)
 }
 
+@MainActor @Test func aNewWindowIsMadeAtTheNewWindowSizeCenteredAndNeverResized() throws {
+    let settings = untouchedSettings()
+    let resized = EventLog<ObjectIdentifier>()
+    let observer = NotificationCenter.default.addObserver(
+        forName: NSWindow.didResizeNotification, object: nil, queue: nil
+    ) { note in
+        if let window = note.object as? NSWindow { resized.append(ObjectIdentifier(window)) }
+    }
+    defer { NotificationCenter.default.removeObserver(observer) }
+
+    let controller = BrowserWindowController(
+        location: Location(path: "/root"),
+        service: ListingService(lister: StubLister(Fixture.folders)) { "Test Disk" },
+        systemActions: StubSystemActions(), settings: settings,
+        favorites: Favorites(settings: settings), volumes: StubSidebarVolumes().list())
+
+    let window = try #require(controller.window)
+    #expect(window.contentRect(forFrameRect: window.frame).size == settings.newWindowSize)
+    let centered = NSWindow(
+        contentRect: window.contentRect(forFrameRect: window.frame), styleMask: window.styleMask,
+        backing: .buffered, defer: true)
+    centered.isReleasedWhenClosed = false
+    centered.center()
+    #expect(window.frame == centered.frame)
+    // Each resize lays the toolbar, the sidebar and the panes out again.
+    #expect(!resized.all.contains(ObjectIdentifier(window)))
+}
+
 @MainActor @Test func splittingShowsTwoPaneViewsAtTheLayoutsFrames() async throws {
     let fixture = try await Fixture()
     let first = fixture.tab.layout.focused
