@@ -9,7 +9,7 @@ import Testing
         let folder = try TemporaryFolder("FileMoverTests")
         let source = folder.url.appending(path: "report.txt").path
         let inside = folder.url.appending(path: "inside")
-        try FileManager.default.createDirectory(at: inside, withIntermediateDirectories: false)
+        try makeFolder(inside)
         try Data("report".utf8).write(to: URL(fileURLWithPath: source))
 
         let renamed = folder.url.appending(path: "renamed.txt").path
@@ -40,8 +40,8 @@ import Testing
         let folder = try TemporaryFolder("FileMoverTests")
         let source = folder.url.appending(path: "a")
         let destination = folder.url.appending(path: "b")
-        try FileManager.default.createDirectory(at: source, withIntermediateDirectories: false)
-        try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: false)
+        try makeFolder(source)
+        try makeFolder(destination)
 
         #expect(throws: FileOperationError(reason: .exists, path: destination.path, errno: EEXIST))
         {

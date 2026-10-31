@@ -35,6 +35,33 @@ public final class StubMounts: @unchecked Sendable {
     }
 }
 
+/// A service's volume reads with one share mounted, which the test can unmount. Paths at or
+/// under the share's mount point are on it while it is mounted; once it is unmounted, reading
+/// them fails with ENOENT, as it does when the mount point's folder goes with the share. Every
+/// other path is on `elsewhere`. Nothing is looked up on the file system.
+public final class StubShareMount: @unchecked Sendable {
+    private let share: VolumeIdentity
+    private let elsewhere: VolumeIdentity
+    // `lock` guards `mounted`.
+    private let lock = NSLock()
+    private var mounted = true
+
+    public init(_ share: VolumeIdentity, elsewhere: VolumeIdentity) {
+        self.share = share
+        self.elsewhere = elsewhere
+    }
+
+    public func unmount() {
+        lock.withLock { mounted = false }
+    }
+
+    public func volume(of path: String) throws(ListingError) -> VolumeIdentity {
+        guard isPath(path, atOrUnder: share.mountPoint) else { return elsewhere }
+        guard lock.withLock({ mounted }) else { throw ListingError(path: path, code: ENOENT) }
+        return share
+    }
+}
+
 /// The server tests list, HAL9000, over SMB.
 public let testServer = Server(host: testServerHost)!
 

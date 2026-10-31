@@ -14,17 +14,8 @@ private func flagged(_ name: String) -> DirectoryEntry {
 }
 
 @MainActor
-private func run(_ chord: KeyChord, on pane: Pane) throws {
-    let registry = try AppCommands.registry()
-    let command = try #require(registry.command(for: chord), "nothing is bound to \(chord)")
-    let binding = try #require(AppCommands.bindings.first { $0.command == command })
-    binding.run(CommandContext(pane: pane))
-}
-
-@MainActor
 private func run(_ command: Command, on pane: Pane) throws {
-    let binding = try #require(AppCommands.bindings.first { $0.command == command })
-    binding.run(CommandContext(pane: pane))
+    try #require(AppCommands.binding(for: command)).run(CommandContext(pane: pane))
 }
 
 private let toggleHidden = KeyChord(".", modifiers: [.command, .shift])
@@ -63,12 +54,12 @@ func aSortKeySortsByItsColumnAndTheSameKeyAgainReverses(
     await settle { fixture.pane.state.isLoaded }
     let pane = fixture.pane
 
-    try run(sortKey(digit), on: pane)
+    try runChord(sortKey(digit), on: pane)
     #expect(pane.sortColumn == column)
     #expect(pane.sortAscending == firstAscending)
     await settle { pane.state.listing?.column == column }
 
-    try run(sortKey(digit), on: pane)
+    try runChord(sortKey(digit), on: pane)
     #expect(pane.sortColumn == column)
     #expect(pane.sortAscending == !firstAscending)
     await settle { pane.state.listing?.ascending == !firstAscending }
@@ -87,7 +78,7 @@ func aSortKeySortsByItsColumnAndTheSameKeyAgainReverses(
     let reverse = KeyChord("p", modifiers: [.option, .command, .shift])
 
     for column in [SortColumn.size, .dateModified, .kind, .name] {
-        try run(next, on: pane)
+        try runChord(next, on: pane)
         #expect(pane.sortColumn == column)
         #expect(pane.sortAscending == column.firstAscending)
         await settle {
@@ -96,11 +87,11 @@ func aSortKeySortsByItsColumnAndTheSameKeyAgainReverses(
         }
     }
 
-    try run(reverse, on: pane)
+    try runChord(reverse, on: pane)
     #expect(pane.sortColumn == .name)
     #expect(!pane.sortAscending)
     await settle { pane.state.listing?.ascending == false }
-    try run(reverse, on: pane)
+    try runChord(reverse, on: pane)
     #expect(pane.sortAscending)
     await settle { pane.state.names == ["a", "b.txt"] }
 }
@@ -111,11 +102,11 @@ func aSortKeySortsByItsColumnAndTheSameKeyAgainReverses(
     let pane = fixture.pane
     #expect(pane.state.names == ["a"])
 
-    try run(toggleHidden, on: pane)
+    try runChord(toggleHidden, on: pane)
     #expect(pane.settings.showHidden)
     await settle { pane.state.names.count == 3 }
 
-    try run(toggleHidden, on: pane)
+    try runChord(toggleHidden, on: pane)
     #expect(!pane.settings.showHidden)
     await settle { pane.state.names == ["a"] }
 }
@@ -125,7 +116,7 @@ func aSortKeySortsByItsColumnAndTheSameKeyAgainReverses(
     let fixture = await viewPane([file("a"), folder("b"), file("c"), folder("d")], in: temp)
     let pane = fixture.pane
     let binding = try #require(
-        AppCommands.bindings.first { $0.command == ViewCommands.toggleFoldersFirst })
+        AppCommands.binding(for: ViewCommands.toggleFoldersFirst))
     let isChecked = try #require(binding.isChecked)
     #expect(!isChecked(pane.settings))
 
@@ -141,10 +132,10 @@ func aSortKeySortsByItsColumnAndTheSameKeyAgainReverses(
     let fixture = await viewPane([file("a"), file(".DS_Store"), file(".dot")], in: temp)
     let pane = fixture.pane
     let binding = try #require(
-        AppCommands.bindings.first { $0.command == ViewCommands.toggleHideDSStore })
+        AppCommands.binding(for: ViewCommands.toggleHideDSStore))
     let isChecked = try #require(binding.isChecked)
     #expect(isChecked(pane.settings))
-    try run(toggleHidden, on: pane)
+    try runChord(toggleHidden, on: pane)
     await settle { pane.state.names == [".dot", "a"] }
 
     try run(ViewCommands.toggleHideDSStore, on: pane)
@@ -153,14 +144,14 @@ func aSortKeySortsByItsColumnAndTheSameKeyAgainReverses(
     await settle { pane.state.names == [".dot", ".DS_Store", "a"] }
 
     // With hidden files off, .DS_Store is hidden as any dot name is.
-    try run(toggleHidden, on: pane)
+    try runChord(toggleHidden, on: pane)
     await settle { pane.state.names == ["a"] }
 }
 
 @MainActor @Test func columnsStartAtHomeFolderTogglesTheSetting() throws {
     let pane = PaneFixture(at: "/r", folders: ["/r": []]).pane
     let binding = try #require(
-        AppCommands.bindings.first { $0.command == ViewCommands.toggleColumnsStartAtHome })
+        AppCommands.binding(for: ViewCommands.toggleColumnsStartAtHome))
     let isChecked = try #require(binding.isChecked)
     #expect(isChecked(pane.settings))
 
@@ -177,7 +168,7 @@ func aSortKeySortsByItsColumnAndTheSameKeyAgainReverses(
         (ViewCommands.toggleSidebarLocations, \Settings.showsLocationsInSidebar),
         (ViewCommands.toggleSidebarWorkspaces, \Settings.showsWorkspacesInSidebar),
     ] {
-        let binding = try #require(AppCommands.bindings.first { $0.command == command })
+        let binding = try #require(AppCommands.binding(for: command))
         let isChecked = try #require(binding.isChecked)
         #expect(isChecked(pane.settings))
 
@@ -193,7 +184,7 @@ func aSortKeySortsByItsColumnAndTheSameKeyAgainReverses(
 @MainActor @Test func theToolbarToggleTogglesItsSettingAndNamesWhatItWouldDo() throws {
     let pane = PaneFixture(at: "/r", folders: ["/r": []]).pane
     let binding = try #require(
-        AppCommands.bindings.first { $0.command == ViewCommands.toggleToolbar })
+        AppCommands.binding(for: ViewCommands.toggleToolbar))
     let title = try #require(binding.title)
     #expect(binding.isChecked == nil)
     #expect(pane.settings.showsToolbar)
@@ -216,19 +207,19 @@ func aSortKeySortsByItsColumnAndTheSameKeyAgainReverses(
     let pane = PaneFixture(at: "/r", folders: ["/r": []]).pane
     let slash = KeyChord("/", modifiers: .command)
     let binding = try #require(
-        AppCommands.bindings.first { $0.command == ViewCommands.toggleStatusBar })
+        AppCommands.binding(for: ViewCommands.toggleStatusBar))
     let title = try #require(binding.title)
     #expect(binding.isChecked == nil)
     #expect(try AppCommands.registry().command(for: slash) == ViewCommands.toggleStatusBar)
     #expect(pane.settings.showsStatusBar)
     #expect(title(CommandContext(pane: pane)) == "Hide Status Bar")
 
-    try run(slash, on: pane)
+    try runChord(slash, on: pane)
 
     #expect(!pane.settings.showsStatusBar)
     #expect(title(CommandContext(pane: pane)) == "Show Status Bar")
 
-    try run(slash, on: pane)
+    try runChord(slash, on: pane)
 
     #expect(pane.settings.showsStatusBar)
 }
@@ -239,7 +230,7 @@ func aSortKeySortsByItsColumnAndTheSameKeyAgainReverses(
     let temp = try TemporaryFolder("ViewCommandsTests")
     let fixture = await viewPane([file("a"), file(".DS_Store"), file(".dot")], in: temp)
     let pane = fixture.pane
-    try run(toggleHidden, on: pane)
+    try runChord(toggleHidden, on: pane)
     await settle { pane.state.names == [".dot", "a"] }
 
     pane.selectAll()
@@ -259,7 +250,7 @@ func aSortKeySortsByItsColumnAndTheSameKeyAgainReverses(
         (ViewCommands.autoAppearance, .auto),
     ]
     let checks = try commands.map { command, _ in
-        try #require(AppCommands.bindings.first { $0.command == command }?.isChecked)
+        try #require(AppCommands.binding(for: command)?.isChecked)
     }
     #expect(checks.map { $0(pane.settings) } == [false, false, true])
 
@@ -277,7 +268,7 @@ func aSortKeySortsByItsColumnAndTheSameKeyAgainReverses(
     let pane = fixture.pane
     fixture.select("c")
 
-    try run(toggleHidden, on: pane)
+    try runChord(toggleHidden, on: pane)
     await settle { pane.state.names == ["a", "b", "c", "d"] }
     try run(ViewCommands.toggleFoldersFirst, on: pane)
     await settle { pane.state.names == ["d", "a", "b", "c"] }
@@ -291,20 +282,20 @@ func aSortKeySortsByItsColumnAndTheSameKeyAgainReverses(
     let temp = try TemporaryFolder("ViewCommandsTests")
     let fixture = await viewPane([file("a"), flagged("b"), file("c"), flagged("d")], in: temp)
     let pane = fixture.pane
-    try run(toggleHidden, on: pane)
+    try runChord(toggleHidden, on: pane)
     await settle { pane.state.names == ["a", "b", "c", "d"] }
 
     fixture.select("b")
-    try run(toggleHidden, on: pane)
+    try runChord(toggleHidden, on: pane)
     await settle { pane.state.names == ["a", "c"] }
     #expect(pane.selection == Selection([ExactName("c")], cursor: ExactName("c")))
     #expect(pane.state.listing.map { pane.selection.rows(in: $0) } == [1])
 
     // With nothing after it, the last row is the nearest.
-    try run(toggleHidden, on: pane)
+    try runChord(toggleHidden, on: pane)
     await settle { pane.state.names == ["a", "b", "c", "d"] }
     fixture.select("d")
-    try run(toggleHidden, on: pane)
+    try runChord(toggleHidden, on: pane)
     await settle { pane.state.names == ["a", "c"] }
     #expect(pane.selection == Selection([ExactName("c")], cursor: ExactName("c")))
 }
@@ -340,12 +331,12 @@ private func holdSorts(of pane: Pane) -> DispatchQueue {
     let temp = try TemporaryFolder("ViewCommandsTests")
     let fixture = await viewPane([file("a"), flagged("b"), file("c")], in: temp)
     let pane = fixture.pane
-    try run(toggleHidden, on: pane)
+    try runChord(toggleHidden, on: pane)
     await settle { pane.state.names == ["a", "b", "c"] }
     fixture.select("a")
     let held = holdSorts(of: pane)
 
-    try run(toggleHidden, on: pane)
+    try runChord(toggleHidden, on: pane)
     pane.moveSelection(by: 1)
     #expect(pane.selection == Selection([ExactName("b")], cursor: ExactName("b")))
     held.resume()
@@ -399,7 +390,7 @@ private func holdSorts(of pane: Pane) -> DispatchQueue {
         pane.selectAll()
         let work = pane.mainSelectionWork
 
-        try run(toggleHidden, on: pane)
+        try runChord(toggleHidden, on: pane)
         await settle { pane.state.listing?.count == 4_000 }
         // The dot files Select All never saw aren't selected.
         await settle { pane.selection.isSettled }
@@ -407,7 +398,7 @@ private func holdSorts(of pane: Pane) -> DispatchQueue {
         #expect(pane.selection.contains(ExactName("w0001")))
         try run(ViewCommands.toggleFoldersFirst, on: pane)
         await settle { pane.state.listing?.foldersFirst == true }
-        try run(toggleHidden, on: pane)
+        try runChord(toggleHidden, on: pane)
         await settle { pane.state.listing?.count == 3_600 }
 
         #expect(pane.mainSelectionWork - work < 100)
@@ -422,22 +413,22 @@ private func holdSorts(of pane: Pane) -> DispatchQueue {
     let pane = fixture.pane
     fixture.select("b")
 
-    try run(KeyChord("3", modifiers: .command), on: pane)
+    try runChord(KeyChord("3", modifiers: .command), on: pane)
     #expect(pane.viewMode == .column)
     #expect(
         pane.columnTrail?.columns.map(\.pane.location.path) == ["/", "/view"])
     // Again in column mode, it keeps the trail.
     let trail = pane.columnTrail
-    try run(KeyChord("3", modifiers: .command), on: pane.commandPane)
+    try runChord(KeyChord("3", modifiers: .command), on: pane.commandPane)
     #expect(pane.columnTrail === trail)
 
-    try run(KeyChord("1", modifiers: .command), on: pane.commandPane)
+    try runChord(KeyChord("1", modifiers: .command), on: pane.commandPane)
     #expect(pane.viewMode == .list)
     await settle { pane.state.isLoaded }
     #expect(pane.selection.cursor == ExactName("b"))
 
     // Again in list mode, it does nothing.
-    try run(KeyChord("1", modifiers: .command), on: pane)
+    try runChord(KeyChord("1", modifiers: .command), on: pane)
     #expect(pane.viewMode == .list)
     #expect(pane.state.isLoaded)
 }
@@ -446,8 +437,8 @@ private func holdSorts(of pane: Pane) -> DispatchQueue {
     let fixture = await PaneFixture.loaded()
     fixture.select("docs")
 
-    try run(KeyChord(.right), on: fixture.pane)
-    try run(KeyChord(.left), on: fixture.pane)
+    try runChord(KeyChord(.right), on: fixture.pane)
+    try runChord(KeyChord(.left), on: fixture.pane)
 
     #expect(fixture.pane.location == Location(path: "/root"))
     #expect(fixture.pane.viewMode == .list)

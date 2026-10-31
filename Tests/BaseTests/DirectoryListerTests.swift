@@ -12,10 +12,8 @@ import Testing
     try Data().write(to: folder.url.appending(path: "empty.txt"))
     try Data(count: 7).write(to: folder.url.appending(path: ".hidden"))
     try Data(count: 3).write(to: folder.url.appending(path: "Ünïcødé 日本語 🙂.txt"))
-    try FileManager.default.createDirectory(
-        at: folder.url.appending(path: "folder"), withIntermediateDirectories: false)
-    try FileManager.default.createDirectory(
-        at: folder.url.appending(path: ".hidden folder"), withIntermediateDirectories: false)
+    try makeFolder(folder.url.appending(path: "folder"))
+    try makeFolder(folder.url.appending(path: ".hidden folder"))
     try FileManager.default.createSymbolicLink(
         atPath: path + "/link to file", withDestinationPath: "file.bin")
     try FileManager.default.createSymbolicLink(
@@ -24,8 +22,7 @@ import Testing
         atPath: path + "/broken link", withDestinationPath: "missing")
     #expect(mkfifo(path + "/fifo", 0o644) == 0)
     for name in ["App.app", "Notes.rtfd", "Kit.framework", "Bundled"] {
-        try FileManager.default.createDirectory(
-            at: folder.url.appending(path: name), withIntermediateDirectories: false)
+        try makeFolder(folder.url.appending(path: name))
     }
     try setBundleBit(path + "/Bundled")
     // Long names fill the small buffer below after a handful of entries, so the listing takes
@@ -46,8 +43,7 @@ import Testing
 @Test func singleEntryMatchesTheListing() throws {
     let folder = try TemporaryFolder("DirectoryListerTests")
     try Data(count: 12).write(to: folder.url.appending(path: "file.bin"))
-    try FileManager.default.createDirectory(
-        at: folder.url.appending(path: "folder"), withIntermediateDirectories: false)
+    try makeFolder(folder.url.appending(path: "folder"))
     try FileManager.default.createSymbolicLink(
         atPath: folder.url.path + "/link", withDestinationPath: "missing")
     let lister = DirectoryLister()
@@ -82,8 +78,7 @@ private func setBundleBit(_ path: String) throws {
         "Bundled", "Dotted.name", "en.lproj",
     ]
     for name in folders {
-        try FileManager.default.createDirectory(
-            at: folder.url.appending(path: name), withIntermediateDirectories: false)
+        try makeFolder(folder.url.appending(path: name))
     }
     try setBundleBit(path + "/Bundled")
     // A file with a package's extension is still a file.
@@ -116,8 +111,7 @@ private func setBundleBit(_ path: String) throws {
     let folder = try TemporaryFolder("DirectoryListerTests")
     let path = folder.url.path
     for name in ["Real.app", "plain", "Bundled"] {
-        try FileManager.default.createDirectory(
-            atPath: path + "/" + name, withIntermediateDirectories: false)
+        try makeFolder(path + "/" + name)
     }
     try setBundleBit(path + "/Bundled")
     try Data().write(to: folder.url.appending(path: "file.txt"))
@@ -185,8 +179,7 @@ private func setBundleBit(_ path: String) throws {
     let folder = try TemporaryFolder("DirectoryListerTests")
     for name in ["plain", "flagged"] {
         try Data().write(to: folder.url.appending(path: name))
-        try FileManager.default.createDirectory(
-            at: folder.url.appending(path: name + " folder"), withIntermediateDirectories: false)
+        try makeFolder(folder.url.appending(path: name + " folder"))
     }
     #expect(chflags(folder.url.path + "/flagged", UInt32(UF_HIDDEN)) == 0)
     #expect(chflags(folder.url.path + "/flagged folder", UInt32(UF_HIDDEN)) == 0)
@@ -339,7 +332,7 @@ func aNameThatIsNotUTF8IsUnreadable(name: [UInt8]) throws {
 @Test func unreadableFolderThrowsPermissionDenied() throws {
     let folder = try TemporaryFolder("DirectoryListerTests")
     let locked = folder.url.appending(path: "locked")
-    try FileManager.default.createDirectory(at: locked, withIntermediateDirectories: false)
+    try makeFolder(locked)
     #expect(chmod(locked.path, 0o000) == 0)
     defer { chmod(locked.path, 0o755) }
 
@@ -543,8 +536,7 @@ private func tag(_ path: String, entries: [String], label: Int) throws {
     for name in ["tagged.txt", "plain.txt", "uncolored.txt", "labelOnly.txt", "unlabeled.txt"] {
         try Data(name.utf8).write(to: folder.url.appending(path: name))
     }
-    try FileManager.default.createDirectory(
-        at: folder.url.appending(path: "folder"), withIntermediateDirectories: false)
+    try makeFolder(folder.url.appending(path: "folder"))
     try tag(path + "/tagged.txt", entries: ["Orange\n7", "Work", "Red\n6", "Home\n7"], label: 6)
     try tag(path + "/uncolored.txt", entries: ["Work\n0"], label: 0)
     try tag(path + "/labelOnly.txt", entries: [], label: 4)
@@ -578,8 +570,7 @@ private func tag(_ path: String, entries: [String], label: Int) throws {
 func aFinderInfoAVolumeCantGiveReadsAsNone(_ code: Int32) throws {
     let folder = try TemporaryFolder("DirectoryListerTests")
     try Data("x".utf8).write(to: folder.url.appending(path: "file.txt"))
-    try FileManager.default.createDirectory(
-        at: folder.url.appending(path: "folder"), withIntermediateDirectories: false)
+    try makeFolder(folder.url.appending(path: "folder"))
     let lister = DirectoryLister(readFinderInfo: { _, _ in code })
 
     let file = try #require(try lister.entry(named: "file.txt", inDirectory: folder.url.path))

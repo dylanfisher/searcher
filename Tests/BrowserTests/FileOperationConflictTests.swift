@@ -585,8 +585,7 @@ private func stagingFolder(_ files: FakeFiles) throws -> String {
         let source = folder.url.path + "/album"
         let destination = image.mountPoint + "/album"
         for (path, file) in [(source, "new.txt"), (destination, "old.txt")] {
-            try FileManager.default.createDirectory(
-                atPath: path, withIntermediateDirectories: false)
+            try makeFolder(path)
             try Data(file.utf8).write(to: URL(fileURLWithPath: path + "/" + file))
         }
         let prompter = Prompter()

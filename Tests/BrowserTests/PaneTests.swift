@@ -485,8 +485,7 @@ extension ListingState {
 
 @MainActor @Test func openOnAPackageHandsItToTheSystemAsAFile() async throws {
     let root = try TemporaryFolder("PaneTests")
-    try FileManager.default.createDirectory(
-        at: root.url.appending(path: "App.app/Contents"), withIntermediateDirectories: true)
+    try makeFolder(root.url.appending(path: "App.app/Contents"))
     let actions = StubSystemActions()
     let pane = Pane(
         location: Location(path: root.url.path), service: ListingService(),
@@ -506,8 +505,7 @@ extension ListingState {
 private func linkTree() async throws -> (Pane, StubSystemActions, TemporaryFolder) {
     let root = try TemporaryFolder("PaneTests")
     let path = root.url.path
-    try FileManager.default.createDirectory(
-        atPath: path + "/folder", withIntermediateDirectories: false)
+    try makeFolder(path + "/folder")
     try Data().write(to: root.url.appending(path: "folder/inside.txt"))
     try Data().write(to: root.url.appending(path: "file.txt"))
     for (link, target) in [
@@ -570,12 +568,10 @@ private func linkTree() async throws -> (Pane, StubSystemActions, TemporaryFolde
 @MainActor
 private func packageLinkTree() async throws -> (Pane, StubSystemActions, TemporaryFolder) {
     let root = try TemporaryFolder("PaneTests")
-    try FileManager.default.createDirectory(
-        at: root.url.appending(path: "Real.app/Contents"), withIntermediateDirectories: true)
+    try makeFolder(root.url.appending(path: "Real.app/Contents"))
     try FileManager.default.createSymbolicLink(
         atPath: root.url.path + "/app link", withDestinationPath: "Real.app")
-    try FileManager.default.createDirectory(
-        at: root.url.appending(path: "plain"), withIntermediateDirectories: false)
+    try makeFolder(root.url.appending(path: "plain"))
     try Data().write(to: root.url.appending(path: "plain/inside.txt"))
     try FileManager.default.createSymbolicLink(
         atPath: root.url.path + "/plain link", withDestinationPath: "plain")
@@ -683,13 +679,9 @@ private final class HeldLinkChecks: @unchecked Sendable {
     /// Suspends until `count` checks have read, and their answers have reached the main actor.
     @MainActor
     func finish(_ count: Int) async {
-        let deadline = Date(timeIntervalSinceNow: patience)
-        while condition.withLock({ finished < count }) {
-            guard Date() < deadline else {
-                Issue.record("\(count) link checks didn't finish")
-                return
-            }
-            try? await Task.sleep(for: .milliseconds(2))
+        guard await poll(until: { condition.withLock { finished >= count } }) else {
+            Issue.record("\(count) link checks didn't finish")
+            return
         }
         await drainMainQueue()
         await Task.yield()
@@ -864,8 +856,7 @@ private func holdLinkChecks(of pane: Pane) -> HeldLinkChecks {
     // it lands last.
     let root = try TemporaryFolder("PaneTests")
     let path = root.url.path
-    try FileManager.default.createDirectory(
-        atPath: path + "/folder", withIntermediateDirectories: false)
+    try makeFolder(path + "/folder")
     try FileManager.default.createSymbolicLink(
         atPath: path + "/folder link", withDestinationPath: "folder")
     let link = DirectoryEntry(
@@ -1037,9 +1028,8 @@ private func unlistedFiles(_ count: Int) -> [FolderChange.Patch] {
 /// batches costs as much to patch as one large one.
 @MainActor @Test func waitingPatchesOverThePatchLimitListTheFolderAgain() async {
     let fixture = await PaneFixture.loaded()
-    let queue = DispatchQueue(label: "PaneTests.rowWork")
+    let queue = heldQueue("PaneTests.rowWork")
     fixture.pane.rowWorkQueue = queue
-    queue.suspend()
     let here = fixture.pane.location
 
     fixture.pane.apply(.patches([.update(file("first"))]), at: here)
@@ -1930,27 +1920,13 @@ private func shownWidths(_ pane: Pane) -> [Double] {
 
 /// Reads each folder's volume as `disk`, at once until the test calls `hold()`; from then on
 /// each read blocks until `release()`, as `statfs` on a volume that stopped answering does.
-private final class HeldVolumeReads: @unchecked Sendable {
+private final class HeldVolumeReads: Sendable {
     let disk = VolumeIdentity(device: "/dev/disk9s1", mountPoint: "/", kind: .local)
-    private let condition = NSCondition()
-    private var held = false
+    let gate = Hold()
 
     func volume(of path: String) -> VolumeIdentity {
-        condition.withLock {
-            while held { condition.wait() }
-        }
+        gate.pass()
         return disk
-    }
-
-    func hold() {
-        condition.withLock { held = true }
-    }
-
-    func release() {
-        condition.withLock {
-            held = false
-            condition.broadcast()
-        }
     }
 }
 
@@ -1975,37 +1951,37 @@ private func volumePane(_ reads: HeldVolumeReads) async -> Pane {
     let reads = HeldVolumeReads()
     let pane = await volumePane(reads)
     #expect(pane.folderVolume == reads.disk)
-    reads.hold()
+    reads.gate.hold()
 
     pane.reload()
 
     #expect(pane.folderVolume == reads.disk)
-    reads.release()
+    reads.gate.release()
 }
 
 /// A split's copy, made with its source's rows, has its source's volume before it lists anything.
 @MainActor @Test func aCopyWithItsSourcesRowsHasItsSourcesVolume() async {
     let reads = HeldVolumeReads()
     let pane = await volumePane(reads)
-    reads.hold()
+    reads.gate.hold()
 
     let copy = pane.copy(takingFocus: false)
 
     #expect(copy.folderVolume == reads.disk)
-    reads.release()
+    reads.gate.release()
 }
 
 /// Another folder's volume isn't known until its load reads it: the last folder's isn't used.
 @MainActor @Test func anotherFoldersVolumeIsUnknownUntilItsLoadReadsIt() async {
     let reads = HeldVolumeReads()
     let pane = await volumePane(reads)
-    reads.hold()
+    reads.gate.hold()
 
     pane.navigate(to: Location(path: "/other"))
 
     #expect(pane.location == Location(path: "/other"))
     #expect(pane.folderVolume == nil)
-    reads.release()
+    reads.gate.release()
     await settle { pane.state.isLoaded && pane.folderVolume == reads.disk }
 }
 

@@ -83,7 +83,7 @@ private final class CountedWalks: @unchecked Sendable {
 
 @MainActor
 private func binding(_ command: Command) throws -> CommandBinding {
-    try #require(AppCommands.bindings.first { $0.command == command })
+    try #require(AppCommands.binding(for: command))
 }
 
 /// A pane at `/music` holding a folder `Albums`, with its size walked once.

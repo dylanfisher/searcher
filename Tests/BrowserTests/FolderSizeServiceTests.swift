@@ -114,14 +114,8 @@ private final class FakeWalks: @unchecked Sendable {
         await waitLocked(timeout: timeout) { buffersRead[path, default: 0] >= count }
     }
 
-    /// Polls, since a blocking wait would hold a cooperative pool thread (see `EventLog.wait`).
     private func waitLocked(timeout: TimeInterval, until done: () -> Bool) async -> Bool {
-        let deadline = Date(timeIntervalSinceNow: timeout)
-        while !condition.withLock(done) {
-            if Date() >= deadline { return false }
-            try? await Task.sleep(for: .milliseconds(2))
-        }
-        return true
+        await poll(timeout: timeout) { condition.withLock(done) }
     }
 }
 
@@ -159,10 +153,6 @@ private func localVolume(of path: String) async throws -> VolumeIdentity {
     try await BlockingCallThread.run { () throws(ListingError) -> VolumeIdentity in
         try VolumeIdentity(path: path)
     }
-}
-
-private func makeFile(_ path: String, size: Int) throws {
-    try Data(count: size).write(to: URL(fileURLWithPath: path))
 }
 
 @Test func aFolderOnDiskGetsTheWalkersTotal() async throws {
@@ -414,13 +404,7 @@ private func requestedPriority() -> Int32 {
 
     try makeFile(sub + "/deep/new", size: 50)
 
-    let deadline = Date(timeIntervalSinceNow: patience)
-    while await cache.size(of: sub, modified: firstModified, on: volume) != nil,
-        Date() < deadline
-    {
-        try await Task.sleep(for: .milliseconds(10))
-    }
-    #expect(await cache.size(of: sub, modified: firstModified, on: volume) == nil)
+    #expect(await poll { await cache.size(of: sub, modified: firstModified, on: volume) == nil })
     request(sizes, sub, into: log)
     #expect(await log.wait { $0.count == 3 })
     #expect(try log.all[2].1.get().bytes == 350)
@@ -536,13 +520,9 @@ private func requestedPriority() -> Int32 {
         #expect(await log.wait { $0.count == index + 1 })
     }
 
-    let deadline = Date(timeIntervalSinceNow: patience)
-    while await cache.size(of: children[0], modified: firstModified, on: volume) != nil,
-        Date() < deadline
-    {
-        try await Task.sleep(for: .milliseconds(10))
-    }
-    #expect(await cache.size(of: children[0], modified: firstModified, on: volume) == nil)
+    #expect(
+        await poll { await cache.size(of: children[0], modified: firstModified, on: volume) == nil }
+    )
     // Shown while it is walked again.
     #expect(cache.keptSizes(of: [(children[0], firstModified)])[0] != nil)
     #expect(await cache.size(of: grandchild, modified: firstModified, on: volume) != nil)
@@ -646,14 +626,10 @@ private func requestedPriority() -> Int32 {
     // The four running walks finish and keep their sizes; the waiting one never starts, and
     // the pane that left gets nothing.
     let volume = ListingService.listerVolume
-    let deadline = Date(timeIntervalSinceNow: patience)
     for path in walks.starts.map(\.path) {
-        while await cache.size(of: path, modified: firstModified, on: volume) == nil,
-            Date() < deadline
-        {
-            try await Task.sleep(for: .milliseconds(5))
-        }
-        #expect(await cache.size(of: path, modified: firstModified, on: volume) != nil, "\(path)")
+        #expect(
+            await poll { await cache.size(of: path, modified: firstModified, on: volume) != nil },
+            "\(path)")
     }
     #expect(await !walks.waitForStarts(5, timeout: 0.2))
     #expect(walks.cancelled.isEmpty)

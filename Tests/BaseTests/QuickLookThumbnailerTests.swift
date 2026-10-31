@@ -55,7 +55,7 @@ private func pixels(_ image: CGImage) throws -> [UInt8] {
     let full = folder.url.appending(path: "full").path
     let tagged = folder.url.appending(path: "tagged").path
     for path in [empty, full, tagged] {
-        try FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: false)
+        try makeFolder(path)
     }
     try Data("a".utf8).write(to: URL(fileURLWithPath: full + "/a.txt"))
     try Data("a".utf8).write(to: URL(fileURLWithPath: tagged + "/a.txt"))

@@ -8,18 +8,11 @@ import Testing
 @testable import Browser
 
 @MainActor
-private func binding(for chord: KeyChord) throws -> CommandBinding {
-    let registry = try AppCommands.registry()
-    let command = try #require(registry.command(for: chord))
-    return try #require(AppCommands.bindings.first { $0.command == command })
-}
-
-@MainActor
 private func run(
     _ chord: KeyChord, on pane: Pane,
     askForFolder: @escaping @MainActor () -> Void = { Issue.record("asked for a folder") }
 ) throws {
-    try binding(for: chord).run(CommandContext(pane: pane, askForFolder: askForFolder))
+    try chordBinding(for: chord).run(CommandContext(pane: pane, askForFolder: askForFolder))
 }
 
 @MainActor
@@ -30,7 +23,7 @@ private func run(_ chord: KeyChord, in fixture: PaneFixture) throws {
 /// Whether the command on `chord` can run on `fixture`'s pane, as its menu item shows it.
 @MainActor
 private func isEnabled(_ chord: KeyChord, in fixture: PaneFixture) throws -> Bool {
-    let binding = try binding(for: chord)
+    let binding = try chordBinding(for: chord)
     let context = CommandContext(
         pane: fixture.pane, askForFolder: { Issue.record("asked for a folder") })
     return binding.isEnabled?(context) ?? true
@@ -70,8 +63,7 @@ private func packagePane() async -> PaneFixture {
 
 @MainActor
 private func showPackageContents() throws -> CommandBinding {
-    try #require(
-        AppCommands.bindings.first { $0.command == NavigationCommands.showPackageContents })
+    try #require(AppCommands.binding(for: NavigationCommands.showPackageContents))
 }
 
 @MainActor @Test func showPackageContentsBrowsesIntoTheSelectedPackageAsAFolder() async throws {
@@ -252,7 +244,7 @@ private func navigate(_ fixture: PaneFixture, to path: String) async {
     let a = root.url.appending(path: "a").path
     let b = root.url.appending(path: "b").path
     for path in [a, b] {
-        try FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: false)
+        try makeFolder(path)
     }
     let pane = Pane(
         location: Location(path: a), service: ListingService(),

@@ -268,8 +268,7 @@ private func writeUndecodableCache(on volume: VolumeIdentity, under root: Tempor
     -> URL
 {
     let url = cacheStore(root).url(for: volume)
-    try FileManager.default.createDirectory(
-        at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try makeFolder(url.deletingLastPathComponent())
     try Data("not a property list".utf8).write(to: url)
     return url
 }

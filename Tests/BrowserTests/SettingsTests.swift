@@ -67,11 +67,10 @@ private func settingsLogging(_ defaults: UserDefaults, home: String = NSHomeDire
     let favorites = [
         Favorite(path: "/b", bookmark: Data([1, 2])), Favorite(path: "/a"),
     ]
-    Settings(defaults: try #require(UserDefaults(suiteName: name)), log: unexpectedSettingsLog)
+    reopenedSettings(suite: name)
         .favorites = favorites
 
-    let relaunched = Settings(
-        defaults: try #require(UserDefaults(suiteName: name)), log: unexpectedSettingsLog)
+    let relaunched = reopenedSettings(suite: name)
 
     #expect(relaunched.favorites == favorites)
 }
@@ -79,13 +78,11 @@ private func settingsLogging(_ defaults: UserDefaults, home: String = NSHomeDire
 @MainActor @Test func thePalettesPlaceSurvivesARelaunchAndClearingItRemovesIt() throws {
     let folder = try TemporaryFolder("SettingsTests")
     let name = folder.url.appending(path: "preferences").path
-    let first = Settings(
-        defaults: try #require(UserDefaults(suiteName: name)), log: unexpectedSettingsLog)
+    let first = reopenedSettings(suite: name)
     #expect(first.palettePlace == nil)
 
     first.palettePlace = Settings.PalettePlace(x: 0.25, y: 1)
-    let relaunched = Settings(
-        defaults: try #require(UserDefaults(suiteName: name)), log: unexpectedSettingsLog)
+    let relaunched = reopenedSettings(suite: name)
     #expect(relaunched.palettePlace == Settings.PalettePlace(x: 0.25, y: 1))
 
     relaunched.palettePlace = nil
@@ -126,21 +123,18 @@ private func settingsLogging(_ defaults: UserDefaults, home: String = NSHomeDire
 @MainActor @Test func theNewWindowFrameIsUnsetUntilSetAndSurvivesARelaunch() throws {
     let folder = try TemporaryFolder("SettingsTests")
     let name = folder.url.appending(path: "preferences").path
-    let first = Settings(
-        defaults: try #require(UserDefaults(suiteName: name)), log: unexpectedSettingsLog)
+    let first = reopenedSettings(suite: name)
     #expect(first.newWindowFrame == nil)
     #expect(first.newWindowSize == CGSize(width: 900, height: 600))
 
     first.newWindowFrame = CGRect(x: -40, y: 120.5, width: 1000, height: 700.5)
 
-    let relaunched = Settings(
-        defaults: try #require(UserDefaults(suiteName: name)), log: unexpectedSettingsLog)
+    let relaunched = reopenedSettings(suite: name)
     #expect(relaunched.newWindowFrame == CGRect(x: -40, y: 120.5, width: 1000, height: 700.5))
     #expect(relaunched.newWindowSize == CGSize(width: 1000, height: 700.5))
 
     relaunched.newWindowFrame = nil
-    let cleared = Settings(
-        defaults: try #require(UserDefaults(suiteName: name)), log: unexpectedSettingsLog)
+    let cleared = reopenedSettings(suite: name)
     #expect(cleared.newWindowFrame == nil)
 }
 
@@ -567,7 +561,7 @@ private func bindings(_ settings: Settings) throws -> KeyBindings {
     let folder = try TemporaryFolder("SettingsTests")
     let file = folder.url.appending(path: "config.json")
     let dropbox = folder.url.appending(path: "Dropbox")
-    try FileManager.default.createDirectory(at: dropbox, withIntermediateDirectories: true)
+    try makeFolder(dropbox)
     let chosen = dropbox.appending(path: "searcher.json")
     try Data(#"{"show-hidden": true}"#.utf8).write(to: chosen)
     let defaults = temporarySuite(in: folder.url.path)
@@ -602,7 +596,7 @@ private func bindings(_ settings: Settings) throws -> KeyBindings {
     let folder = try TemporaryFolder("SettingsTests")
     let file = folder.url.appending(path: "config.json")
     let dropbox = folder.url.appending(path: "Dropbox")
-    try FileManager.default.createDirectory(at: dropbox, withIntermediateDirectories: true)
+    try makeFolder(dropbox)
     let settings = await connected(file, in: folder)
     settings.foldersFirst = true
 
@@ -869,8 +863,7 @@ private func heldSettings(
     let file = folder.url.appending(path: "config.json")
     try Data("{".utf8).write(to: file)
     let chosen = folder.url.appending(path: "Dropbox/searcher.json")
-    try FileManager.default.createDirectory(
-        at: chosen.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try makeFolder(chosen.deletingLastPathComponent())
     try Data(#"{"appearance": "dark"}"#.utf8).write(to: chosen)
     let clock = ManualClock()
     let settings = await connected(file, in: folder, clock: clock)
@@ -897,7 +890,7 @@ private func heldSettings(
     let file = folder.url.appending(path: "config.json")
     try Data("{".utf8).write(to: file)
     let dropbox = folder.url.appending(path: "Dropbox")
-    try FileManager.default.createDirectory(at: dropbox, withIntermediateDirectories: true)
+    try makeFolder(dropbox)
     let clock = ManualClock()
     let settings = await connected(file, in: folder, clock: clock)
     settings.showHidden = true
@@ -957,7 +950,7 @@ private func heldSettings(
     let folder = try TemporaryFolder("SettingsTests")
     let file = folder.url.appending(path: "config.json")
     let dropbox = folder.url.appending(path: "Dropbox")
-    try FileManager.default.createDirectory(at: dropbox, withIntermediateDirectories: true)
+    try makeFolder(dropbox)
     let settings = await connected(file, in: folder)
 
     settings.showHidden = true

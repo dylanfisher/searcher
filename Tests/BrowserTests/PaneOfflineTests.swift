@@ -14,26 +14,6 @@ private let music = "/net/share/music"
 /// When the cached listings in these tests were listed.
 private let keptAt = Date(timeIntervalSinceReferenceDate: 700_000_000)
 
-/// Paths under `/net/share` are on the share while it is mounted. Once it is unmounted, reading
-/// them or the mount point fails with ENOENT, as it does when the mount point's folder goes with
-/// the share. Every other path is on the local disk. Nothing is looked up on the file system.
-private final class Mounts: @unchecked Sendable {
-    private let lock = NSLock()
-    private var shareMounted = true
-
-    func unmount() {
-        lock.withLock { shareMounted = false }
-    }
-
-    func volume(of path: String) throws(ListingError) -> VolumeIdentity {
-        guard path == share.mountPoint || path.hasPrefix(share.mountPoint + "/") else {
-            return disk
-        }
-        guard lock.withLock({ shareMounted }) else { throw ListingError(path: path, code: ENOENT) }
-        return share
-    }
-}
-
 /// A lister that hands each call to the lister set last, so a test can make a share stop
 /// answering after it has listed a folder.
 private final class SwitchingLister: Lister, @unchecked Sendable {
@@ -76,20 +56,6 @@ private final class StallingLister: Lister, @unchecked Sendable {
     }
 }
 
-/// Holds every volume read until the test opens it, as `statfs` on a share that answers late.
-private final class VolumeReadGate: Sendable {
-    private let opened = DispatchSemaphore(value: 0)
-
-    func wait() {
-        opened.wait()
-        opened.signal()
-    }
-
-    func open() {
-        opened.signal()
-    }
-}
-
 /// Files `e<n>` for each n in `numbers`.
 private func files(_ numbers: some Sequence<Int>) -> [DirectoryEntry] {
     numbers.map { file("e\($0)") }
@@ -102,12 +68,12 @@ private func files(_ numbers: some Sequence<Int>) -> [DirectoryEntry] {
 private struct OfflineFixture {
     let pane: Pane
     let clock = ManualClock()
-    let mounts = Mounts()
+    let mounts = StubShareMount(share, elsewhere: disk)
     let cache = ListingCache(store: nil)
 
     init(
         at path: String, lister: any Lister, cached: [String: [DirectoryEntry]] = [:],
-        volumeReadHangs: Bool = false, volumeReadGate: VolumeReadGate? = nil,
+        volumeReadHangs: Bool = false, volumeReadGate: Hold? = nil,
         mounted: [VolumeIdentity] = []
     ) async {
         for (folder, entries) in cached {
@@ -122,7 +88,7 @@ private struct OfflineFixture {
                     DispatchSemaphore(value: 0).wait()
                     preconditionFailure("a volume read that never returns returned")
                 }
-                volumeReadGate?.wait()
+                volumeReadGate?.pass()
                 return try mounts.volume(of: path)
             },
             mountedVolumes: { mounted }, cache: cache)
@@ -130,19 +96,6 @@ private struct OfflineFixture {
             location: Location(path: path), service: service,
             systemActions: StubSystemActions(), settings: untouchedSettings())
     }
-}
-
-@MainActor
-private func selectedNames(_ pane: Pane) -> Set<String> {
-    guard pane.selection.isSettled else {
-        Issue.record("the selection hasn't settled: \(pane.selection)")
-        return []
-    }
-    guard case .only(let names) = pane.selection.members else {
-        Issue.record("expected named entries, not \(pane.selection.members)")
-        return []
-    }
-    return Set(names.map(\.name))
 }
 
 /// Gives a timer task woken by the clock time to hand its update to the main queue, then runs it.
@@ -557,7 +510,7 @@ func aShareThatStopsAnsweringGoesOfflineWithTheCachedRows(code: Int32) async {
 
 @MainActor @Test func cachedRowsThatArriveAfterGivingUpStayOffline() async {
     let lister = GatedLister([music: .blockForever])
-    let gate = VolumeReadGate()
+    let gate = Hold(held: true)
     // No mount table, so the lookup waits for the volume read.
     let fixture = await OfflineFixture(
         at: music, lister: lister, cached: [music: [file("a")]], volumeReadGate: gate)
@@ -566,7 +519,7 @@ func aShareThatStopsAnsweringGoesOfflineWithTheCachedRows(code: Int32) async {
     await settle { pane.state.isOffline }
     #expect(pane.state.listing == nil)
 
-    gate.open()
+    gate.release()
     await settle { pane.state.listing != nil }
 
     #expect(pane.state.isOffline)

@@ -483,13 +483,13 @@ private func context(of workspace: Workspace) -> CommandContext {
 
 @MainActor
 private func run(_ command: Command, in workspace: Workspace) throws {
-    try #require(AppCommands.bindings.first { $0.command == command }).run(context(of: workspace))
+    try #require(AppCommands.binding(for: command)).run(context(of: workspace))
 }
 
 /// Whether `command`'s menu item is on in `workspace`'s window.
 @MainActor
 private func isEnabled(_ command: Command, in workspace: Workspace) throws -> Bool {
-    let binding = try #require(AppCommands.bindings.first { $0.command == command })
+    let binding = try #require(AppCommands.binding(for: command))
     return binding.isEnabled?(context(of: workspace)) ?? true
 }
 

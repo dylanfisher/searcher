@@ -285,8 +285,7 @@ private func onePaneTab() -> TabState {
 /// write does.
 @Test func aSaveWhoseFolderCantBeMadeIsWrittenByTheNextFlush() async throws {
     let folder = try TemporaryFolder("WorkspaceStoreTests")
-    try FileManager.default.createDirectory(
-        at: roots(folder).applicationSupport, withIntermediateDirectories: true)
+    try makeFolder(roots(folder).applicationSupport)
     // A file where the folder goes.
     try Data().write(to: workspacesFolder(folder))
     let problems = EventLog<StoreProblem>()

@@ -44,13 +44,7 @@ private struct Fixture {
 /// the tab's panes filling `tabBounds`.
 @MainActor
 private func press(_ chord: KeyChord, in workspace: Workspace, tabBounds: Rect = bounds) throws {
-    var registry = CommandRegistry()
-    for binding in DualPaneCommands.bindings {
-        try registry.register(binding.command)
-    }
-    let command = try #require(registry.command(for: chord), "nothing is bound to \(chord)")
-    let binding = try #require(DualPaneCommands.bindings.first { $0.command == command })
-    binding.run(
+    try chordBinding(for: chord, in: DualPaneCommands.self).run(
         CommandContext(
             pane: workspace.selectedTab.focusedPane.commandPane, workspace: workspace,
             tabBounds: { tabBounds }))

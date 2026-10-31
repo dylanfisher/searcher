@@ -78,13 +78,8 @@ private let holdOutcomes: [String: GatedLister.Outcome] = Dictionary(
 
 /// Returns once no load holds a slot; fails the test after `patience`.
 private func waitUntilNoLoadRuns(_ service: ListingService) async {
-    let deadline = Date(timeIntervalSinceNow: patience)
-    while await service.runningLoadCount() > 0 {
-        if Date() > deadline {
-            Issue.record("a load still holds a slot")
-            return
-        }
-        try? await Task.sleep(for: .milliseconds(2))
+    if await !poll(until: { await service.runningLoadCount() == 0 }) {
+        Issue.record("a load still holds a slot")
     }
 }
 
@@ -421,28 +416,22 @@ private func waitUntilLoadFinishes(_ service: ListingService, _ lister: GatedLis
 }
 
 @Test func deniedFolderFailsWithTheError() async throws {
-    let folder = FileManager.default.temporaryDirectory
-        .appending(path: "ListingServiceTests-\(UUID().uuidString)")
-    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
-    defer {
-        chmod(folder.path, 0o755)
-        do {
-            try FileManager.default.removeItem(at: folder)
-        } catch {
-            Issue.record(error, "removing \(folder.path)")
-        }
-    }
-    #expect(chmod(folder.path, 0o000) == 0)
+    let folder = try TemporaryFolder("ListingServiceTests")
+    let denied = folder.url.appending(path: "denied")
+    try makeFolder(denied)
+    // Opened again while `folder` is held, so it can remove what it holds.
+    defer { withExtendedLifetime(folder) { _ = chmod(denied.path, 0o755) } }
+    #expect(chmod(denied.path, 0o000) == 0)
     let service = ListingService()
     let log = UpdateLog()
-    _ = load(service, folder.path, into: log)
+    _ = load(service, denied.path, into: log)
 
     #expect(await log.wait(for: 1))
     guard case .failed(let error, _, _) = await log.updates.first else {
         Issue.record("updates are \(await log.updates)")
         return
     }
-    #expect(error == ListingError(path: folder.path, code: EACCES))
+    #expect(error == ListingError(path: denied.path, code: EACCES))
 }
 
 @Test func repeatedNameKeepsTheLastEntry() async {
@@ -645,12 +634,7 @@ private func isFull(_ update: ListingUpdate) -> Bool {
 
 /// Blocks until `clock` has `count` sleeps waiting; false after `patience`.
 private func waitForSleeps(_ count: Int, on clock: ManualClock) async -> Bool {
-    let deadline = Date(timeIntervalSinceNow: patience)
-    while clock.waitingSleeps != count {
-        if Date() > deadline { return false }
-        try? await Task.sleep(for: .milliseconds(2))
-    }
-    return true
+    await poll { clock.waitingSleeps == count }
 }
 
 @Test func aLoadCancelledWhileQueuedStopsItsTimersAndSendsNothing() async {
@@ -879,11 +863,7 @@ private let musicShare = VolumeIdentity(
     clock.advance(by: LoadTimeouts.slow)
     // The local load waited 3 s too, so a slow update can come before its listing.
     #expect(await log.wait(for: 1))
-    let deadline = Date(timeIntervalSinceNow: patience)
-    while await !log.updates.contains(where: isFull), Date() < deadline {
-        try? await Task.sleep(for: .milliseconds(2))
-    }
-    #expect(await log.updates.contains(where: isFull))
+    #expect(await poll { await log.updates.contains(where: isFull) })
     #expect(await ignored.wait(for: stuck.count))
     #expect(await ignored.updates.allSatisfy(isSlow))
 }
@@ -1056,10 +1036,7 @@ private struct ProbeLister: Lister {
     _ = load(service, "/local", into: log)
     #expect(await log.wait(for: 2))
 
-    let deadline = Date(timeIntervalSinceNow: patience)
-    while await cache.folder(at: "/a/x", on: shareA) == nil, Date() < deadline {
-        try? await Task.sleep(for: .milliseconds(2))
-    }
+    #expect(await poll { await cache.folder(at: "/a/x", on: shareA) != nil })
     #expect(await cache.folder(at: "/a/x", on: shareA)?.entries == files("e", 0..<3))
     #expect(await cache.folder(at: "/local", on: disk) == nil)
 }

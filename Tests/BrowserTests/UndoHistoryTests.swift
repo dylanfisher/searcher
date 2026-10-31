@@ -85,10 +85,6 @@ private func read(_ path: String) throws -> String {
     try String(contentsOfFile: path, encoding: .utf8)
 }
 
-private func makeFolder(_ path: String) throws {
-    try FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: false)
-}
-
 /// The names in the folder at `path`, hidden ones left out, sorted.
 private func names(in path: String) throws -> [String] {
     try FileManager.default.contentsOfDirectory(atPath: path).filter { !$0.hasPrefix(".") }.sorted()

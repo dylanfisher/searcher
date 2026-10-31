@@ -36,8 +36,8 @@ private struct RunFolder {
 
     init() throws {
         folder = try TemporaryFolder("CommandRunsTests")
-        try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: false)
-        try FileManager.default.createDirectory(at: work, withIntermediateDirectories: false)
+        try makeFolder(bin)
+        try makeFolder(work)
     }
 }
 

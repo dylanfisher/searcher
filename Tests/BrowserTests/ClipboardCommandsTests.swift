@@ -11,9 +11,6 @@ private let cut = KeyChord("x", modifiers: .command)
 private let paste = KeyChord("v", modifiers: .command)
 private let moveHere = KeyChord("v", modifiers: [.command, .option])
 
-/// Long enough for a command that wrongly went ahead to have queued its operation and finished it.
-private let settleTime: Duration = .milliseconds(300)
-
 /// A window of one tab over a real folder, with a queue whose questions `prompter` answers and a
 /// clipboard that other windows can share.
 @MainActor
@@ -46,23 +43,14 @@ private final class Window {
             editName: { self.nameEdits += 1 }, clipboard: withClipboard ? clipboard : nil)
     }
 
-    func binding(for chord: KeyChord) throws -> CommandBinding {
-        var registry = CommandRegistry()
-        for binding in ClipboardCommands.bindings {
-            try registry.register(binding.command)
-        }
-        let command = try #require(registry.command(for: chord), "nothing is bound to \(chord)")
-        return try #require(ClipboardCommands.bindings.first { $0.command == command })
-    }
-
     func press(_ chord: KeyChord) throws {
-        try binding(for: chord).run(context())
+        try chordBinding(for: chord, in: ClipboardCommands.self).run(context())
     }
 
     func isEnabled(_ chord: KeyChord, withQueue: Bool = true, withClipboard: Bool = true) throws
         -> Bool
     {
-        try binding(for: chord).isEnabled?(
+        try chordBinding(for: chord, in: ClipboardCommands.self).isEnabled?(
             context(withQueue: withQueue, withClipboard: withClipboard)) ?? true
     }
 
@@ -96,29 +84,6 @@ private final class Window {
         }
         return try #require(trail.columns.last?.pane)
     }
-}
-
-/// Watches `pane`'s folder and applies what changes there to the pane, as the window does.
-@MainActor
-private func watch(_ pane: Pane) async throws -> FolderMonitor {
-    let location = pane.location
-    let monitor = try await BlockingCallThread.run { [weak pane] in
-        try FolderMonitor(location: location) { [weak pane] change in
-            DispatchQueue.main.async {
-                MainActor.assumeIsolated { pane?.apply(change, at: location) }
-            }
-        }
-    }
-    pane.monitor = monitor
-    return monitor
-}
-
-@MainActor
-private func selectedNames(_ pane: Pane) -> Set<String> {
-    guard pane.selection.isSettled, case .only(let names) = pane.selection.members else {
-        return []
-    }
-    return Set(names.map(\.name))
 }
 
 private func write(_ names: String..., in folder: String) throws {
@@ -251,11 +216,9 @@ private func names(in folder: String) throws -> Set<String> {
 @MainActor @Test func aCopiedFoldersURLEndsInASlash() async throws {
     let folder = try TemporaryFolder("ClipboardCommandsTests")
     try write("a.txt", in: folder.url.path)
-    try FileManager.default.createDirectory(
-        atPath: folder.url.path + "/docs", withIntermediateDirectories: false)
+    try makeFolder(folder.url.path + "/docs")
     // A package is a folder on disk, and Finder writes its URL with the slash too.
-    try FileManager.default.createDirectory(
-        atPath: folder.url.path + "/App.app", withIntermediateDirectories: false)
+    try makeFolder(folder.url.path + "/App.app")
     let window = await Window(at: folder.url.path)
     window.select("a.txt", "docs", "App.app")
 
@@ -433,7 +396,7 @@ private func names(in folder: String) throws -> Set<String> {
 
     await settle { exists(destination.url.path + "/a.txt") }
     #expect(exists(source.url.path + "/a.txt"))
-    try await Task.sleep(for: settleTime)
+    try await Task.sleep(for: quietPeriod)
     #expect(to.prompter.confirms.all.isEmpty)
 }
 
@@ -493,7 +456,7 @@ private func names(in folder: String) throws -> Set<String> {
 
     try window.press(cut)
     try window.press(paste)
-    try await Task.sleep(for: settleTime)
+    try await Task.sleep(for: quietPeriod)
 
     #expect(try names(in: folder.url.path) == ["a.txt"])
     #expect(window.prompter.conflicts.all.isEmpty)
@@ -515,7 +478,7 @@ private func names(in folder: String) throws -> Set<String> {
     try to.press(paste)
 
     await settle { selectedNames(to.pane) == ["a.txt", "b.txt"] }
-    try await Task.sleep(for: settleTime)
+    try await Task.sleep(for: quietPeriod)
     #expect(to.nameEdits == 0)
 }
 
@@ -529,8 +492,7 @@ private func names(in folder: String) throws -> Set<String> {
     let destination = try TemporaryFolder("ClipboardCommandsTests")
     try write("a.txt", in: source.url.path)
     try write("z.txt", in: destination.url.path)
-    try FileManager.default.createDirectory(
-        atPath: destination.url.path + "/_test", withIntermediateDirectories: false)
+    try makeFolder(destination.url.path + "/_test")
     let from = await Window(at: source.url.path)
     let to = await Window(at: destination.url.path, clipboard: from.clipboard)
     let inner = try await to.showColumns(selectingFolder: "_test")
@@ -551,8 +513,7 @@ private func names(in folder: String) throws -> Set<String> {
     let source = try TemporaryFolder("ClipboardCommandsTests")
     let destination = try TemporaryFolder("ClipboardCommandsTests")
     try write("a.txt", in: source.url.path)
-    try FileManager.default.createDirectory(
-        atPath: destination.url.path + "/_test", withIntermediateDirectories: false)
+    try makeFolder(destination.url.path + "/_test")
     let from = await Window(at: source.url.path)
     let to = await Window(at: destination.url.path, clipboard: from.clipboard)
     let inner = try await to.showColumns(selectingFolder: "_test")
@@ -577,8 +538,7 @@ private func names(in folder: String) throws -> Set<String> {
     let destination = try TemporaryFolder("ClipboardCommandsTests")
     try write("a.txt", in: source.url.path)
     try write("z.txt", in: destination.url.path)
-    try FileManager.default.createDirectory(
-        atPath: destination.url.path + "/_test", withIntermediateDirectories: false)
+    try makeFolder(destination.url.path + "/_test")
     let from = await Window(at: source.url.path)
     let to = await Window(at: destination.url.path, clipboard: from.clipboard)
     let owner = to.workspace.selectedTab.focusedPane
@@ -612,8 +572,7 @@ private func names(in folder: String) throws -> Set<String> {
     let destination = try TemporaryFolder("ClipboardCommandsTests")
     try write("a.txt", "b.txt", in: source.url.path)
     try write("z.txt", in: destination.url.path)
-    try FileManager.default.createDirectory(
-        atPath: destination.url.path + "/_test", withIntermediateDirectories: false)
+    try makeFolder(destination.url.path + "/_test")
     let from = await Window(at: source.url.path)
     let to = await Window(at: destination.url.path, clipboard: from.clipboard)
     _ = try await to.showColumns(selectingFolder: "_test")
@@ -641,8 +600,7 @@ private func names(in folder: String) throws -> Set<String> {
     let destination = try TemporaryFolder("ClipboardCommandsTests")
     try write("a.txt", in: source.url.path)
     try write("z.txt", in: destination.url.path)
-    try FileManager.default.createDirectory(
-        atPath: destination.url.path + "/_test", withIntermediateDirectories: false)
+    try makeFolder(destination.url.path + "/_test")
     let from = await Window(at: source.url.path)
     let to = await Window(at: destination.url.path, clipboard: from.clipboard)
     _ = try await to.showColumns(selectingFolder: "_test")
