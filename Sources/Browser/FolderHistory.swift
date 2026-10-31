@@ -1,3 +1,4 @@
+import Base
 import Foundation
 
 /// The folders the user has visited, each with how many times and when last, for the palette to
@@ -46,7 +47,7 @@ public struct FolderHistory: Codable, Equatable, Sendable {
         }
         var previous: String?
         for folder in stored {
-            guard folder.path.hasPrefix("/") else {
+            guard isAbsolutePath(folder.path) else {
                 throw broken("\(folder.path) isn't an absolute path")
             }
             guard folder.count >= 1 else {

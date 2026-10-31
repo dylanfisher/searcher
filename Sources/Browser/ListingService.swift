@@ -116,12 +116,12 @@ public final class ListingService: Sendable {
 
     /// The volume every path is on when a lister is given without `volumeOf`.
     public static let listerVolume = VolumeIdentity(
-        device: "lister", mountPoint: "/", kind: .local)
+        device: "lister", mountPoint: rootPath, kind: .local)
 
     /// The name of the volume mounted at `/`, as Finder shows it. Call it off the main thread.
     public static func readRootVolumeName() -> String {
         dispatchPrecondition(condition: .notOnQueue(.main))
-        return FileManager.default.displayName(atPath: "/")
+        return FileManager.default.displayName(atPath: rootPath)
     }
 
     /// Queues a load of `location`, sorted by `column`, with folders first, hidden entries shown,
@@ -385,7 +385,7 @@ public final class ListingService: Sendable {
     /// path such as `/Users` is on the root, where `statfs` would name the Data volume behind it.
     private func volumeName(of path: String, root: String) -> String {
         guard let volume = Self.longestMount(holding: path, in: mountedVolumes()),
-            volume.mountPoint != "/"
+            volume.mountPoint != rootPath
         else { return root }
         return volume.name
     }

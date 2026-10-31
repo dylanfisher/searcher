@@ -119,7 +119,7 @@ public final class PathSource: PaletteSource {
     }
 
     public func gather(_ query: String, deliver: @escaping @MainActor ([PaletteItem]) -> Void) {
-        guard query.hasPrefix("/") || query.hasPrefix("~"),
+        guard isAbsolutePath(query) || query.hasPrefix("~"),
             let slash = query.lastIndex(of: "/")
         else {
             cancel()
@@ -149,7 +149,7 @@ public final class PathSource: PaletteSource {
 
     /// Starts listing the folder `typed` names.
     private func list(_ typed: String) -> Parent {
-        guard let location = PathInput.location(for: typed, in: Location(path: "/"), home: home)
+        guard let location = PathInput.location(for: typed, in: .root, home: home)
         else {
             preconditionFailure("\"\(typed)\" holds a / but names no folder")
         }

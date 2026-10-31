@@ -88,7 +88,7 @@ public struct SidebarVolume: Equatable, Sendable {
             return SidebarVolume(
                 mountPoint: volume.mountPoint, name: values.volumeLocalizedName ?? name,
                 kind: volume.kind, isBrowsable: true,
-                isRootFileSystem: values.volumeIsRootFileSystem ?? (volume.mountPoint == "/"),
+                isRootFileSystem: values.volumeIsRootFileSystem ?? (volume.mountPoint == rootPath),
                 isInternal: values.volumeIsInternal,
                 isRemovable: values.volumeIsRemovable ?? false,
                 isEjectable: values.volumeIsEjectable ?? false,

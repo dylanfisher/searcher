@@ -13,8 +13,8 @@ public enum PathInput {
         guard !text.isEmpty else { return nil }
         let absolute: String
         if text == "~" || text.hasPrefix("~/") {
-            absolute = home + "/" + text.dropFirst()
-        } else if text.hasPrefix("/") {
+            absolute = join(home, String(text.dropFirst(2)))
+        } else if isAbsolutePath(text) {
             absolute = text
         } else {
             switch folder {
@@ -33,6 +33,6 @@ public enum PathInput {
             default: components.append(component)
             }
         }
-        return Location(path: "/" + components.joined(separator: "/"))
+        return Location(path: absolutePath(from: components))
     }
 }

@@ -16,7 +16,7 @@ private func stagingFolder(_ files: FakeFiles) throws -> String {
     let made = try #require(files.events.all.first { $0.hasPrefix("make folder ") })
     let folder = String(made.dropFirst("make folder ".count))
     #expect(
-        (folder as NSString).lastPathComponent.hasPrefix(FileOperationQueue.stagingFolderPrefix))
+        lastComponent(of: folder).hasPrefix(FileOperationQueue.stagingFolderPrefix))
     return folder
 }
 
@@ -228,7 +228,7 @@ private func stagingFolder(_ files: FakeFiles) throws -> String {
     let stale = FileOperationQueue.stagingFolderPrefix + "stale"
     let full = FileOperationQueue.stagingFolderPrefix + "full"
     files.put(
-        ["song.flac", (live.path as NSString).lastPathComponent, stale, full], in: "/A")
+        ["song.flac", lastComponent(of: live.path), stale, full], in: "/A")
     files.fill("/A/" + full)
 
     let id = await enqueue(queue, .copy(["/S/song.flac"], into: "/A"), watcher)

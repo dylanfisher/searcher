@@ -6,6 +6,9 @@ public struct TagLabels: Hashable, Sendable, Sequence {
     /// Each label in four bits, the first in the lowest; 0 ends the list. Seven colors take 28.
     private let bits: UInt32
 
+    /// The color label numbers, as Finder numbers its seven tag colors.
+    public static let colors = 1...7
+
     /// No colors.
     public init() {
         bits = 0
@@ -18,7 +21,7 @@ public struct TagLabels: Hashable, Sendable, Sequence {
         var seen: Set<Int> = []
         var shift: UInt32 = 0
         for label in labels where label != 0 && seen.insert(label).inserted {
-            precondition((1...7).contains(label), "\(label) isn't a color label")
+            precondition(Self.colors.contains(label), "\(label) isn't a color label")
             bits |= UInt32(label) << shift
             shift += 4
         }

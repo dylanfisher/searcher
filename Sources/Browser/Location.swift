@@ -9,6 +9,9 @@ public enum Location: Hashable, Sendable {
         self = .folder(path: path)
     }
 
+    /// The root folder, `/`.
+    public static let root = Location(path: rootPath)
+
     /// The folder's path, for users that touch the file system or are reached only from a
     /// folder pane.
     ///
@@ -49,9 +52,9 @@ public enum Location: Hashable, Sendable {
     public var ancestors: [Location] {
         guard case .folder(let path) = self else { return [self] }
         var ancestorPath = ""
-        return [Location(path: "/")]
+        return [Location.root]
             + pathComponents(path).map { component in
-                ancestorPath += "/" + component
+                ancestorPath = join(ancestorPath, String(component))
                 return Location(path: ancestorPath)
             }
     }

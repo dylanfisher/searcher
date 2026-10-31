@@ -385,11 +385,11 @@ public final class Settings {
     /// default, on and 0.5 s; it isn't removed, since the key isn't the app's.
     public var springLoadingDelay: Duration? {
         let enabled = defaults.object(forKey: Self.springLoadingEnabledKey)
-        if let enabled = enabled as? NSNumber, Self.isBoolean(enabled), !enabled.boolValue {
+        if let enabled = enabled as? NSNumber, isBoolean(enabled), !enabled.boolValue {
             return nil
         }
         let delay = defaults.object(forKey: Self.springLoadingDelayKey)
-        guard let delay = delay as? NSNumber, !Self.isBoolean(delay),
+        guard let delay = delay as? NSNumber, !isBoolean(delay),
             delay.doubleValue >= 0, delay.doubleValue.isFinite
         else { return Self.defaultSpringLoadingDelay }
         return .seconds(delay.doubleValue)
@@ -503,7 +503,7 @@ public final class Settings {
     /// are.
     public func moveConfig(to chosen: URL) async {
         let file = await Task.detached { ConfigStore.file(forChosen: chosen) }.value
-        guard let connection else { preconditionFailure("no config file is connected") }
+        let connection = requireConnected(self.connection)
         if file == connection.defaultFile {
             await useDefaultConfigFile()
             return
@@ -515,7 +515,7 @@ public final class Settings {
 
     /// Keeps the config file at the default location from now on, as `moveConfig` does.
     public func useDefaultConfigFile() async {
-        guard let connection else { preconditionFailure("no config file is connected") }
+        let connection = requireConnected(self.connection)
         defaults.removeObject(forKey: Key.configFile.rawValue)
         chosenConfigFile = nil
         await use(connection.defaultFile)
@@ -542,8 +542,13 @@ public final class Settings {
     /// Makes the config file from the settings when there is none, as Open Config File needs,
     /// and says whether there is a file to open.
     func makeConfigFileIfMissing() async -> Bool {
-        guard let store = configStore else { preconditionFailure("no config file is connected") }
-        return await store.makeIfMissing(configContents)
+        await requireConnected(configStore).makeIfMissing(configContents)
+    }
+
+    /// `value`, the connection or its store, which `connectConfig` sets; traps before it has.
+    private func requireConnected<Value>(_ value: Value?) -> Value {
+        guard let value else { preconditionFailure("no config file is connected") }
+        return value
     }
 
     /// Applies `load`: its values and shortcuts, every default when there is no file, or, for
@@ -580,7 +585,7 @@ public final class Settings {
     /// has, hands what is left to the new one, then reads the file, and applies the read, or
     /// with no file writes the settings there.
     private func use(_ file: URL) async {
-        guard let connection else { preconditionFailure("no config file is connected") }
+        let connection = requireConnected(self.connection)
         // Not re-entrant: the General pane runs one move at a time.
         precondition(!isSwitchingStore, "a move of the config file is already running")
         isSwitchingStore = true
@@ -713,18 +718,12 @@ public final class Settings {
         }
     }
 
-    /// Whether `number` is a Boolean. A Boolean reads back as an NSNumber, as integers do; only
-    /// CFBoolean is one.
-    private static func isBoolean(_ number: NSNumber) -> Bool {
-        CFGetTypeID(number) == CFBooleanGetTypeID()
-    }
-
     /// The config file the user chose, stored under its key as an absolute path; nil when there
     /// is none, or it is anything else, which is removed.
     private static func chosenConfigFile(in defaults: UserDefaults, log: (String) -> Void) -> URL? {
         let key = Key.configFile.rawValue
         guard let value = defaults.object(forKey: key) else { return nil }
-        if let path = value as? String, path.hasPrefix("/") {
+        if let path = value as? String, isAbsolutePath(path) {
             return URL(fileURLWithPath: path)
         }
         discard(key, holding: value, in: defaults, log: log)

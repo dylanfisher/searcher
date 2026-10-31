@@ -37,7 +37,7 @@ extension Pane {
         precondition(containingTrail == nil, "a column leaves a volume through its trail's owner")
         guard !isClosed else { return }
         cancelSizeWalks()
-        let root = Location(path: "/")
+        let root = Location.root
         if location == root {
             move(to: root, selection: Selection())
         } else {

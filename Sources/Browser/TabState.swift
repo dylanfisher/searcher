@@ -1,3 +1,5 @@
+import Base
+
 /// A tab as plain values: its layout, with ratios, focus, focus history and zoom, and for each
 /// leaf the pane's location, view mode, Back and Forward history, selection by name and sort. The
 /// only `Codable` form of a tab; `Pane` itself isn't. It also keeps each pane's column widths, in
@@ -151,7 +153,7 @@ public struct TabState: Codable, Equatable, Sendable {
         }
         switch (path, server) {
         case (let path?, nil):
-            guard path.hasPrefix("/") else {
+            guard isAbsolutePath(path) else {
                 throw broken("the stored path \"\(path)\" isn't absolute")
             }
             return Location(path: path)

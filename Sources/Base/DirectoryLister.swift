@@ -34,17 +34,19 @@ extension Lister {
 public struct DirectoryLister: Lister {
     /// Bytes per `getattrlistbulk` call. 256 KB holds about 2,000 entries.
     public let bufferSize: Int
+    /// The `bufferSize` a lister has unless it is given one.
+    public static let defaultBufferSize = 256 * 1024
     /// Reads the Finder info of the item at a path, not following a symlink, into the buffer
     /// given, as `getattrlist` replies: its length, then the 32 bytes. Returns 0, or the `errno`
     /// it failed with. Tests fail it.
     let readFinderInfo: @Sendable (String, UnsafeMutableRawBufferPointer) -> Int32
 
-    public init(bufferSize: Int = 256 * 1024) {
+    public init(bufferSize: Int = defaultBufferSize) {
         self.init(bufferSize: bufferSize, readFinderInfo: Self.getFinderInfo)
     }
 
     init(
-        bufferSize: Int = 256 * 1024,
+        bufferSize: Int = defaultBufferSize,
         readFinderInfo: @escaping @Sendable (String, UnsafeMutableRawBufferPointer) -> Int32
     ) {
         self.bufferSize = bufferSize
@@ -256,7 +258,7 @@ public struct DirectoryLister: Lister {
         }
         let entry = DirectoryEntry(
             name: name, type: type, size: type == .regular ? dataLength : nil,
-            modified: date(modified), isHidden: flags & UInt32(UF_HIDDEN) != 0,
+            modified: Date(modified), isHidden: flags & UInt32(UF_HIDDEN) != 0,
             isDataless: flags & UInt32(SF_DATALESS) != 0,
             tagLabels: label == 0
                 ? TagLabels() : FinderTags.rowLabels(at: join(path, name), finderInfoLabel: label))
@@ -313,7 +315,7 @@ public struct DirectoryLister: Lister {
         let label = finderInfo.withUnsafeBytes { FinderTags.label(finderInfo: $0.baseAddress!) }
         return DirectoryEntry(
             name: name, type: type, size: type == .regular ? info.st_size : nil,
-            modified: date(info.st_mtimespec), isHidden: info.st_flags & UInt32(UF_HIDDEN) != 0,
+            modified: Date(info.st_mtimespec), isHidden: info.st_flags & UInt32(UF_HIDDEN) != 0,
             isDataless: info.st_flags & UInt32(SF_DATALESS) != 0,
             tagLabels: FinderTags.rowLabels(at: path, finderInfoLabel: label))
     }
@@ -355,13 +357,5 @@ public struct DirectoryLister: Lister {
         case fsobj_type_t(VLNK.rawValue): .symbolicLink
         default: .other
         }
-    }
-
-    /// Builds the date the way Foundation does from a `timespec`, so it compares equal to
-    /// `FileManager`'s modification date rather than differing in the last bit.
-    private func date(_ time: timespec) -> Date {
-        Date(
-            timeIntervalSinceReferenceDate: Double(time.tv_sec)
-                - Date.timeIntervalBetween1970AndReferenceDate + 1e-9 * Double(time.tv_nsec))
     }
 }
