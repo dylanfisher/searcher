@@ -17,13 +17,16 @@ private struct Fixture {
     /// The folder the window shows, holding `a.txt` and `b.txt`.
     let files: URL
     let config: ConfigFixture
-    let runs = CommandRuns(searchPath: .fixed("/usr/bin:/bin"))
+    /// Times the kill after a stop; no test moves it, since a stopped script ends at SIGTERM.
+    let runClock = ManualClock()
+    let runs: CommandRuns
     let windows: WorkspaceWindows
     let controller: BrowserWindowController
 
     /// Windows whose config file holds `commands`, the JSON of the list, given `scripts` to
     /// name the scripts in, and `shortcuts`, the JSON of the object.
     init(commands: (URL) -> String, shortcuts: String = "{}") async throws {
+        runs = CommandRuns(searchPath: .fixed("/usr/bin:/bin"), clock: runClock)
         scripts = try TemporaryFolder("WorkspaceWindowsCommandsTests")
         files = scripts.url.appending(path: "files")
         try FileManager.default.createDirectory(at: files, withIntermediateDirectories: false)
@@ -213,4 +216,59 @@ private func markCommand(_ scripts: URL) -> String {
     await fixture.endOfRuns()
 
     #expect(fixture.marks == fixture.files.appending(path: "a.txt").path + "\n")
+}
+
+private func waitCommand(_ scripts: URL) -> String {
+    #"[{"title": "Wait", "run": ["\#(scripts.appending(path: "wait").path)"]}]"#
+}
+
+/// A run is listed only by the window that started it; one with no window of its own, by the
+/// most recently active window; and when its window closes, the most recently active window
+/// takes it over (docs/decisions/0067-operations-panel.md).
+@MainActor @Test func aRunIsListedByItsOwnWindowAndHandedOverWhenItCloses() async throws {
+    let fixture = try await Fixture(commands: waitCommand)
+    let first = fixture.controller
+    let second = fixture.windows.open(at: Location(path: fixture.files.path))
+    try #require(second.window).contentView?.layoutSubtreeIfNeeded()
+    try #require(fixture.windows.list.workspaces.first === second.workspace)
+
+    try fixture.keyTable().run(CommandID("user.wait"))
+    let run = try #require(fixture.runs.runs.first)
+    #expect(run.workspace == first.workspace.id)
+    #expect(first.operations.commandRow(for: run.id) != nil)
+    #expect(second.operations.commandRow(for: run.id) == nil)
+
+    let windowless = fixture.runs.start(
+        title: "Loose", arguments: ["/bin/sleep", "600"], in: fixture.files.path, workspace: nil)
+    #expect(second.operations.commandRow(for: windowless) != nil)
+    #expect(first.operations.commandRow(for: windowless) == nil)
+
+    try #require(first.window).close()
+
+    #expect(fixture.runs.runs.first { $0.id == run.id }?.workspace == second.workspace.id)
+    #expect(second.operations.commandRow(for: run.id) != nil)
+    #expect(second.operations.commandRow(for: windowless) != nil)
+
+    for id in fixture.runs.runs.map(\.id) { fixture.runs.stop(id) }
+    await fixture.endOfRuns()
+    #expect(fixture.runs.runs.isEmpty)
+    #expect(second.operations.isEmpty)
+}
+
+/// Deleting the config file sets everything to its default once the deletion is confirmed, the
+/// commands among them, and their menu items go (docs/decisions/0123-config-is-the-settings.md).
+@MainActor @Test func aDeletedConfigFileTakesTheCommandsAndTheirItemsAway() async throws {
+    let fixture = try await Fixture(commands: markCommand)
+    let bar = try fixture.menuBar()
+    let menu = try commandsMenu(in: bar)
+    #expect(menu.items.filter { !$0.isHidden }.map(\.title) == ["Mark"])
+
+    try FileManager.default.removeItem(at: fixture.config.file)
+    fixture.config.watch.change()
+    await settle { fixture.config.clock.waitingSleeps == 1 }
+    fixture.config.clock.advance(by: ConfigStore.confirmDelay)
+    await settle { fixture.config.settings.commands.isEmpty }
+
+    #expect(menu.items.map(\.title) == [SystemCommands.openConfigFile.title])
+    #expect(try fixture.keyTable().registry.command(for: CommandID("user.mark")) == nil)
 }

@@ -660,3 +660,70 @@ private let bigTotal = TreeSizeWalker.Total(bytes: 6_000_000_000, files: 700, is
     ])
     #expect(fixture.log.attention == 0)
 }
+
+// MARK: - Runs of the user's commands (docs/decisions/0141-config-commands.md)
+
+private func commandRun(_ id: Int, _ phase: CommandRuns.Phase) -> CommandRuns.Run {
+    CommandRuns.Run(id: CommandRuns.ID(value: id), title: "Pull", workspace: nil, phase: phase)
+}
+
+private let exited = CommandRuns.Phase.failed(
+    CommandRuns.Failure(reason: "exited with status 1", errors: "fatal: no remote"))
+
+@MainActor @Test func aCommandRunStillGoingAfterTheDelayAsksToBeShownOnce() async throws {
+    let fixture = Fixture()
+    fixture.controller.show(commandRuns: [commandRun(1, .running)])
+    await settle { fixture.clock.waitingSleeps == 1 }
+
+    fixture.clock.advance(by: OperationsViewController.attentionDelay - .milliseconds(1))
+    #expect(fixture.log.attention == 0)
+    fixture.clock.advance(by: .milliseconds(1))
+    await settle { fixture.log.attention == 1 }
+
+    // Shown again while it runs, it starts no second wait.
+    fixture.controller.show(commandRuns: [commandRun(1, .running)])
+    fixture.controller.show(commandRuns: [commandRun(1, .stopping)])
+    #expect(fixture.clock.waitingSleeps == 0)
+    #expect(fixture.log.attention == 1)
+}
+
+@MainActor @Test func aCommandRunThatEndsBeforeTheDelayNeverAsks() async throws {
+    let fixture = Fixture()
+    fixture.controller.show(commandRuns: [commandRun(1, .running)])
+    await settle { fixture.clock.waitingSleeps == 1 }
+
+    fixture.controller.show(commandRuns: [])
+
+    await settle { fixture.clock.waitingSleeps == 0 }
+    fixture.clock.advance(by: OperationsViewController.attentionDelay)
+    #expect(fixture.log.attention == 0)
+    #expect(fixture.controller.isEmpty)
+}
+
+@MainActor @Test func aFailedCommandRunAsksOnceAndKeepsItsRow() throws {
+    let fixture = Fixture()
+
+    fixture.controller.show(commandRuns: [commandRun(1, exited)])
+    fixture.controller.show(commandRuns: [commandRun(1, exited)])
+
+    #expect(fixture.log.attention == 1)
+    let row = try #require(fixture.controller.commandRow(for: CommandRuns.ID(value: 1)))
+    #expect(row.titleLabel.stringValue == "“Pull” exited with status 1")
+    #expect(row.detailLabel.stringValue == "fatal: no remote")
+    #expect(row.stopButton.accessibilityLabel() == "Clear")
+}
+
+/// A run that brought the panel up by running long asks again when it fails, so the failure
+/// shows even if the user closed the panel meanwhile.
+@MainActor @Test func aCommandRunThatAskedWhileRunningAsksAgainWhenItFails() async throws {
+    let fixture = Fixture()
+    fixture.controller.show(commandRuns: [commandRun(1, .running)])
+    await settle { fixture.clock.waitingSleeps == 1 }
+    fixture.clock.advance(by: OperationsViewController.attentionDelay)
+    await settle { fixture.log.attention == 1 }
+
+    fixture.controller.show(commandRuns: [commandRun(1, exited)])
+    fixture.controller.show(commandRuns: [commandRun(1, exited)])
+
+    #expect(fixture.log.attention == 2)
+}

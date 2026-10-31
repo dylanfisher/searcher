@@ -95,8 +95,11 @@ final class OperationsViewController: NSViewController {
     private var commandRows: [CommandRuns.ID: CommandRunRowView] = [:]
     /// The unfinished runs' waits for `attentionDelay`.
     private var commandWaits: [CommandRuns.ID: Task<Void, Never>] = [:]
-    /// The runs the panel has asked to be shown for, by the wait or by failing: each asks once.
+    /// The runs the panel has asked to be shown for by the wait, and those it has asked for by
+    /// failing: each asks once each way, so a failure shows even after the user closed the
+    /// panel the run brought up.
     private var commandsAsked: Set<CommandRuns.ID> = []
+    private var commandsFailed: Set<CommandRuns.ID> = []
 
     init<C: Clock<Duration>>(
         control: Control, commandControl: CommandControl = .none, clock: C = ContinuousClock()
@@ -158,17 +161,17 @@ final class OperationsViewController: NSViewController {
 
     /// Shows the runs of user commands the window lists, every one of them: a row leaves when
     /// its run does. The panel asks to be shown for a run still going `attentionDelay` after it
-    /// first saw it, as for a file operation, and for one that failed, once each.
+    /// first saw it, as for a file operation, and for one that failed, once for each.
     func show(commandRuns runs: [CommandRuns.Run]) {
         _ = view
         let wasEmpty = isEmpty
         for run in runs {
             let row = commandRows[run.id] ?? addCommandRow(for: run.id)
             row.show(run)
-            guard !commandsAsked.contains(run.id) else { continue }
             if CommandRunRowView.isFailed(run.phase) {
-                askForCommand(run.id)
-            } else if commandWaits[run.id] == nil {
+                commandWaits.removeValue(forKey: run.id)?.cancel()
+                if commandsFailed.insert(run.id).inserted { onNeedsAttention?() }
+            } else if !commandsAsked.contains(run.id), commandWaits[run.id] == nil {
                 commandWaits[run.id] = commandWait(for: run.id)
             }
         }
@@ -176,6 +179,7 @@ final class OperationsViewController: NSViewController {
         for id in commandRows.keys where !listed.contains(id) {
             commandWaits.removeValue(forKey: id)?.cancel()
             commandsAsked.remove(id)
+            commandsFailed.remove(id)
             commandRows.removeValue(forKey: id)?.removeFromSuperview()
         }
         showEmpty(wasEmpty: wasEmpty)
