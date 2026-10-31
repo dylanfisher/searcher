@@ -115,12 +115,9 @@ final class PathBarView: NSView {
             button.tag = index
             return button
         }
-        guard
-            let chevron = NSImage(
-                systemSymbolName: "chevron.right", accessibilityDescription: nil)?
-                .withSymbolConfiguration(
-                    .init(pointSize: Self.font.pointSize, weight: .semibold, scale: .small))
-        else { preconditionFailure("SF Symbols has no chevron.right") }
+        let chevron = NSImage.symbol(
+            NSImage.chevronRightSymbol,
+            configuration: .init(pointSize: Self.font.pointSize, weight: .semibold, scale: .small))
         separators = segments.dropFirst().map { _ in
             let separator = NSImageView(image: chevron)
             separator.contentTintColor = .tertiaryLabelColor

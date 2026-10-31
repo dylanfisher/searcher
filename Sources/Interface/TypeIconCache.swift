@@ -64,13 +64,7 @@ public final class TypeIconCache {
     /// The cloud with a down arrow that Finder shows by an iCloud item that isn't downloaded, made
     /// the first time a row shows it and shared by every such row. A template, so it takes its
     /// view's tint.
-    public private(set) lazy var notDownloadedBadge: NSImage = {
-        let name = "icloud.and.arrow.down"
-        guard let image = NSImage(systemSymbolName: name, accessibilityDescription: nil) else {
-            preconditionFailure("no system symbol named \(name)")
-        }
-        return image
-    }()
+    public private(set) lazy var notDownloadedBadge = NSImage.symbol("icloud.and.arrow.down")
 
     /// The chevron's size and weight, Finder's: about 6 points tall and 3.5 wide, a thin stroke,
     /// beside a name 13 points high (docs/decisions/0046-column-view.md).
@@ -79,15 +73,8 @@ public final class TypeIconCache {
 
     /// The chevron Finder draws at the right of a folder row in column view, made the first time a
     /// column shows one and shared by every such row. A template, so it takes its view's tint.
-    public private(set) lazy var folderChevron: NSImage = {
-        let name = "chevron.right"
-        guard let image = NSImage(systemSymbolName: name, accessibilityDescription: nil),
-            let sized = image.withSymbolConfiguration(Self.folderChevronConfiguration)
-        else {
-            preconditionFailure("no system symbol named \(name)")
-        }
-        return sized
-    }()
+    public private(set) lazy var folderChevron = NSImage.symbol(
+        NSImage.chevronRightSymbol, configuration: Self.folderChevronConfiguration)
 
     public func icon(for type: UTType) -> NSImage {
         if let icon = icons[type] {

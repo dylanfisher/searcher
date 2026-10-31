@@ -138,13 +138,7 @@ public final class PaletteViewController: NSViewController, NSTextFieldDelegate,
             frame: NSRect(x: 0, y: 0, width: Self.width, height: Self.height))
         view = Self.makeContent(holding: background)
 
-        guard
-            let magnifier = NSImage(
-                systemSymbolName: "magnifyingglass", accessibilityDescription: nil)
-        else {
-            preconditionFailure("there is no system symbol magnifyingglass")
-        }
-        let glass = NSImageView(image: magnifier)
+        let glass = NSImageView(image: .symbol("magnifyingglass"))
         glass.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 22, weight: .regular)
         glass.contentTintColor = .secondaryLabelColor
         glass.setAccessibilityElement(false)

@@ -92,11 +92,7 @@ final class SidebarIcons {
         self.read = read ?? CoreTypesIcons.read
         symbols = Dictionary(
             uniqueKeysWithValues: Glyph.allCases.map { glyph in
-                guard
-                    let image = NSImage(
-                        systemSymbolName: glyph.symbol, accessibilityDescription: nil)
-                else { preconditionFailure("the system has no \(glyph.symbol) symbol") }
-                return (glyph, image)
+                (glyph, NSImage.symbol(glyph.symbol))
             })
     }
 

@@ -27,7 +27,7 @@ final class BrowserToolbar: NSObject, NSToolbarDelegate {
     /// The commands of the history buttons, in their order, each with its SF Symbol.
     static let historyCommands = [
         (command: NavigationCommands.back, symbol: "chevron.left"),
-        (command: NavigationCommands.forward, symbol: "chevron.right"),
+        (command: NavigationCommands.forward, symbol: NSImage.chevronRightSymbol),
     ]
 
     let toolbar = NSToolbar(identifier: identifier)
@@ -89,11 +89,7 @@ final class BrowserToolbar: NSObject, NSToolbarDelegate {
 
     /// The SF Symbol `name`, which VoiceOver reads as `command`'s title.
     private static func symbol(_ name: String, describing command: Command) -> NSImage {
-        guard
-            let image = NSImage(
-                systemSymbolName: name, accessibilityDescription: label(of: command))
-        else { preconditionFailure("there is no SF Symbol \(name)") }
-        return image
+        .symbol(name, description: label(of: command))
     }
 
     /// `command`'s title as a button's label: "as List" reads "List".

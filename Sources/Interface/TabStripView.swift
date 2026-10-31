@@ -169,13 +169,7 @@ final class TabButton: NSButton {
             NSTrackingArea(
                 rect: .zero, options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect],
                 owner: self))
-        guard
-            let image = NSImage(systemSymbolName: "xmark", accessibilityDescription: nil)?
-                .withSymbolConfiguration(.init(pointSize: 9, weight: .semibold))
-        else {
-            preconditionFailure("there is no system symbol xmark")
-        }
-        closeButton.image = image
+        closeButton.image = .symbol("xmark", configuration: .init(pointSize: 9, weight: .semibold))
         closeButton.contentTintColor = .secondaryLabelColor
         // VoiceOver closes the tab with its Close Tab action, which works while the button is
         // hidden; the button would read the same action a second time.

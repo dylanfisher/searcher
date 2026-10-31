@@ -164,7 +164,7 @@ public final class SettingsWindowController: NSWindowController, NSToolbarDelega
         guard let pane = Pane(rawValue: itemIdentifier.rawValue) else { return nil }
         let item = NSToolbarItem(itemIdentifier: itemIdentifier)
         item.label = pane.title
-        item.image = NSImage(systemSymbolName: pane.symbol, accessibilityDescription: pane.title)
+        item.image = .symbol(pane.symbol, description: pane.title)
         item.target = self
         item.action = #selector(showPane(_:))
         return item

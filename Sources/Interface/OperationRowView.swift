@@ -49,13 +49,13 @@ final class OperationRowView: NSView {
             Self.isTrouble(state.phase) ? Dialog.errorColor : .secondaryLabelColor
         let isPaused = state.phase == .paused
         if old.map({ $0 == .paused }) != isPaused {
-            pauseButton.image = symbol(isPaused ? "play.fill" : "pause.fill")
+            pauseButton.image = .symbol(isPaused ? "play.fill" : "pause.fill")
             pauseButton.setAccessibilityLabel(isPaused ? "Resume" : "Pause")
         }
         let isFinished = state.phase.isFinished
         pauseButton.isHidden = isFinished
         if old?.isFinished != isFinished {
-            cancelButton.image = symbol(isFinished ? "xmark" : "xmark.circle.fill")
+            cancelButton.image = .symbol(isFinished ? "xmark" : "xmark.circle.fill")
             cancelButton.setAccessibilityLabel(isFinished ? "Clear" : "Cancel")
         }
     }
@@ -233,13 +233,6 @@ final class OperationRowView: NSView {
         } else {
             nil
         }
-    }
-
-    private func symbol(_ name: String) -> NSImage {
-        guard let image = NSImage(systemSymbolName: name, accessibilityDescription: nil) else {
-            preconditionFailure("there is no system symbol \(name)")
-        }
-        return image
     }
 
     @objc private func pauseClicked(_ sender: NSButton) {

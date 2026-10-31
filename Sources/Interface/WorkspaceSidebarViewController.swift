@@ -181,11 +181,8 @@ final class WorkspaceSidebarViewController: NSViewController, NSOutlineViewDataS
         /// the rows of lists and columns that show a volume make theirs here
         /// (docs/decisions/0118-row-eject-buttons.md).
         static func makeEjectButton() -> HoverButton {
-            let name = "eject.fill"
-            guard let image = NSImage(systemSymbolName: name, accessibilityDescription: "Eject")
-            else { preconditionFailure("the system has no \(name) symbol") }
             let button = HoverButton(look: .glyph)
-            button.image = image
+            button.image = .symbol("eject.fill", description: "Eject")
             return button
         }
 
@@ -828,7 +825,7 @@ final class WorkspaceSidebarViewController: NSViewController, NSOutlineViewDataS
         let cell =
             outlineView.makeView(withIdentifier: Self.cellID, owner: nil) as? Cell
             ?? makeCell(Self.cellID)
-        cell.imageView?.image = symbol("macwindow", description: "Workspace")
+        cell.imageView?.image = .symbol(NSImage.workspaceSymbol, description: "Workspace")
         cell.textField?.stringValue = saved.name
         cell.openMark.isHidden = !saved.isOpen
         cell.ejectButton.isHidden = true
@@ -934,7 +931,7 @@ final class WorkspaceSidebarViewController: NSViewController, NSOutlineViewDataS
         label.lineBreakMode = .byTruncatingTail
         label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         let mark = cell.openMark
-        mark.image = symbol("circle.fill", description: "Open")
+        mark.image = .symbol("circle.fill", description: "Open")
         mark.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 5, weight: .regular)
         mark.contentTintColor = .secondaryLabelColor
         // The cell's label says "open"; the dot alone adds nothing for VoiceOver.
@@ -974,11 +971,5 @@ final class WorkspaceSidebarViewController: NSViewController, NSOutlineViewDataS
     private func add(_ view: NSView, to cell: NSView) {
         view.translatesAutoresizingMaskIntoConstraints = false
         cell.addSubview(view)
-    }
-
-    private func symbol(_ name: String, description: String) -> NSImage {
-        guard let image = NSImage(systemSymbolName: name, accessibilityDescription: description)
-        else { preconditionFailure("the system has no \(name) symbol") }
-        return image
     }
 }
