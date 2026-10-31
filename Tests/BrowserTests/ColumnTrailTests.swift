@@ -53,10 +53,8 @@ private func select(_ name: String, in column: Column) {
 /// for a repeat of a held key.
 @MainActor
 private func press(_ chord: KeyChord, on pane: Pane, isKeyRepeat: Bool = false) throws {
-    let registry = try AppCommands.registry()
-    let command = try #require(registry.command(for: chord), "nothing is bound to \(chord)")
-    let binding = try #require(AppCommands.bindings.first { $0.command == command })
-    binding.run(CommandContext(pane: pane.commandPane, isKeyRepeat: isKeyRepeat))
+    try chordBinding(for: chord).run(
+        CommandContext(pane: pane.commandPane, isKeyRepeat: isKeyRepeat))
 }
 
 @MainActor @Test func switchingToColumnModeStartsTheTrailAtThePanesLocation() async {
@@ -658,7 +656,7 @@ private func packageColumns() async -> PaneFixture {
     try press(KeyChord(.down), on: pane)
     try press(KeyChord(.up), on: pane)
     let binding = try #require(
-        AppCommands.bindings.first { $0.command == NavigationCommands.showPackageContents })
+        AppCommands.binding(for: NavigationCommands.showPackageContents))
     binding.run(CommandContext(pane: pane.commandPane))
 
     #expect(paths(pane) == ["/", "/p", "/p/App.app"])
@@ -678,7 +676,7 @@ private func packageColumns() async -> PaneFixture {
     let first = trail(fixture.pane).columns[1]
     select("App.app", in: first)
     let binding = try #require(
-        AppCommands.bindings.first { $0.command == NavigationCommands.showPackageContents })
+        AppCommands.binding(for: NavigationCommands.showPackageContents))
 
     binding.run(CommandContext(pane: fixture.pane.commandPane))
 

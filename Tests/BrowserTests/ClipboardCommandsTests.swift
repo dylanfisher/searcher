@@ -46,23 +46,14 @@ private final class Window {
             editName: { self.nameEdits += 1 }, clipboard: withClipboard ? clipboard : nil)
     }
 
-    func binding(for chord: KeyChord) throws -> CommandBinding {
-        var registry = CommandRegistry()
-        for binding in ClipboardCommands.bindings {
-            try registry.register(binding.command)
-        }
-        let command = try #require(registry.command(for: chord), "nothing is bound to \(chord)")
-        return try #require(ClipboardCommands.bindings.first { $0.command == command })
-    }
-
     func press(_ chord: KeyChord) throws {
-        try binding(for: chord).run(context())
+        try chordBinding(for: chord, in: ClipboardCommands.self).run(context())
     }
 
     func isEnabled(_ chord: KeyChord, withQueue: Bool = true, withClipboard: Bool = true) throws
         -> Bool
     {
-        try binding(for: chord).isEnabled?(
+        try chordBinding(for: chord, in: ClipboardCommands.self).isEnabled?(
             context(withQueue: withQueue, withClipboard: withClipboard)) ?? true
     }
 

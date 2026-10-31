@@ -95,7 +95,7 @@ extension BenchCase {
         }
         let middle = ExactName(listing[listing.count / 2].name)
         pane.select(Selection([middle], cursor: middle))
-        guard let binding = AppCommands.bindings.first(where: { $0.command == change.command })
+        guard let binding = AppCommands.binding(for: change.command)
         else { preconditionFailure("\(change.command.id) isn't registered") }
 
         let start = ContinuousClock.now

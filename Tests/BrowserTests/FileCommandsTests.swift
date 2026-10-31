@@ -58,21 +58,14 @@ private final class Window {
             fileOperations: withQueue ? queue : nil, editName: { self.nameEdits += 1 })
     }
 
-    func binding(for chord: KeyChord) throws -> CommandBinding {
-        var registry = CommandRegistry()
-        for binding in FileCommands.bindings {
-            try registry.register(binding.command)
-        }
-        let command = try #require(registry.command(for: chord), "nothing is bound to \(chord)")
-        return try #require(FileCommands.bindings.first { $0.command == command })
-    }
-
     func press(_ chord: KeyChord) throws {
-        try binding(for: chord).run(context())
+        try chordBinding(for: chord, in: FileCommands.self).run(context())
     }
 
     func isEnabled(_ chord: KeyChord, withQueue: Bool = true) throws -> Bool {
-        try binding(for: chord).isEnabled?(context(withQueue: withQueue)) ?? true
+        try chordBinding(for: chord, in: FileCommands.self).isEnabled?(
+            context(withQueue: withQueue))
+            ?? true
     }
 
     func select(_ names: String...) {
@@ -718,12 +711,7 @@ private func serverTab(_ fixture: PaneFixture, other path: String? = nil) async 
 
 @MainActor
 private func fileBinding(for chord: KeyChord) throws -> CommandBinding {
-    var registry = CommandRegistry()
-    for binding in FileCommands.bindings {
-        try registry.register(binding.command)
-    }
-    let command = try #require(registry.command(for: chord), "nothing is bound to \(chord)")
-    return try #require(FileCommands.bindings.first { $0.command == command })
+    try chordBinding(for: chord, in: FileCommands.self)
 }
 
 /// A server has no folder to make one in, and its shares can't be trashed, duplicated, renamed

@@ -72,10 +72,7 @@ private func places(_ pane: Pane) -> [String] {
 /// Runs the command bound to `chord` on the pane keys act on, as the view does.
 @MainActor
 private func press(_ chord: KeyChord, on pane: Pane) throws {
-    let registry = try AppCommands.registry()
-    let command = try #require(registry.command(for: chord), "nothing is bound to \(chord)")
-    let binding = try #require(AppCommands.bindings.first { $0.command == command })
-    binding.run(CommandContext(pane: pane.commandPane))
+    try chordBinding(for: chord).run(CommandContext(pane: pane.commandPane))
 }
 
 private let commandUp = KeyChord(.up, modifiers: .command)

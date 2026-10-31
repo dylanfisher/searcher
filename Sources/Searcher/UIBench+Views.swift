@@ -58,9 +58,7 @@ extension UIBench {
                 ) { window.sendEvent(event) })
         }
         guard
-            let foldersFirst = AppCommands.bindings.first(where: {
-                $0.command == ViewCommands.toggleFoldersFirst
-            })
+            let foldersFirst = AppCommands.binding(for: ViewCommands.toggleFoldersFirst)
         else { throw Failure("\(ViewCommands.toggleFoldersFirst.id) isn't registered") }
         for on in [true, false] {
             record.foldersFirstToggle.append(

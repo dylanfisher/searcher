@@ -24,6 +24,11 @@ public enum AppCommands {
         sets.flatMap { $0.bindings }
     }
 
+    /// What `command` does, or nil when no set has it.
+    public static func binding(for command: Command) -> CommandBinding? {
+        bindings.first { $0.command == command }
+    }
+
     /// Every command in every set, with its default chords.
     public static var commands: [Command] {
         bindings.map(\.command)

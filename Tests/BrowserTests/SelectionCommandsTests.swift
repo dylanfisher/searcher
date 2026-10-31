@@ -28,10 +28,7 @@ private func names(_ rows: ClosedRange<Int>) -> Set<ExactName> {
 
 @MainActor
 private func run(_ chord: KeyChord, in fixture: PaneFixture, isKeyRepeat: Bool = false) throws {
-    let registry = try AppCommands.registry()
-    let command = try #require(registry.command(for: chord), "nothing is bound to \(chord)")
-    let binding = try #require(AppCommands.bindings.first { $0.command == command })
-    binding.run(CommandContext(pane: fixture.pane, isKeyRepeat: isKeyRepeat))
+    try chordBinding(for: chord).run(CommandContext(pane: fixture.pane, isKeyRepeat: isKeyRepeat))
 }
 
 @MainActor
@@ -323,10 +320,7 @@ private let shiftCommandU = KeyChord("u", modifiers: [.command, .shift])
 
 @MainActor
 private func isEnabled(_ chord: KeyChord, in fixture: PaneFixture) throws -> Bool {
-    let registry = try AppCommands.registry()
-    let command = try #require(registry.command(for: chord), "nothing is bound to \(chord)")
-    let binding = try #require(AppCommands.bindings.first { $0.command == command })
-    return binding.isEnabled?(CommandContext(pane: fixture.pane)) ?? true
+    try isChordEnabled(chord, on: fixture.pane)
 }
 
 @MainActor @Test func commandURestoresTheSelectionAndCursorAndShiftCommandURedoes() async throws {
@@ -577,15 +571,6 @@ func switchingTheViewModeDropsThePanesSteps(_ mode: ViewMode) async throws {
     #expect(try !isEnabled(commandU, in: second))
 }
 
-/// Runs the command bound to `chord` with `pane` the one keys act on.
-@MainActor
-private func run(_ chord: KeyChord, on pane: Pane) throws {
-    let registry = try AppCommands.registry()
-    let command = try #require(registry.command(for: chord), "nothing is bound to \(chord)")
-    let binding = try #require(AppCommands.bindings.first { $0.command == command })
-    binding.run(CommandContext(pane: pane))
-}
-
 /// A split of `rowsAndOther()`'s pane: the pane on the left, unfocused, and its copy on the right,
 /// focused, both at `/rows` with nothing selected.
 @MainActor
@@ -616,25 +601,25 @@ private func splitRows() async throws -> (PaneFixture, left: Pane, right: Pane) 
     right.select(Selection([name(10)], cursor: name(10)))
     right.select(Selection([name(11)], cursor: name(11)))
 
-    try run(commandU, on: right)
+    try runChord(commandU, on: right)
     #expect(tab.layout.focused == rightID)
     #expect(right.selection.cursor == name(10))
-    try run(commandU, on: right)
+    try runChord(commandU, on: right)
     #expect(tab.layout.focused == leftID)
     #expect(left.selection.cursor == name(2))
     #expect(right.selection.cursor == name(10))
-    try run(commandU, on: left)
+    try runChord(commandU, on: left)
     #expect(tab.layout.focused == leftID)
     #expect(left.selection.cursor == name(1))
     #expect(!tab.canUndoSelection)
 
-    try run(shiftCommandU, on: left)
+    try runChord(shiftCommandU, on: left)
     #expect(tab.layout.focused == leftID)
     #expect(left.selection.cursor == name(2))
-    try run(shiftCommandU, on: left)
+    try runChord(shiftCommandU, on: left)
     #expect(tab.layout.focused == rightID)
     #expect(right.selection.cursor == name(10))
-    try run(shiftCommandU, on: right)
+    try runChord(shiftCommandU, on: right)
     #expect(tab.layout.focused == rightID)
     #expect(right.selection.cursor == name(11))
     #expect(left.selection.cursor == name(2))

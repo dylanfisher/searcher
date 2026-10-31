@@ -1,4 +1,5 @@
 import Base
+import BrowserTestSupport
 import Foundation
 import TestSupport
 import Testing
@@ -49,14 +50,8 @@ private struct Grid {
 @MainActor
 @discardableResult
 private func press(_ chord: KeyChord, in workspace: Workspace) throws -> CloseResult? {
-    var registry = CommandRegistry()
-    for binding in TilingCommands.bindings {
-        try registry.register(binding.command)
-    }
-    let command = try #require(registry.command(for: chord), "nothing is bound to \(chord)")
-    let binding = try #require(TilingCommands.bindings.first { $0.command == command })
     var closed: CloseResult?
-    binding.run(
+    try chordBinding(for: chord, in: TilingCommands.self).run(
         CommandContext(
             pane: workspace.selectedTab.focusedPane.commandPane, workspace: workspace,
             tabBounds: { bounds }, didClosePane: { closed = $0 }))

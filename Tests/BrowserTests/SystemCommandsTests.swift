@@ -7,14 +7,6 @@ import UniformTypeIdentifiers
 
 @testable import Browser
 
-@MainActor
-private func run(_ chord: KeyChord, on pane: Pane) throws {
-    let registry = try AppCommands.registry()
-    let command = try #require(registry.command(for: chord), "nothing is bound to \(chord)")
-    let binding = try #require(AppCommands.bindings.first { $0.command == command })
-    binding.run(CommandContext(pane: pane))
-}
-
 private let copyPath = KeyChord("c", modifiers: [.option, .command])
 private let reveal = KeyChord("r", modifiers: [.option, .command])
 private let openTerminal = KeyChord("t", modifiers: [.option, .command])
@@ -33,7 +25,7 @@ private func systemPane(settings: Settings = untouchedSettings()) async -> PaneF
     let fixture = await systemPane()
     fixture.select("c", "a")
 
-    try run(copyPath, on: fixture.pane)
+    try runChord(copyPath, on: fixture.pane)
 
     #expect(fixture.actions.copiedTexts == ["/sys/a\n/sys/c"])
 }
@@ -44,7 +36,7 @@ private func systemPane(settings: Settings = untouchedSettings()) async -> PaneF
     await settle { fixture.pane.state.listing?.ascending == false }
     fixture.select("a", "c")
 
-    try run(copyPath, on: fixture.pane)
+    try runChord(copyPath, on: fixture.pane)
 
     #expect(fixture.actions.copiedTexts == ["/sys/c\n/sys/a"])
 }
@@ -52,7 +44,7 @@ private func systemPane(settings: Settings = untouchedSettings()) async -> PaneF
 @MainActor @Test func copyPathWithNothingSelectedWritesTheFoldersPath() async throws {
     let fixture = await systemPane()
 
-    try run(copyPath, on: fixture.pane)
+    try runChord(copyPath, on: fixture.pane)
 
     #expect(fixture.actions.copiedTexts == ["/sys"])
 }
@@ -61,7 +53,7 @@ private func systemPane(settings: Settings = untouchedSettings()) async -> PaneF
     let fixture = await systemPane()
     fixture.select("b", "a")
 
-    try run(reveal, on: fixture.pane)
+    try runChord(reveal, on: fixture.pane)
 
     #expect(
         fixture.actions.revealed == [
@@ -75,7 +67,7 @@ private func systemPane(settings: Settings = untouchedSettings()) async -> PaneF
 @MainActor @Test func revealWithNothingSelectedRevealsTheFolder() async throws {
     let fixture = await systemPane()
 
-    try run(reveal, on: fixture.pane)
+    try runChord(reveal, on: fixture.pane)
 
     #expect(fixture.actions.revealed == [[URL(fileURLWithPath: "/sys", isDirectory: true)]])
 }
@@ -84,7 +76,7 @@ private func systemPane(settings: Settings = untouchedSettings()) async -> PaneF
     let fixture = await systemPane()
     fixture.select("c", "a")
 
-    try run(getInfo, on: fixture.pane)
+    try runChord(getInfo, on: fixture.pane)
 
     #expect(
         fixture.actions.shownInfo == [
@@ -100,8 +92,8 @@ private func systemPane(settings: Settings = untouchedSettings()) async -> PaneF
 @MainActor @Test func getInfoWithNothingSelectedAsksForTheFoldersInfo() async throws {
     let fixture = await systemPane()
 
-    #expect(try isEnabled(getInfo, on: fixture.pane))
-    try run(getInfo, on: fixture.pane)
+    #expect(try isChordEnabled(getInfo, on: fixture.pane))
+    try runChord(getInfo, on: fixture.pane)
 
     #expect(fixture.actions.shownInfo == [[URL(fileURLWithPath: "/sys", isDirectory: true)]])
 }
@@ -118,7 +110,7 @@ private func systemPane(settings: Settings = untouchedSettings()) async -> PaneF
     await settle { trail.columns.count == 3 && trail.columns[2].pane.state.isLoaded }
     trail.moveRight()
 
-    try run(getInfo, on: fixture.pane.commandPane)
+    try runChord(getInfo, on: fixture.pane.commandPane)
 
     #expect(fixture.actions.shownInfo == [[URL(fileURLWithPath: "/sys/d/x", isDirectory: false)]])
 }
@@ -129,9 +121,9 @@ private func systemPane(settings: Settings = untouchedSettings()) async -> PaneF
     let fixture = await systemPane(settings: settings)
     fixture.select("a")
 
-    try run(openTerminal, on: fixture.pane)
+    try runChord(openTerminal, on: fixture.pane)
     settings.terminalBundleID = "com.googlecode.iterm2"
-    try run(openTerminal, on: fixture.pane)
+    try runChord(openTerminal, on: fixture.pane)
 
     let sys = URL(fileURLWithPath: "/sys", isDirectory: true)
     #expect(
@@ -158,7 +150,7 @@ private func systemPane(settings: Settings = untouchedSettings()) async -> PaneF
     pane.selectAll()
     await settle { pane.stateVersion != version }
     #expect(pane.selection.isProvisional)
-    try run(copyPath, on: pane)
+    try runChord(copyPath, on: pane)
     held.resume()
 
     let actions = try #require(pane.systemActions as? StubSystemActions)
@@ -172,8 +164,8 @@ private func systemPane(settings: Settings = untouchedSettings()) async -> PaneF
     await settle { fixture.pane.state.isLoaded }
     fixture.pane.selectAll()
 
-    try run(copyPath, on: fixture.pane)
-    try run(reveal, on: fixture.pane)
+    try runChord(copyPath, on: fixture.pane)
+    try runChord(reveal, on: fixture.pane)
 
     #expect(fixture.actions.copiedTexts == ["/sys/a\n/sys/b"])
     #expect(
@@ -187,22 +179,14 @@ private func systemPane(settings: Settings = untouchedSettings()) async -> PaneF
 
 // MARK: At a server
 
-@MainActor
-private func isEnabled(_ chord: KeyChord, on pane: Pane) throws -> Bool {
-    let registry = try AppCommands.registry()
-    let command = try #require(registry.command(for: chord), "nothing is bound to \(chord)")
-    let binding = try #require(AppCommands.bindings.first { $0.command == command })
-    return binding.isEnabled?(CommandContext(pane: pane)) ?? true
-}
-
 /// A server has no folder, so with nothing selected there is nothing to act on, and no folder to
 /// open a terminal in (0114-server-location.md).
 @MainActor @Test func atAServerTheFolderCommandsAreOffAndDoNothing() async throws {
     let fixture = await PaneFixture.atServer()
 
     for chord in [copyPath, reveal, getInfo, openTerminal] {
-        #expect(try !isEnabled(chord, on: fixture.pane), "\(chord)")
-        try run(chord, on: fixture.pane)
+        #expect(try !isChordEnabled(chord, on: fixture.pane), "\(chord)")
+        try runChord(chord, on: fixture.pane)
     }
 
     #expect(fixture.actions.copiedTexts.isEmpty)
@@ -219,14 +203,14 @@ private func isEnabled(_ chord: KeyChord, on pane: Pane) throws -> Bool {
     let music = URL(fileURLWithPath: "/Volumes/music", isDirectory: true)
 
     for chord in [copyPath, reveal, getInfo] {
-        #expect(try isEnabled(chord, on: fixture.pane), "\(chord)")
-        try run(chord, on: fixture.pane)
+        #expect(try isChordEnabled(chord, on: fixture.pane), "\(chord)")
+        try runChord(chord, on: fixture.pane)
     }
 
     #expect(fixture.actions.copiedTexts == ["/Volumes/music"])
     #expect(fixture.actions.revealed == [[music]])
     #expect(fixture.actions.shownInfo == [[music]])
-    #expect(try !isEnabled(openTerminal, on: fixture.pane))
+    #expect(try !isChordEnabled(openTerminal, on: fixture.pane))
 }
 
 // MARK: Open Config File
@@ -246,7 +230,7 @@ private func configured(
 }
 
 private func openConfigBinding() throws -> CommandBinding {
-    try #require(AppCommands.bindings.first { $0.command == SystemCommands.openConfigFile })
+    try #require(AppCommands.binding(for: SystemCommands.openConfigFile))
 }
 
 /// The command opens the config file in the default app for plain text.
@@ -369,7 +353,7 @@ private func openConfigBinding() throws -> CommandBinding {
 @MainActor @Test func copyDefaultConfigCopiesTheDefaultText() async throws {
     let fixture = await systemPane()
     let binding = try #require(
-        AppCommands.bindings.first { $0.command == SystemCommands.copyDefaultConfig })
+        AppCommands.binding(for: SystemCommands.copyDefaultConfig))
     #expect(binding.isEnabled?(CommandContext(pane: fixture.pane)) ?? true)
 
     binding.run(CommandContext(pane: fixture.pane))
