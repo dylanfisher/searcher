@@ -28,6 +28,7 @@ public struct EntryCellFormatter {
     private let dates: DateFormatter
     /// The preview's formatters, by date style.
     private let longDates: [DateFormatter.Style: DateFormatter]
+    private let memo: DateTextMemo
 
     /// Sizes always use the system locale, since `ByteCountFormatter` takes no other.
     public init(locale: Locale = .autoupdatingCurrent, timeZone: TimeZone = .autoupdatingCurrent) {
@@ -52,6 +53,9 @@ public struct EntryCellFormatter {
             longDates[style] = formatter
         }
         self.longDates = longDates
+        var calendar = Calendar.autoupdatingCurrent
+        calendar.timeZone = timeZone
+        memo = DateTextMemo(calendar: calendar)
     }
 
     /// The Size text of `entry`. `folderSize` is its walked size, for a folder,
@@ -79,7 +83,7 @@ public struct EntryCellFormatter {
     }
 
     public func date(_ date: Date) -> String {
-        dates.string(from: date)
+        memo.text(for: date, style: nil) { dates.string(from: date) }
     }
 
     /// A date as Finder's preview writes it in `style`, with the time: in full, "Friday, October
@@ -89,6 +93,78 @@ public struct EntryCellFormatter {
         guard let formatter = longDates[style] else {
             preconditionFailure("no preview date formatter for style \(style.rawValue)")
         }
-        return formatter.string(from: date)
+        return memo.text(for: date, style: style) { formatter.string(from: date) }
+    }
+}
+
+/// The dates an `EntryCellFormatter` wrote today, by form, so a row refilled with the date it
+/// showed isn't formatted again: a relative date takes about 2 µs to write, on every row on
+/// screen at each refresh, and the preview writes each of its dates in four forms as its grip
+/// drags. "Today" and "Yesterday" move at midnight, so the memo starts over when `now` leaves the
+/// day it was filled in, and when the system's locale or time zone changes, which the formatters
+/// follow.
+@MainActor
+final class DateTextMemo {
+    /// The most texts kept. Past it the memo starts over, so scrolling a long folder doesn't grow
+    /// it without end.
+    static let limit = 4096
+
+    private struct Key: Hashable {
+        let date: Date
+        /// The preview's form, or nil for the list's.
+        let style: DateFormatter.Style?
+    }
+
+    private let calendar: Calendar
+    private let now: @MainActor () -> Date
+    private var texts: [Key: String] = [:]
+    /// The day the texts were written in, or nil before the first.
+    private var day: Range<Date>?
+    private var observers: [any NSObjectProtocol] = []
+
+    /// `calendar` says where a day starts and ends, in the formatters' time zone.
+    init(calendar: Calendar, now: @escaping @MainActor () -> Date = Date.init) {
+        self.calendar = calendar
+        self.now = now
+        // Posted on any thread; the block runs on the main queue.
+        observers = [NSLocale.currentLocaleDidChangeNotification, .NSSystemTimeZoneDidChange].map {
+            NotificationCenter.default.addObserver(forName: $0, object: nil, queue: .main) {
+                [weak self] _ in
+                MainActor.assumeIsolated { self?.startOver() }
+            }
+        }
+    }
+
+    isolated deinit {
+        for observer in observers {
+            NotificationCenter.default.removeObserver(observer)
+        }
+    }
+
+    /// How many texts are kept.
+    var count: Int { texts.count }
+
+    /// The text of `date` in the preview's form `style`, or the list's for nil: the one kept
+    /// for it today, else what `make` writes.
+    func text(for date: Date, style: DateFormatter.Style?, make: () -> String) -> String {
+        let now = now()
+        if day?.contains(now) != true {
+            startOver()
+            guard let today = calendar.dateInterval(of: .day, for: now) else {
+                preconditionFailure("\(calendar) has no day holding \(now)")
+            }
+            day = today.start..<today.end
+        }
+        let key = Key(date: date, style: style)
+        if let text = texts[key] { return text }
+        if texts.count >= Self.limit { texts.removeAll(keepingCapacity: true) }
+        let text = make()
+        texts[key] = text
+        return text
+    }
+
+    private func startOver() {
+        texts.removeAll(keepingCapacity: true)
+        day = nil
     }
 }
