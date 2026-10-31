@@ -7,10 +7,11 @@ extension ListingViewController {
     /// none, the file has none, or may not show one.
     func keptThumbnail(row: Int, in listing: Listing) -> CGImage? {
         let entry = listing[row]
-        let path = pane.location.folderChild(named: entry.name).folderPath
         guard let thumbnails = pane.service.thumbnails,
-            ThumbnailService.shows(entry, kind: listing.kind(atRow: row)),
-            entry.type != .directory || asksForIcon(at: path),
+            ThumbnailService.shows(entry, kind: listing.kind(atRow: row))
+        else { return nil }
+        let path = pane.location.folderChild(named: entry.name).folderPath
+        guard entry.type != .directory || asksForIcon(at: path),
             case .some(.some(let image)) = thumbnails.cached(
                 at: path, entry: entry, side: rows.iconSize)
         else { return nil }
@@ -38,28 +39,32 @@ extension ListingViewController {
     /// one being made is kept by the service, and shows when its row is next filled. Rows its
     /// volume hasn't answered with, as cached rows, ask for none, and neither does a folder
     /// whose volume isn't known yet or is a share, nor a volume mounted in it
-    /// (`asksForIcon(at:)`).
+    /// (`asksForIcon(at:)`). A folder Quick Look refused isn't asked again until the mount table
+    /// changes (`ThumbnailService.thumbnail`).
     func updateThumbnails() {
         guard let thumbnails = pane.service.thumbnails, isViewLoaded else { return }
         var onScreen: Set<String> = []
+        let mountTableChange = pane.service.mounts?.changeCount
         if let listing, pane.state.isAnswered, let volume = pane.folderVolume,
             ThumbnailService.makes(on: volume)
         {
             let rows = tableView.rows(in: tableView.visibleRect)
             for row in rows.lowerBound..<min(rows.upperBound, listing.count) {
                 let entry = listing[row]
+                guard ThumbnailService.shows(entry, kind: listing.kind(atRow: row)) else {
+                    continue
+                }
                 let path = pane.location.folderChild(named: entry.name).folderPath
-                guard ThumbnailService.shows(entry, kind: listing.kind(atRow: row)),
-                    entry.type != .directory || asksForIcon(at: path)
-                else { continue }
+                guard entry.type != .directory || asksForIcon(at: path) else { continue }
                 if let request = thumbnailRequests[entry.name], request.path == path,
                     request.entry == entry
                 {
                     onScreen.insert(entry.name)
                     continue
                 }
-                if thumbnails.cached(at: path, entry: entry, side: self.rows.iconSize)
-                    != nil
+                if thumbnails.cached(
+                    at: path, entry: entry, side: self.rows.iconSize,
+                    mountTableChange: mountTableChange) != nil
                 {
                     continue
                 }
@@ -68,7 +73,8 @@ extension ListingViewController {
                 thumbnailRequests[entry.name] = ThumbnailRequest(
                     path: path, entry: entry,
                     task: requestThumbnail(
-                        at: path, entry: entry, on: volume, from: thumbnails))
+                        at: path, entry: entry, on: volume, from: thumbnails,
+                        mountTableChange: mountTableChange))
             }
         }
         for (name, request) in thumbnailRequests where !onScreen.contains(name) {
@@ -77,18 +83,20 @@ extension ListingViewController {
         }
     }
 
-    /// Asks `thumbnails` for the thumbnail of `entry`, the file at `path`, and shows it in the
-    /// entry's row once made, unless the request was cancelled first.
+    /// Asks `thumbnails` for the thumbnail of `entry`, the file at `path`, under the mount table's
+    /// `mountTableChange`, and shows it in the entry's row once made, unless the request was
+    /// cancelled first.
     private func requestThumbnail(
         at path: String, entry: DirectoryEntry, on volume: VolumeIdentity,
-        from thumbnails: ThumbnailService
+        from thumbnails: ThumbnailService, mountTableChange: Int?
     ) -> Task<Void, Never> {
         let side = rows.iconSize
         return Task { [weak self] in
             let thumbnail: CGImage?
             do {
                 thumbnail = try await thumbnails.thumbnail(
-                    at: path, entry: entry, side: side, on: volume)
+                    at: path, entry: entry, side: side, on: volume,
+                    mountTableChange: mountTableChange)
             } catch {
                 // Cancelled while it waited: the row left the screen.
                 return

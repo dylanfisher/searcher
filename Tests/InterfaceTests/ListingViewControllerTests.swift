@@ -1753,6 +1753,50 @@ private func rowImage(_ controller: ListingViewController, row: Int) -> NSImage?
     #expect(rowImage(controller, row: 1) === typeIcon)
 }
 
+/// A folder Quick Look refused an icon, as a volume mounted there that the mount table doesn't
+/// list yet is refused, is asked once however often the rows on screen change, as each scroll
+/// tick changes them, and asked again once the mount table changes, so an unmount brings its
+/// icon back (docs/decisions/0129-row-icons-as-finder.md).
+@MainActor @Test func aFolderRefusedAnIconIsAskedAgainOnlyOnceTheMountsChange() async throws {
+    let disk = VolumeIdentity(device: "/dev/disk3s1", mountPoint: "/", kind: .local)
+    let stub = StubMounts([disk])
+    let mounts = stub.table()
+    await mounts.firstRead()
+    let maker = GatedThumbnailMaker()
+    maker.answer("/folder/music", with: nil)
+    let pane = Pane(
+        location: Location(path: "/folder"),
+        service: ListingService(
+            lister: StubLister(["/folder": [folder("music")]]),
+            thumbnails: ThumbnailService(maker: maker), mounts: mounts),
+        systemActions: StubSystemActions(), settings: untouchedSettings())
+    let controller = ListingViewController(
+        pane: pane, iconCache: TypeIconCache { _ in typeIcon }, formatter: .init(),
+        tableView: ListingTableView())
+    pane.onChange = { [weak controller] in controller?.paneDidChange() }
+    controller.view.frame = NSRect(x: 0, y: 0, width: 800, height: 400)
+    await settle { pane.state.isLoaded }
+    controller.view.layoutSubtreeIfNeeded()
+    #expect(await maker.waitForCalls(1))
+    await settle { controller.askedThumbnails.isEmpty }
+
+    for _ in 0..<10 {
+        controller.updateThumbnails()
+        #expect(controller.askedThumbnails.isEmpty)
+    }
+    let service = try #require(pane.service.thumbnails)
+    await settle { service.calls.isIdle && controller.askedThumbnails.isEmpty }
+    #expect(maker.calls.count == 1)
+
+    let icon = testThumbnail()
+    maker.answer("/folder/music", with: icon)
+    stub.set([disk, VolumeIdentity(device: "/dev/disk4s1", mountPoint: "/Volumes/b", kind: .local)])
+    await mounts.refreshed()
+    #expect(await maker.waitForCalls(2))
+    await settle { rowImage(controller, row: 0).map { $0 !== typeIcon } ?? false }
+    #expect(maker.paths == ["/folder/music", "/folder/music"])
+}
+
 /// A file on a network volume keeps its icon: making its thumbnail would read it over the
 /// network (0004-listing-view.md). The folder's volume is the one its load read with `statfs`,
 /// so `/folder`, a path under `/` reached through a link onto a share, is on the share.

@@ -17,6 +17,12 @@ public final class MountTable {
     public private(set) var volumes: [VolumeIdentity] = []
     /// `volumes`, longest mount point first, each with its mount point in comparable form.
     private var byLongestMountPoint: [(mountPoint: String, volume: VolumeIdentity)] = []
+    /// The mount points of `volumes` in comparable form, which every row on screen looks its
+    /// folder up in at each scroll.
+    private var mountPoints: Set<String> = []
+    /// Counts the reads that changed `volumes`, for a caller to tell answers given under an
+    /// older table from ones given under this one, as `ThumbnailService` keeps a refusal.
+    public private(set) var changeCount = 0
     /// Whether a read has landed.
     public private(set) var isRead = false
     private let read: @Sendable () -> [VolumeIdentity]
@@ -58,8 +64,7 @@ public final class MountTable {
     /// Whether a volume is mounted at `path`, by the path's text; false before the first read
     /// lands.
     public func isMountPoint(_ path: String) -> Bool {
-        let path = FileOperation.comparable(path)
-        return byLongestMountPoint.contains { $0.mountPoint == path }
+        mountPoints.contains(FileOperation.comparable(path))
     }
 
     /// The server whose share holds `path`, by the path's text (`VolumeIdentity.server`); nil
@@ -131,11 +136,13 @@ public final class MountTable {
             read
             .map { (FileOperation.comparable($0.mountPoint), $0) }
             .sorted { $0.mountPoint.utf8.count > $1.mountPoint.utf8.count }
+        mountPoints = Set(byLongestMountPoint.map(\.mountPoint))
         isRead = true
         let waiters = firstReadWaiters
         firstReadWaiters = []
         for waiter in waiters { waiter.resume() }
         guard changed else { return }
+        changeCount += 1
         observers.removeAll { $0.owner == nil }
         for observer in observers { observer.handler() }
     }

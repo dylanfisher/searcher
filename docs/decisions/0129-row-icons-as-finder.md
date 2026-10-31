@@ -2,7 +2,7 @@
 
 - **Date:** 2026-10-28
 - **Status:** accepted; list view's row and icon size amended by
-  [0135](0135-list-rows-as-finder.md)
+  [0135](0135-list-rows-as-finder.md); a refused folder's ask amended 2026-10-31 (below)
 - **Builds on:** [0004](0004-listing-view.md) (one type icon per type in rows),
   [0102](0102-thumbnails.md) (Quick Look thumbnails in rows on local volumes),
   [0046](0046-column-view.md) (the icon 16 points in from the column's edge)
@@ -103,7 +103,8 @@ color, and a folder with a custom icon in that icon. Measured on this Mac:
   folder, so a folder answered with none was refused, as by the device check for a volume
   mounted there before the mount table read it. `ThumbnailService` keeps no "none" for a folder,
   so once the volume is unmounted the folder asks again and gets its icon, where a kept "none"
-  would show the type icon until the folder's date changed.
+  would show the type icon until the folder's date changed. It keeps the refusal until the mount
+  table next changes, so the row doesn't ask again at every scroll (amended 2026-10-31, below).
 - **Packages, links, volumes and shares keep their type icons**, as 0093 and 0114 have them; an
   alias is a file and gets the thumbnail 0102 gives it.
 
@@ -137,3 +138,32 @@ color, and a folder with a custom icon in that icon. Measured on this Mac:
   cell layout, and Dylan should compare it by hand.
 - 0004's "Folders with custom icons show the generic folder icon" and 0102's "custom folder
   icons stay out of scope" no longer hold on local volumes.
+
+## Amendment: a refusal is kept until the mount table changes (2026-10-31)
+
+A performance audit (2026-10-31) found that a refused folder was asked again at every scroll
+tick. A row's request is dropped when it ends, `updateThumbnails()` runs at every change of the
+clip view's bounds, and a folder answered with none had nothing kept, so each such row on screen
+started a task, a `BlockingCallThread` and two `lstat`s per tick, and got none again. The
+audit's guess at the trigger, firmlinked folders at `/` such as `/Users` (0009), is wrong on
+this Mac: `lstat` gives `/`, `/Users`, `/Applications` and `/Library` the same `st_dev`, since
+the system and data volumes of a volume group share one, and Quick Look gave every one an icon.
+What `QuickLookThumbnailer` still refuses is a folder on another device than its parent at a
+path the mount table doesn't list as a mount point, as a volume mounted under a folder reached
+through a link can be, and a folder gone or evicted between its listing and the ask.
+
+- **A refusal is kept per cache key until the mount table changes.** `MountTable.changeCount`
+  counts the reads that changed its volumes. A row passes it with each ask, and
+  `ThumbnailService` keeps a folder answered with none as refused at that count: `cached` gives
+  `.some(nil)` and `thumbnail` returns none without asking while the count is the same. A newer
+  count drops the older refusals. The rows already ask again when a read changes the table, so
+  after a mount or an unmount each refused folder on screen asks once more, and an unmounted
+  volume's folder gets its icon. A caller without a mount table, as some tests make, keeps no
+  refusal, as before.
+- **The mount-point check is a set lookup.** `MountTable` keeps its mount points in
+  `FileOperation.comparable` form as a set, built when a read lands, so `isMountPoint` folds the
+  path once and looks it up, where it scanned every mount. A row checks
+  `ThumbnailService.shows` before it builds its file's path, so a row that shows no thumbnail,
+  as a text file, a package or a link, builds none.
+- **Threads stay per call.** 0038 keeps one `BlockingCallThread` per call; a pool would change
+  that, and the churn that mattered was the repeated asks.

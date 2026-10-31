@@ -31,6 +31,7 @@ public final class ThumbnailService: Sendable {
 
     private let maker: any ThumbnailMaking
     private let cache: ThumbnailCache
+    private let refusals = Refusals()
     /// Starts a wait of the given length on the service's clock, taking the deadline at once, and
     /// returns the wait.
     private let startWait: DeadlineWait.Start
@@ -69,11 +70,15 @@ public final class ThumbnailService: Sendable {
 
     /// The thumbnail kept of `entry`, the file at `path`, at `side` points, a row's or, with
     /// `forPreview`, the preview's: nil when none is kept, `.some(nil)` when it was asked for and
-    /// the file has none. Reads no file.
+    /// the file has none, or it is a folder refused an icon at `mountTableChange`, the mount
+    /// table's `changeCount` (`thumbnail`). Reads no file.
     public func cached(
-        at path: String, entry: DirectoryEntry, side: Double, forPreview: Bool = false
+        at path: String, entry: DirectoryEntry, side: Double, forPreview: Bool = false,
+        mountTableChange: Int? = nil
     ) -> CGImage?? {
-        cache.value(for: Self.key(path, entry, side, forPreview: forPreview))
+        let key = Self.key(path, entry, side, forPreview: forPreview)
+        if let kept = cache.value(for: key) { return kept }
+        return refusals.contains(key, at: mountTableChange) ? .some(nil) : nil
     }
 
     /// The largest preview thumbnail kept of `entry`, the file at `path`, smaller than `side`
@@ -95,16 +100,25 @@ public final class ThumbnailService: Sendable {
     /// on a local volume; on a network volume it is stopped and throws at once, and frees the
     /// share's one slot once Quick Look's call has returned, so a selection moved on through a
     /// folder on a share leaves only the latest file's request running or waiting.
+    ///
+    /// A folder answered with none was refused: Quick Look has an icon for every folder, so the
+    /// folder is gone, or a volume is mounted there that the mount table didn't list. It isn't
+    /// kept as having none, which would keep the type icon once the volume is unmounted; it is
+    /// kept as refused while the mount table's `changeCount` stays `mountTableChange`, so a row
+    /// asks once per change of the table, not at every scroll. Without `mountTableChange` no
+    /// refusal is kept (docs/decisions/0129-row-icons-as-finder.md).
     public func thumbnail(
         at path: String, entry: DirectoryEntry, side: Double, on volume: VolumeIdentity,
-        forPreview: Bool = false
+        forPreview: Bool = false, mountTableChange: Int? = nil
     ) async throws(CancellationError) -> CGImage? {
         let key = Self.key(path, entry, side, forPreview: forPreview)
         if let kept = cache.value(for: key) { return kept }
+        if refusals.contains(key, at: mountTableChange) { return nil }
         guard Self.makes(on: volume, forPreview: forPreview) else { return nil }
         guard !Task.isCancelled else { throw CancellationError() }
         let calls = calls
         let cache = cache
+        let refusals = refusals
         let maker = maker
         let startWait = startWait
         let id = calls.makeID()
@@ -134,11 +148,13 @@ public final class ThumbnailService: Sendable {
                         at: path, side: side, scale: Self.scale, framed: !forPreview
                     ) { image in
                         making.answer(image) {
-                            // Quick Look has an icon for every folder, so a folder with none was
-                            // refused, as a volume mounted there before the mount table knew of
-                            // it is: not kept, so the folder asks again once it is unmounted
-                            // (docs/decisions/0129-row-icons-as-finder.md).
-                            if image != nil || !isFolder { cache.store(image, for: key) }
+                            if image == nil, isFolder {
+                                if let mountTableChange {
+                                    refusals.insert(key, at: mountTableChange)
+                                }
+                            } else {
+                                cache.store(image, for: key)
+                            }
                         }
                     }
                     making.started(stop: stop)
@@ -173,6 +189,35 @@ public final class ThumbnailService: Sendable {
         ThumbnailCache.Key(
             path: path, modified: entry.modified, size: entry.size, framed: !forPreview,
             pixels: Int((side * scale).rounded()), tags: entry.tagLabels)
+    }
+
+    /// The folders refused an icon, each with the mount table's `changeCount` when it was asked.
+    /// Only those at the latest change are kept: a refusal under an older table is dropped as
+    /// the next one is kept, so the set holds at most the folders refused since the table last
+    /// changed.
+    private final class Refusals: @unchecked Sendable {
+        // `lock` guards everything below.
+        private let lock = NSLock()
+        private var change = 0
+        private var keys: Set<ThumbnailCache.Key> = []
+
+        func contains(_ key: ThumbnailCache.Key, at change: Int?) -> Bool {
+            guard let change else { return false }
+            return lock.withLock { self.change == change && keys.contains(key) }
+        }
+
+        func insert(_ key: ThumbnailCache.Key, at change: Int) {
+            lock.withLock {
+                if change != self.change {
+                    // A request asked under an older table answering late is dropped; one under
+                    // a newer table drops the older refusals.
+                    guard change > self.change else { return }
+                    self.change = change
+                    keys = []
+                }
+                keys.insert(key)
+            }
+        }
     }
 
     /// One thumbnail request: whichever of Quick Look's answer, the give-up wait, a cancel while

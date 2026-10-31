@@ -38,6 +38,18 @@ private func loadedTable(_ mounts: StubMounts) async -> MountTable {
     #expect(table.volume(of: "/volumes/cafe\u{301}/notes") == disk)
 }
 
+@MainActor @Test func aMountPointIsFoundWithoutCaseWithAnyNormalizationAndTrailingSlashes() async {
+    let table = await loadedTable(StubMounts([volume("/"), volume("/Volumes/Café")]))
+
+    #expect(table.isMountPoint("/Volumes/Café"))
+    #expect(table.isMountPoint("/volumes/cafe\u{301}"))
+    #expect(table.isMountPoint("/VOLUMES/CAFÉ/"))
+    #expect(table.isMountPoint("/"))
+    #expect(!table.isMountPoint("/Volumes"))
+    #expect(!table.isMountPoint("/Volumes/Café/notes"))
+    #expect(!table.isMountPoint("/Volumes/Caf"))
+}
+
 @MainActor @Test func theTableIsReadOffTheMainActor() async {
     let mounts = StubMounts([volume("/")])
     let table = await loadedTable(mounts)
