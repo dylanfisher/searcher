@@ -377,8 +377,7 @@ final class PaletteEdgeView: NSView {
     /// White over the glass: stronger in light mode, where the glass is pale, and fainter in
     /// dark mode, where it would glare.
     static let color = NSColor(name: nil) { appearance in
-        let isDark = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-        return NSColor(white: 1, alpha: isDark ? 0.2 : 0.6)
+        NSColor(white: 1, alpha: appearance.isDark ? 0.2 : 0.6)
     }
 }
 
