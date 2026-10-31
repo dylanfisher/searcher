@@ -130,6 +130,35 @@ private let share = VolumeIdentity(
     #expect(maker.calls.count == 2)
 }
 
+/// Asked under a mount table, a folder refused an icon is kept as refused while the table stays
+/// as it was, so it isn't asked again at every scroll, and asked again once the table changes
+/// (docs/decisions/0129-row-icons-as-finder.md).
+@Test func aFolderRefusedAnIconIsKeptAsRefusedUntilTheMountTableChanges() async throws {
+    let maker = GatedThumbnailMaker()
+    maker.answer("/p/music", with: nil)
+    let service = ThumbnailService(maker: maker)
+    let music = folder("music")
+
+    for _ in 0..<3 {
+        #expect(
+            try await service.thumbnail(
+                at: "/p/music", entry: music, side: 18, on: disk, mountTableChange: 1) == nil)
+    }
+    #expect(maker.calls.count == 1)
+    #expect(
+        service.cached(at: "/p/music", entry: music, side: 18, mountTableChange: 1) == .some(nil))
+    // Kept as refused, not as having none.
+    #expect(service.cached(at: "/p/music", entry: music, side: 18) == nil)
+    #expect(service.cached(at: "/p/music", entry: music, side: 18, mountTableChange: 2) == nil)
+
+    let icon = testThumbnail()
+    maker.answer("/p/music", with: icon)
+    #expect(
+        try await service.thumbnail(
+            at: "/p/music", entry: music, side: 18, on: disk, mountTableChange: 2) === icon)
+    #expect(maker.calls.count == 2)
+}
+
 /// A row's file is placed by the volume its folder's load read, not by its path's text: a folder
 /// reached through a link under `/` onto a share is on the share, and its rows get none.
 @Test func aRowOnANetworkVolumeIsNeverAskedForWhateverItsPathReads() async throws {
