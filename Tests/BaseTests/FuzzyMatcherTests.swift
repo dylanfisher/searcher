@@ -98,6 +98,17 @@ func aMissingLetterIsNoMatch(query: String) {
     #expect(all.map { candidates[$0.index] } == ["docs", "Documents", "my-documents"])
 }
 
+@Test func bestListsEveryMatchInOrderPastItsLimit() {
+    let candidates = ["zzz", "my-documents", "docs", "dictionary", "Documents"]
+    var matches: [Int] = []
+
+    let best = FuzzyMatcher("doc").best(
+        candidates.map(FuzzyMatcher.Candidate.init), limit: 1, matches: &matches)
+
+    #expect(best.map { candidates[$0.index] } == ["docs"])
+    #expect(matches == [1, 2, 4])
+}
+
 /// The golden list: a fixed set of candidates ranks in this fixed order for "doc". A prefix run
 /// ranks first, shorter texts first among equal scores; a run at a later word or path component
 /// start comes next; letters spread over several words come last.

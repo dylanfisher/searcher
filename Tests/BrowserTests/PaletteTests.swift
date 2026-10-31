@@ -449,3 +449,108 @@ private final class HeldSource: PaletteSource {
             == Set(
                 ([WindowCommands.openInNewTab, WindowCommands.showPalette] + rowKeys).map(\.id)))
 }
+
+/// Workspaces, folders of every frecency bonus and commands, with titles drawn from a few
+/// words so that most queries match many of them, and a batch that hands some folders over
+/// again, as a typed path's folders can be visited ones.
+private func seededCorpus() -> [[PaletteItem]] {
+    var generator = SeededGenerator(seed: 85)
+    let words = ["pro", "Project", "projects", "pr", "jo", "docs", "src", "o", "p", "j", "pjr"]
+    let separators = ["/", " ", "-", ""]
+    func title(using generator: inout SeededGenerator) -> String {
+        var title = ""
+        for _ in 0..<Int.random(in: 1...4, using: &generator) {
+            title += separators.randomElement(using: &generator)!
+            title += words.randomElement(using: &generator)!
+        }
+        return title
+    }
+    let frecencies: [Double] = [0, 0.5, 1, 2, 4, 9, 16, 40]
+    let workspaces = (0..<20).map { _ in
+        PaletteItem(id: .workspace(UUID()), title: title(using: &generator)) {}
+    }
+    let folders = (0..<3_000).map { index in
+        PaletteItem(
+            id: .folder(path: "/\(index)"), title: "~/" + title(using: &generator),
+            frecency: frecencies.randomElement(using: &generator)!
+        ) {}
+    }
+    let commands = (0..<100).map { index in
+        PaletteItem(id: .command(CommandID("test.\(index)")), title: title(using: &generator)) {}
+    }
+    return [workspaces, folders, commands, Array(folders.prefix(500))]
+}
+
+/// Ranks `gathered` for each of `queries` in turn, each after the last's ranking, and expects
+/// what a ranking of everything gives.
+private func expectEachRankingAfterTheLastIsTheFullOne(
+    _ gathered: [[PaletteItem]], for queries: [String], limit: Int = Palette.limit
+) throws {
+    var narrowing: Palette.Narrowing?
+    for query in queries {
+        let ranked = try #require(
+            Palette.ranking(of: gathered, for: query, limit: limit, after: narrowing))
+        let full = Palette.rank(gathered, for: query, limit: limit)
+        #expect(!full.isEmpty || query.hasSuffix("x"), "\(query)")
+        #expect(ranked.results.map(\.item.id) == full.map(\.item.id), "\(query)")
+        #expect(ranked.results.map(\.score) == full.map(\.score), "\(query)")
+        #expect(ranked.results.map(\.ranges) == full.map(\.ranges), "\(query)")
+        narrowing = ranked.narrowing
+    }
+}
+
+/// A query that extends the last scores only the last's matches; a shorter one, one that
+/// changes a letter or a blank one scores every item again (0085-palette-ranking.md).
+@Test func aRankingAfterTheLastRanksAsAFullOneAsTheQueryGrowsAndShrinks() throws {
+    try expectEachRankingAfterTheLastIsTheFullOne(
+        seededCorpus(),
+        for: [
+            "p", "pr", "pro", "proj", "proje", "proj", "pro", "pro ", "pro j", "pro jx", "pro j",
+            "", "o", "oj", "ojd", "Ojd", "ojds", "jo", "pjr", "pjrx",
+        ])
+}
+
+@Test func aTypedPathsRankingAfterTheLastRanksAsAFullOne() throws {
+    let names = ["Documents", "Downloads", "Desktop", "dev", "docs", "Dropbox", "data", "Ödön"]
+    let folders = names.map { name in
+        PaletteItem(id: .folder(path: "/Users/me/\(name)"), title: "~/" + name, matchOffset: 2) {}
+    }
+
+    try expectEachRankingAfterTheLastIsTheFullOne(
+        [folders], for: ["~/d", "~/do", "~/doc", "~/do", "~/dw", "~/o", "~/od", "~/odo"])
+}
+
+@Test func aQueryThatExtendsTheLastScoresOnlyTheLastsMatches() throws {
+    let items = ["docs", "Documents", "dictionary"].map { title in
+        PaletteItem(id: .command(CommandID("test.\(title)")), title: title) {}
+    }
+    let first = try #require(Palette.ranking(of: [items], for: "d", limit: 10, after: nil))
+    #expect(first.results.count == 3)
+    // As if "dictionary" hadn't matched "d".
+    let narrowing = Palette.Narrowing(
+        query: first.narrowing.query, gathered: first.narrowing.gathered,
+        items: first.narrowing.items, matches: [0, 1], offsets: first.narrowing.offsets)
+
+    let extended = try #require(
+        Palette.ranking(of: [items], for: "di", limit: 10, after: narrowing))
+    let shorter = try #require(Palette.ranking(of: [items], for: "", limit: 10, after: narrowing))
+
+    #expect(extended.results.isEmpty)
+    #expect(shorter.results.count == 3)
+}
+
+/// New items handed over between keys, as a listing's next batch or a command registered while
+/// the palette is open, are scored though the query extends the last.
+@Test func itemsHandedOverAfterTheLastRankingAreScored() throws {
+    var gathered = seededCorpus()
+    let first = try #require(
+        Palette.ranking(of: gathered, for: "pr", limit: 10_000, after: nil))
+    gathered[1].append(PaletteItem(id: .folder(path: "/new"), title: "~/new-pro") {})
+
+    let ranked = try #require(
+        Palette.ranking(of: gathered, for: "pro", limit: 10_000, after: first.narrowing))
+
+    #expect(ranked.results.contains { $0.item.id == .folder(path: "/new") })
+    let full = Palette.rank(gathered, for: "pro", limit: 10_000)
+    #expect(ranked.results.map(\.item.id) == full.map(\.item.id))
+}

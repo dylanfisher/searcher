@@ -162,8 +162,23 @@ public struct FuzzyMatcher: Sendable {
     /// The `limit` best matches of `candidates`, best first, with their indexes in
     /// `candidates`. Equal scores rank the shorter folded text first, then the earlier index.
     public func best(_ candidates: [Candidate], limit: Int) -> [(index: Int, match: FuzzyMatch)] {
+        var matches: [Int] = []
+        return best(candidates, limit: limit, collecting: false, into: &matches)
+    }
+
+    /// `best(_:limit:)`, which also appends to `matches` the index of every candidate that
+    /// matched, in order, past the limit too.
+    public func best(_ candidates: [Candidate], limit: Int, matches: inout [Int]) -> [(
+        index: Int, match: FuzzyMatch
+    )] {
+        best(candidates, limit: limit, collecting: true, into: &matches)
+    }
+
+    private func best(
+        _ candidates: [Candidate], limit: Int, collecting: Bool, into matches: inout [Int]
+    ) -> [(index: Int, match: FuzzyMatch)] {
         precondition(limit >= 0, "a negative limit \(limit)")
-        guard limit > 0 else { return [] }
+        guard limit > 0 || collecting else { return [] }
         // One scratch for every candidate: it grows to the longest, and scoring the rest
         // allocates nothing.
         var scratch = Scratch()
@@ -173,6 +188,7 @@ public struct FuzzyMatcher: Sendable {
         top.reserveCapacity(limit + 1)
         for (index, candidate) in candidates.enumerated() {
             guard let score = score(candidate, in: &scratch) else { continue }
+            if collecting { matches.append(index) }
             let ranked = Ranked(score: score, length: candidate.units.count, index: index)
             if top.count == limit, let last = top.last, !(ranked < last) { continue }
             var low = 0
