@@ -54,8 +54,8 @@ extension UIBench {
             Task { @MainActor in self?.copyFinish = snapshot.state }
         }
         // Planning pre-scans W8 first; the presses wait for the bytes to move.
-        while copyFinish == nil, !operations.contains(where: { $0.state.phase == .running }) {
-            try await Task.sleep(for: .milliseconds(5))
+        try await poll(every: .milliseconds(5)) {
+            copyFinish != nil || operations.contains(where: { $0.state.phase == .running })
         }
         var samples: [Double] = []
         var pressed = 0
@@ -69,10 +69,7 @@ extension UIBench {
                 atRow: startRow.map { min($0 + pressed, listing.count - 1) } ?? pressed - 1,
                 after: "\(pressed) ↓ presses during the copy")
         }
-        // No deadline of its own: the runner stops a launch that runs past its timeout.
-        while copyFinish == nil {
-            try await Task.sleep(for: .milliseconds(5))
-        }
+        try await poll(every: .milliseconds(5)) { copyFinish != nil }
         spans.append(
             TimedSpan(name: "\(UIBenchRecord.queueCopySpan)", start: copyStart, end: .now))
         guard let state = copyFinish else { preconditionFailure("the loop waits for the finish") }
@@ -141,17 +138,16 @@ extension UIBench {
     private func waitUntilTabWidth(
         _ what: String, _ done: (Double) -> Bool
     ) async throws {
-        let deadline = ContinuousClock.now + .seconds(2)
         var last = try tabBounds().width
-        while true {
+        try await poll(
+            timeout: .seconds(2), every: .milliseconds(10),
+            failure: "waited 2 s for \(what); the panes are \(last) pt wide"
+        ) {
             try await waitUntilDrawn()
             let width = try tabBounds().width
-            if done(width), width == last { return }
+            if done(width), width == last { return true }
             last = width
-            guard ContinuousClock.now < deadline else {
-                throw Failure("waited 2 s for \(what); the panes are \(width) pt wide")
-            }
-            try await Task.sleep(for: .milliseconds(10))
+            return false
         }
     }
 }

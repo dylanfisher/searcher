@@ -78,10 +78,11 @@ extension UIBench {
         }
     }
 
-    /// Opens the filter field with Cmd-F, types the first `filterQueryLength` characters of the
-    /// middle row's name on W2, then presses Esc, each key timed from its timestamp to the frame
-    /// with the rows filtered by the field's new text, which the pane filters off the main
-    /// thread. Checks that Cmd-F focused the field and Esc gave the focus back to the list.
+    /// Opens the filter field with Cmd-F, types the first `UIBenchOptions.filterQueryLength`
+    /// characters of the middle row's name on W2, then presses Esc, each key timed from its
+    /// timestamp to the frame with the rows filtered by the field's new text, which the pane
+    /// filters off the main thread. Checks that Cmd-F focused the field and Esc gave the focus back
+    /// to the list.
     func typeFilter() async throws -> [Double] {
         try requireVisible()
         let pane = try requirePane()
@@ -89,7 +90,7 @@ extension UIBench {
         guard let keyView = controller?.paneViewController.keyView,
             let listing = pane.state.listing, listing.count > 0
         else { throw Failure("\(pane.location.folderPath) has no rows to filter") }
-        let query = String(listing[listing.count / 2].name.prefix(Self.filterQueryLength))
+        let query = String(listing[listing.count / 2].name.prefix(UIBenchOptions.filterQueryLength))
         window.sendEvent(try keyEvent(.commandF, in: window))
         guard (window.firstResponder as? NSTextView)?.isFieldEditor == true else {
             throw Failure(

@@ -36,7 +36,7 @@ extension BenchCase {
     }()
 
     private static func timeFolderPatches(_ count: Int, in path: String) async throws -> Double {
-        let root = try TempRoot(prefix: "searcher-bench-patches")
+        let root = try TempRoot(prefix: "\(UIBenchOptions.benchPrefix)-patches")
         defer {
             do {
                 try root.remove()

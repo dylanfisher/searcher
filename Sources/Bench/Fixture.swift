@@ -43,7 +43,8 @@ struct Fixture: Sendable, Equatable {
     /// Keeps Spotlight from indexing a fixture while it's built and timed.
     static let neverIndexMarker = ".metadata_never_index"
     /// `$TMPDIR/searcher-bench`, the only place the runner writes fixtures.
-    static let root = FileManager.default.temporaryDirectory.appending(path: "searcher-bench")
+    static let root = FileManager.default.temporaryDirectory.appending(
+        path: UIBenchOptions.benchPrefix)
     /// Modification dates fall in 2022 through 2025.
     static let modifiedRange: ClosedRange<Int64> = 1_640_995_200...1_767_225_599
 

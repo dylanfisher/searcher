@@ -44,6 +44,28 @@ public struct UIBenchOptions: Sendable, Equatable {
     /// CI run's launches give, one each.
     public static let tenPaneOpens = 20
 
+    /// Presses of each row command other than ↓, in the CI run's launch that presses ↓.
+    public static let rowCommandPresses = 200
+    /// Cmd-A presses, patches landing with every row selected or after Shift-↓, and clicks
+    /// selecting half the rows, in the same launch.
+    public static let allSelectedSamples = 100
+    /// Reloads of W2 with every row selected, and after Cmd-A on the first batch, in the same
+    /// launch. Each lists the folder again.
+    public static let reloadSamples = 20
+    /// Type-to-select queries in the same launch, each after a pause that starts a new one.
+    public static let typeSelectQueries = 2
+    /// Keys typed per type-to-select query.
+    public static let typeSelectLength = 12
+    /// Characters typed into the filter field per launch, before the Esc that clears it.
+    public static let filterQueryLength = 5
+    /// ↓ presses at most in each column the `column-walk` scenario walks.
+    public static let columnWalkPresses = 100
+
+    /// What the name of every temporary file, folder and pasteboard the benches make starts
+    /// with, and the folder in `$TMPDIR` that holds the fixtures. `scripts/bench` spells it
+    /// again for the disk images it makes, since a shell script can't import it.
+    public static let benchPrefix = "searcher-bench"
+
     /// Where the app writes its `UIBenchRecord`.
     public let output: String
     /// The folders opened as W1 and W2. A scenario that times `--path` gets it as both.
