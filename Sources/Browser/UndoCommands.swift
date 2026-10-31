@@ -39,13 +39,13 @@ public enum UndoCommands: CommandSet {
         ]
     }
 
+    /// The name of an operation that deleted an item. No command has it as its title.
+    private static let deleteName = "Delete"
+
     /// What `operation` did, by its `record`, as the Undo and Redo items name it, after Finder:
     /// "Move 3 Items", "Rename", "Move to Trash", "Copy", or "Replace" for a copy that replaced
     /// an item, "Duplicate", "New Folder", "Add Tag “Red”" or "Remove Tag “Red”", and
     /// "Delete" for an operation that deleted an item.
-    /// The name of an operation that deleted an item. No command has it as its title.
-    private static let deleteName = "Delete"
-
     static func name(of operation: FileOperation, record: OperationRecord) -> String {
         let deletes = record.changes.contains { change in
             if case .deleted = change { true } else { false }
