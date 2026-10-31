@@ -9,6 +9,11 @@ import AppKit
 class ListingNameCellView: NSTableCellView {
     private(set) var ejectButton: HoverButton?
     private(set) var tagDots: RowTagDotsView?
+    /// The not-downloaded badge, and the spinner shown in its place while a share connects,
+    /// which every name cell has (`ListingCellLayout.makeCell`). Kept here, as the eject button
+    /// and the dots are, since each refill of the cell asks for them several times.
+    private(set) var badge: NSImageView?
+    private(set) var connectingSpinner: NSProgressIndicator?
 
     override var backgroundStyle: NSView.BackgroundStyle {
         didSet {
@@ -23,6 +28,15 @@ class ListingNameCellView: NSTableCellView {
         button.isOnEmphasizedSelection = backgroundStyle == .emphasized
         addSubview(button)
         ejectButton = button
+    }
+
+    /// Adds `badge` and `spinner` as the cell's badge and connecting spinner.
+    func addBadge(_ badge: NSImageView, spinner: NSProgressIndicator) {
+        precondition(self.badge == nil, "the cell has a badge already")
+        addSubview(badge)
+        addSubview(spinner)
+        self.badge = badge
+        connectingSpinner = spinner
     }
 
     /// The chevron room the cell's views were last fitted with (`ListingCellLayout.fitName`).

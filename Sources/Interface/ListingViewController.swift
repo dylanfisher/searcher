@@ -1110,11 +1110,7 @@ public final class ListingViewController: NSViewController, NSTableViewDataSourc
     }
 
     static func connectingSpinner(in cell: NSTableCellView) -> NSProgressIndicator {
-        guard
-            let spinner = cell.subviews.first(where: {
-                $0.identifier == connectingSpinnerIdentifier
-            }) as? NSProgressIndicator
-        else {
+        guard let spinner = (cell as? ListingNameCellView)?.connectingSpinner else {
             preconditionFailure("the name cell has no spinner: \(cell.subviews)")
         }
         return spinner
