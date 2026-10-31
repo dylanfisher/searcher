@@ -53,7 +53,7 @@ final class PaletteCellView: NSTableCellView {
         titleField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         titleField.setContentHuggingPriority(.defaultHigh, for: .horizontal)
         detailField.lineBreakMode = .byTruncatingTail
-        detailField.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        detailField.font = .smallSystem
         detailField.setContentCompressionResistancePriority(.defaultLow - 1, for: .horizontal)
         chordField.font = .systemFont(ofSize: Self.fontSize)
         chordField.alignment = .right
@@ -168,17 +168,17 @@ final class PaletteCellView: NSTableCellView {
         let selected = NSColor.alternateSelectedControlTextColor
         let primary: NSColor =
             onAccent
-            ? isEnabled ? selected : selected.withAlphaComponent(0.5)
+            ? isEnabled ? selected : selected.withAlphaComponent(Opacity.dimmed)
             : isEnabled ? .labelColor : .tertiaryLabelColor
         let secondary: NSColor =
             onAccent
-            ? isEnabled ? selected : selected.withAlphaComponent(0.5)
+            ? isEnabled ? selected : selected.withAlphaComponent(Opacity.dimmed)
             : isEnabled ? .secondaryLabelColor : .tertiaryLabelColor
         titleField.textColor = primary
         titleField.attributedStringValue = Self.title(of: result, color: primary)
         detailField.textColor = secondary
         chordField.textColor = secondary
-        icon.alphaValue = isEnabled ? 1 : 0.5
+        icon.alphaValue = isEnabled ? 1 : Opacity.dimmed
     }
 
     private static let titleStyle: NSParagraphStyle = {

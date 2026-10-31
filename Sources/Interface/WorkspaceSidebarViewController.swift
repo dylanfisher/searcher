@@ -283,6 +283,9 @@ final class WorkspaceSidebarViewController: NSViewController, NSOutlineViewDataS
     /// What a favorite dragged within the sidebars carries: its path.
     static let favoriteType = NSPasteboard.PasteboardType("com.dylanfisher.searcher.favorite")
     static let removeTitle = "Remove from Sidebar"
+    /// The opacity of a favorite's icon while it isn't found, beside its name in the tertiary
+    /// label color.
+    private static let missingIconAlpha: CGFloat = 0.4
 
     /// The title of the context menu item that ejects the volume `name`, as Finder's.
     static func ejectTitle(_ name: String) -> String { "Eject “\(name)”" }
@@ -628,14 +631,14 @@ final class WorkspaceSidebarViewController: NSViewController, NSOutlineViewDataS
             : names.dropLast().joined(separator: ", ") + ", and " + names[names.count - 1]
         return Dialog.alert(
             message: "The disks \(listed) weren’t ejected.",
-            information: refusals.map(\.reason).joined(separator: "\n"), buttons: ["OK"])
+            information: refusals.map(\.reason).joined(separator: "\n"), buttons: [Dialog.ok])
     }
 
     /// The alert saying the volume `name` wasn't ejected, and the system's `reason`.
     static func ejectFailedAlert(name: String, reason: String) -> NSAlert {
         Dialog.alert(
             message: "The disk “\(name)” wasn’t ejected.", information: reason,
-            buttons: ["OK"])
+            buttons: [Dialog.ok])
     }
 
     // MARK: Data source
@@ -840,7 +843,7 @@ final class WorkspaceSidebarViewController: NSViewController, NSOutlineViewDataS
             ?? makeCell(Self.favoriteCellID)
         let isMissing = item.state == .missing
         cell.imageView?.image = icon(for: item)
-        cell.imageView?.alphaValue = isMissing ? 0.4 : 1
+        cell.imageView?.alphaValue = isMissing ? Self.missingIconAlpha : 1
         cell.textField?.stringValue = item.name
         cell.textField?.textColor = isMissing ? .tertiaryLabelColor : .labelColor
         cell.openMark.isHidden = true

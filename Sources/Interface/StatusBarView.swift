@@ -13,7 +13,7 @@ final class StatusBarView: NSView {
 
     init() {
         super.init(frame: .zero)
-        label.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        label.font = .smallSystem
         label.textColor = .secondaryLabelColor
         label.alignment = .center
         label.lineBreakMode = .byTruncatingTail

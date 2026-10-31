@@ -34,8 +34,6 @@ public final class ListingViewController: NSViewController, NSTableViewDataSourc
     static let connectingLabel = "Connecting"
     /// The name cell's chevron view in column view, shown only for a folder.
     static let folderChevronIdentifier = NSUserInterfaceItemIdentifier("folderChevron")
-    /// The opacity of a cut entry's cells.
-    static let cutAlpha: CGFloat = 0.5
     /// Reads the color labels' names, by label, as a row's label reads them. Tests replace it.
     static var readFileLabels: @MainActor () -> [String] = { NSWorkspace.shared.fileLabels }
 
@@ -893,7 +891,7 @@ public final class ListingViewController: NSViewController, NSTableViewDataSourc
     static func mountFailedAlert(name: String, reason: String) -> NSAlert {
         Dialog.alert(
             message: "The share “\(name)” couldn’t be opened.", information: reason,
-            buttons: ["OK"])
+            buttons: [Dialog.ok])
     }
 
     /// Why a share of the server `serverName` wasn't mounted when none of its SMB shares is
@@ -967,7 +965,7 @@ public final class ListingViewController: NSViewController, NSTableViewDataSourc
             showNotDownloadedBadge(listing[row].isDataless, in: cell)
             cell.textField?.isHidden = listing[row].name == coveredName
         }
-        cell.alphaValue = cutNames.contains(listing[row].name) ? Self.cutAlpha : 1
+        cell.alphaValue = cutNames.contains(listing[row].name) ? Opacity.dimmed : 1
     }
 
     /// What `column`'s cell shows for `row` of `listing`.

@@ -14,9 +14,8 @@ final class TagDotButton: NSButton {
     /// The dot's diameter at rest, and under the mouse or pressed.
     static let restDiameter: CGFloat = 12
     static let hoverDiameter: CGFloat = 16
-    /// How much a press darkens the dot, and how faint a disabled one is.
+    /// How much a press darkens the dot.
     static let pressedShade: CGFloat = 0.25
-    static let disabledAlpha: CGFloat = 0.35
 
     /// How far outside the grown dot a press still takes it.
     static let hitMargin: CGFloat = 2
@@ -123,7 +122,7 @@ final class TagDotButton: NSButton {
 
     /// The fill drawn now: the tag's color, darkened while pressed and faint while disabled.
     var fill: NSColor {
-        if !isEnabled { return color.withAlphaComponent(Self.disabledAlpha) }
+        if !isEnabled { return color.withAlphaComponent(Opacity.disabled) }
         if isHighlighted {
             return color.blended(withFraction: Self.pressedShade, of: .black) ?? color
         }
@@ -161,7 +160,7 @@ final class TagDotButton: NSButton {
         let circle = NSBezierPath(ovalIn: dot)
         fill.setFill()
         circle.fill()
-        NSColor.tagLabel(finderTag.label).withAlphaComponent(isEnabled ? 1 : Self.disabledAlpha)
+        NSColor.tagLabel(finderTag.label).withAlphaComponent(isEnabled ? 1 : Opacity.disabled)
             .setStroke()
         circle.lineWidth = 1
         circle.stroke()
@@ -190,7 +189,7 @@ final class TagDotButton: NSButton {
         path.lineWidth = 1.5
         path.lineCapStyle = .round
         path.lineJoinStyle = .round
-        NSColor.white.withAlphaComponent(isEnabled ? 1 : Self.disabledAlpha).setStroke()
+        NSColor.white.withAlphaComponent(isEnabled ? 1 : Opacity.disabled).setStroke()
         path.stroke()
     }
 

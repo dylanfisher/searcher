@@ -538,12 +538,6 @@ public final class BrowserWindowController: NSWindowController, NSWindowDelegate
         return freeSpace.available(on: volume)
     }
 
-    /// The controller's window, which `init` makes; a controller never loses it.
-    public var requiredWindow: NSWindow {
-        guard let window else { preconditionFailure("a browser window controller has no window") }
-        return window
-    }
-
     /// The view controller of the selected tab's focused pane.
     public var paneViewController: PaneViewController {
         guard let controller = paneViewController(for: workspace.selectedTab.layout.focused) else {
@@ -683,7 +677,7 @@ public final class BrowserWindowController: NSWindowController, NSWindowDelegate
         Dialog.alert(
             message: "Are you sure you want to delete the workspace “\(name)”?",
             information: "Its window closes. You can’t undo this action.",
-            buttons: ["Delete", Dialog.cancel], firstIsDestructive: true)
+            buttons: [Dialog.delete, Dialog.cancel], firstIsDestructive: true)
     }
 
     /// The delete question while it shows.

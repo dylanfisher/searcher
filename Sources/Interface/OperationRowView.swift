@@ -56,7 +56,7 @@ final class OperationRowView: NSView {
         pauseButton.isHidden = isFinished
         if old?.isFinished != isFinished {
             cancelButton.image = .symbol(isFinished ? "xmark" : "xmark.circle.fill")
-            cancelButton.setAccessibilityLabel(isFinished ? "Clear" : "Cancel")
+            cancelButton.setAccessibilityLabel(isFinished ? "Clear" : Dialog.cancel)
         }
     }
 
@@ -198,7 +198,7 @@ final class OperationRowView: NSView {
                 Self.fraction(of: state.progress)
             }
         bar.isHidden = phase.isFinished
-        bar.alphaValue = isWaiting ? Self.waitingAlpha : 1
+        bar.alphaValue = isWaiting ? Opacity.dimmed : 1
         bar.setAccessibilityValueDescription(isWaiting ? "Waiting" : nil)
         if let fraction {
             bar.stopAnimation(nil)
@@ -218,9 +218,6 @@ final class OperationRowView: NSView {
         case .preparing, .running, .paused, .done, .failed, .refused, .cancelled: false
         }
     }
-
-    /// How dim a waiting operation's bar is, as `PaletteCellView` dims a disabled icon.
-    static let waitingAlpha: CGFloat = 0.5
 
     /// The part done: by bytes, else by files, else by items; nil with nothing to count.
     private static func fraction(of progress: OperationState.Progress) -> Double? {
@@ -245,7 +242,7 @@ final class OperationRowView: NSView {
 
     private func buildContent() {
         titleLabel.lineBreakMode = .byTruncatingMiddle
-        detailLabel.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        detailLabel.font = .smallSystem
         detailLabel.lineBreakMode = .byTruncatingMiddle
         for label in [titleLabel, detailLabel] {
             label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)

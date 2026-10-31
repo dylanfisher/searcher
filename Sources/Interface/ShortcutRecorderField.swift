@@ -83,10 +83,7 @@ final class ShortcutRecorderField: NSView {
 
     init() {
         super.init(frame: NSRect(x: 0, y: 0, width: 120, height: Self.height))
-        addTrackingArea(
-            NSTrackingArea(
-                rect: .zero, options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect],
-                owner: self))
+        trackHover()
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
         setAccessibilityHelp(
@@ -304,7 +301,7 @@ final class ShortcutRecorderField: NSView {
         let string = NSAttributedString(
             string: text,
             attributes: [
-                .font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize),
+                .font: NSFont.smallSystem,
                 .foregroundColor: color, .paragraphStyle: paragraph,
             ])
         let size = string.size()

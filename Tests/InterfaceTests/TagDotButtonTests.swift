@@ -36,7 +36,7 @@ private func exit(_ view: NSView) throws {
     view.show([["Red"], []])
     let dot = try #require(view.dots.first { $0.finderTag == red })
     #expect(dot.mark == .dash)
-    #expect(view.line.stringValue == TagDotsView.restTitle)
+    #expect(view.line.stringValue == TagCommands.menuTitle)
 
     try enter(dot)
     #expect(dot.isHovered)
@@ -49,7 +49,7 @@ private func exit(_ view: NSView) throws {
 
     try exit(dot)
     #expect(dot.mark == .check)
-    #expect(view.line.stringValue == TagDotsView.restTitle)
+    #expect(view.line.stringValue == TagCommands.menuTitle)
 }
 
 @MainActor @Test func aPressedDotDarkensAndADisabledOneFadesAndShowsNoHover() throws {
@@ -63,7 +63,7 @@ private func exit(_ view: NSView) throws {
 
     dot.isEnabled = false
     try enter(dot)
-    #expect(dot.fill.alphaComponent == TagDotButton.disabledAlpha)
+    #expect(dot.fill.alphaComponent == Opacity.disabled)
     #expect(dot.mark == nil)
 }
 

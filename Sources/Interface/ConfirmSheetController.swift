@@ -47,7 +47,7 @@ final class ConfirmSheetController: NSObject {
                 paths.count == 1
                     ? "\(items(paths)) is on a volume without a Trash."
                     : "These \(items(paths)) are on a volume without a Trash.",
-                "Delete"
+                Dialog.delete
             )
         }
     }

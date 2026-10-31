@@ -25,7 +25,7 @@ final class PathBarView: NSView {
     private static let highlightOutset: CGFloat = 2
     /// Room on each side of a chevron, so it doesn't touch a highlight.
     private static let separatorPadding: CGFloat = 1
-    private static let font = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
+    private static let font = NSFont.smallSystem
 
     /// Runs with the clicked folder and the name of its child on the path to the pane's folder.
     var onSelect: (@MainActor (Location, String) -> Void)?

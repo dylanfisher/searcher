@@ -10,6 +10,10 @@ import AppKit
 enum Dialog {
     /// The title of the button that backs out. NSAlert gives a button with this title Esc.
     static let cancel = "Cancel"
+    /// The title of the button that only closes a message, with nothing to choose.
+    nonisolated static let ok = "OK"
+    /// The title of the button that confirms a deletion that can't be undone.
+    static let delete = "Delete"
 
     /// The color of text saying why something failed or can't be done.
     static let errorColor: NSColor = .systemRed
@@ -107,7 +111,7 @@ enum Dialog {
         let messageLabel = NSTextField(wrappingLabelWithString: message)
         messageLabel.font = .boldSystemFont(ofSize: NSFont.systemFontSize)
         let informationLabel = NSTextField(wrappingLabelWithString: information)
-        informationLabel.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        informationLabel.font = .smallSystem
         for label in [messageLabel, informationLabel] {
             label.isSelectable = false
             label.preferredMaxLayoutWidth = textWidth

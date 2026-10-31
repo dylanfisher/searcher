@@ -960,7 +960,7 @@ public final class WorkspaceWindows {
             : "\(problems.count) saved windows couldn't be kept as they were."
         return Dialog.alert(
             message: message, information: problems.map(\.description).joined(separator: "\n\n"),
-            buttons: ["OK"])
+            buttons: [Dialog.ok])
     }
 
     /// Shows the list after a command in `source`'s window, or after the app opened a window:

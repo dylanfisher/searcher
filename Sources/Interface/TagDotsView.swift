@@ -8,14 +8,12 @@ import Browser
 /// off the main actor (docs/decisions/0121-tag-commands.md).
 @MainActor
 final class TagDotsView: NSView {
-    /// The line's text while no dot is under the mouse.
-    static let restTitle = "Tags"
     /// The space left of the first dot, so the dots line up with the items' titles.
     static let leading: CGFloat = 18
     static let lineHeight: CGFloat = 16
 
     let dots: [TagDotButton]
-    let line = NSTextField(labelWithString: restTitle)
+    let line = NSTextField(labelWithString: TagCommands.menuTitle)
     private let isEnabled: @MainActor (CommandID) -> Bool
     private let toggle: @MainActor (FinderTag) -> Void
     /// The read of the selection's tags, until it lands.
@@ -93,7 +91,7 @@ final class TagDotsView: NSView {
 
     private func showLine() {
         let hovered = dots.first { $0.isHovered && $0.isEnabled }
-        line.stringValue = hovered?.actionTitle ?? Self.restTitle
+        line.stringValue = hovered?.actionTitle ?? TagCommands.menuTitle
     }
 
     @objc private func click(_ sender: TagDotButton) {

@@ -1,4 +1,5 @@
 import AppKit
+import Base
 import Browser
 import Observation
 import ServiceManagement
@@ -186,8 +187,10 @@ final class GeneralSettings {
             ])
         copiedReset?.cancel()
         copiedReset = Task { [clock] in
-            try? await clock.sleep(for: Self.copiedDuration)
-            guard !Task.isCancelled else { return }
+            let duration = Self.copiedDuration
+            guard await DeadlineWait.reached({ try await clock.sleep(for: duration) }),
+                !Task.isCancelled
+            else { return }
             defaultConfigCopied = false
             copiedReset = nil
         }
@@ -401,7 +404,7 @@ struct GeneralSettingsView: View {
                 HStack {
                     Text(problem).font(.caption).foregroundStyle(Color.red)
                     Spacer()
-                    Button("OK") { model.dismissLoginItemProblem() }.controlSize(.small)
+                    Button(Dialog.ok) { model.dismissLoginItemProblem() }.controlSize(.small)
                 }
             }
             fileViewer.padding(.top, 8)
@@ -441,7 +444,7 @@ struct GeneralSettingsView: View {
                 HStack {
                     Text(problem).font(.caption).foregroundStyle(Color.red)
                     Spacer()
-                    Button("OK") { model.dismissFileViewerProblem() }.controlSize(.small)
+                    Button(Dialog.ok) { model.dismissFileViewerProblem() }.controlSize(.small)
                 }
             }
         }
@@ -461,7 +464,7 @@ struct GeneralSettingsView: View {
             HStack {
                 Text(problem).font(.caption).foregroundStyle(Color.red)
                 Spacer()
-                Button("OK") { model.dismissConfigProblem() }.controlSize(.small)
+                Button(Dialog.ok) { model.dismissConfigProblem() }.controlSize(.small)
             }
         }
     }

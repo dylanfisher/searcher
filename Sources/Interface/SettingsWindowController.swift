@@ -128,9 +128,7 @@ public final class SettingsWindowController: NSWindowController, NSToolbarDelega
 
     /// Brings the window to the front with the keys, centered the first time.
     public func show() {
-        guard let window else {
-            preconditionFailure("the Settings window controller has no window")
-        }
+        let window = requiredWindow
         general.refreshLoginItem()
         general.refreshFileViewer()
         if !hasShown {

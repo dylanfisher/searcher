@@ -42,7 +42,7 @@ public final class WorkspaceSystemActions: SystemActions {
                 + "Turn on Finder under Searcher in the Automation list."
         }
 
-        public var recoveryOptions: [String] { [Self.buttonTitle, "OK"] }
+        public var recoveryOptions: [String] { [Self.buttonTitle, Dialog.ok] }
 
         public func attemptRecovery(optionIndex recoveryOptionIndex: Int) -> Bool {
             guard recoveryOptionIndex == 0 else { return false }
@@ -241,7 +241,7 @@ public final class WorkspaceSystemActions: SystemActions {
     }
 
     private nonisolated static func finder() -> NSAppleEventDescriptor {
-        NSAppleEventDescriptor(bundleIdentifier: "com.apple.finder")
+        NSAppleEventDescriptor(bundleIdentifier: GlobalFileViewerSetting.finder)
     }
     /// Finder's `information window` property of an item, from its scripting dictionary.
     nonisolated static let informationWindow: DescType = 0x6977_6E64  // 'iwnd'

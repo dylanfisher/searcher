@@ -35,7 +35,7 @@ final class HoverButton: NSButton {
         .rest: .alternateSelectedControlTextColor.withAlphaComponent(0.6),
         .hovered: .alternateSelectedControlTextColor.withAlphaComponent(0.8),
         .pressed: .alternateSelectedControlTextColor,
-        .disabled: .alternateSelectedControlTextColor.withAlphaComponent(0.35),
+        .disabled: .alternateSelectedControlTextColor.withAlphaComponent(Opacity.disabled),
     ]
 
     let look: Look
@@ -65,10 +65,7 @@ final class HoverButton: NSButton {
         bezelStyle = .accessoryBarAction
         isBordered = false
         imagePosition = .imageOnly
-        addTrackingArea(
-            NSTrackingArea(
-                rect: .zero, options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect],
-                owner: self))
+        trackHover()
         NSLayoutConstraint.activate([
             widthAnchor.constraint(equalToConstant: side),
             heightAnchor.constraint(equalToConstant: side),
