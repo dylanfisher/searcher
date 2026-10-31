@@ -5,7 +5,9 @@
 /// A sync source hands over its items before `gather` returns, from what it holds in memory; it
 /// makes no file-system call. A streaming source hands over what it has before returning, then
 /// more as work off the main actor finds it, each time all its items so far. The palette drops
-/// a hand-over for a query it has moved on from, so a source needn't check.
+/// a hand-over for a query it has moved on from, so a source needn't check. A source that hands
+/// over the same array as before, its items unchanged, spares the palette matching every item
+/// again when the query only grew.
 @MainActor
 public protocol PaletteSource {
     /// Gathers the items for `query` and hands them to `deliver`, which replaces whatever the

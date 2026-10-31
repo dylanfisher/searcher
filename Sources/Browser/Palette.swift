@@ -4,7 +4,9 @@ import Foundation
 /// The command palette's model: the query, the best `limit` items for it from every source, and
 /// running the chosen one. Each query gathers every source's items again and ranks them off the
 /// main actor; items a source hands over for an earlier query, and a ranking a later one
-/// replaced, are dropped. See docs/decisions/0085-palette-ranking.md.
+/// replaced, are dropped. When the sources hand over the same items as for the last ranking
+/// and the query extends its query, only the items that matched it are scored again. See
+/// docs/decisions/0085-palette-ranking.md.
 ///
 /// An item's score is its fuzzy match score plus `workspaceBonus` for a saved workspace and up to
 /// `mostFrecencyBonus` for a folder the user visits often and lately (`frecencyBonus(_:)`).
@@ -52,7 +54,9 @@ public final class Palette {
     private var rankedRequest = 0
 
     /// The latest ranking, cancelled when a later one replaces it or the palette closes.
-    private(set) var ranking: Task<[Result], Never>?
+    private(set) var ranking: Task<(results: [Result], narrowing: Narrowing)?, Never>?
+    /// What the ranking whose results `results` holds leaves for the next one.
+    private var narrowing: Narrowing?
 
     /// Whether a ranking is still running. Tests wait on it.
     var isRanking: Bool { rankedRequest != rankRequest }
@@ -105,18 +109,23 @@ public final class Palette {
         let gathered = gathered
         let query = query
         let limit = limit
+        let narrowing = narrowing
         self.ranking?.cancel()
         let ranking = Task.detached(priority: .userInitiated) {
-            Self.rank(gathered, for: query, limit: limit)
+            Self.ranking(of: gathered, for: query, limit: limit, after: narrowing)
         }
         self.ranking = ranking
         Task { [weak self] in
-            let results = await ranking.value
+            let ranked = await ranking.value
             guard let self, request == rankRequest else { return }
             rankedRequest = request
             // Only `close` cancels the latest ranking.
             guard !ranking.isCancelled else { return }
-            self.results = results
+            guard let ranked else {
+                preconditionFailure("a ranking not cancelled returned nothing")
+            }
+            self.narrowing = ranked.narrowing
+            self.results = ranked.results
             onChange?()
         }
     }
@@ -140,6 +149,115 @@ public final class Palette {
         _ gathered: [[PaletteItem]], for query: String, limit: Int,
         isCancelled: () -> Bool = { Task.isCancelled }
     ) -> [Result] {
+        ranking(of: gathered, for: query, limit: limit, after: nil, isCancelled: isCancelled)?
+            .results ?? []
+    }
+
+    /// `rank`'s results, and what the ranking leaves for the next one; nil once `isCancelled`.
+    /// After `previous`, when every source handed over the same items again, it keeps
+    /// `previous`'s items without duplicates, and for a query that extends `previous`'s it
+    /// scores only the items that matched that one. The results are the same.
+    nonisolated static func ranking(
+        of gathered: [[PaletteItem]], for query: String, limit: Int, after previous: Narrowing?,
+        isCancelled: () -> Bool = { Task.isCancelled }
+    ) -> (results: [Result], narrowing: Narrowing)? {
+        let items: [PaletteItem]
+        let offsets: Set<Int>
+        // The indexes in `items` to score; nil for every item.
+        var candidates: [Int]?
+        if let previous, isSame(gathered, as: previous.gathered) {
+            items = previous.items
+            offsets = previous.offsets
+            if let matches = previous.matches,
+                Self.query(query, extends: previous.query, at: offsets)
+            {
+                candidates = matches
+            }
+        } else {
+            (items, offsets) = unique(gathered)
+        }
+        guard !query.allSatisfy(\.isWhitespace) else {
+            return (
+                firstOfEachKind(items, limit: limit),
+                Narrowing(
+                    query: query, gathered: gathered, items: items, matches: nil, offsets: offsets)
+            )
+        }
+        // Items of one bucket share their bonus and their kind, so `best` ranks them by match
+        // alone; sorted most frecent first, its last tie-break, the earlier index, follows
+        // frecency. The buckets' best are then merged by score.
+        var buckets: [Bucket: [Int]] = [:]
+        for index in candidates ?? Array(items.indices) {
+            let item = items[index]
+            let bucket = Bucket(
+                matchOffset: item.matchOffset, kind: item.kind,
+                frecencyBonus: frecencyBonus(item.frecency))
+            buckets[bucket, default: []].append(index)
+        }
+        var ranked: [Ranked] = []
+        // Each bucket's matches in the order it scored them: the order a later ranking that
+        // scores only these puts them in again, as a subset of the full bucket's.
+        var matches: [Int] = []
+        for (bucket, unsorted) in buckets {
+            if isCancelled() { return nil }
+            let frecency = items[unsorted[0]].frecency
+            let indexes =
+                unsorted.allSatisfy({ items[$0].frecency == frecency })
+                ? unsorted
+                : unsorted.enumerated().sorted {
+                    let (a, b) = (items[$0.element].frecency, items[$1.element].frecency)
+                    return a != b ? a > b : $0.offset < $1.offset
+                }.map(\.element)
+            let matched = matchedQuery(query, from: bucket.matchOffset, of: items[indexes[0]].title)
+            var found: [Int] = []
+            let best = FuzzyMatcher(matched).best(
+                indexes.map { items[$0].candidate }, limit: limit, matches: &found)
+            matches.append(contentsOf: found.lazy.map { indexes[$0] })
+            for (place, found) in best.enumerated() {
+                ranked.append(
+                    Ranked(
+                        item: items[indexes[found.index]], match: found.match,
+                        score: found.match.score + kindBonus(bucket.kind)
+                            + bucket.frecencyBonus,
+                        bucket: bucket, place: place))
+            }
+        }
+        ranked.sort()
+        let results = ranked.prefix(limit).map { ranked in
+            Result(
+                item: ranked.item,
+                ranges: ranked.match.ranges.map {
+                    titleRange($0, in: ranked.item)
+                },
+                score: ranked.score)
+        }
+        return (
+            results,
+            Narrowing(
+                query: query, gathered: gathered, items: items, matches: matches, offsets: offsets)
+        )
+    }
+
+    /// What a ranking leaves for the next: the items it ranked, without duplicates, and which
+    /// of them matched its query. Matching needs the query's letters in order, so an item that
+    /// matches a query extending this one matched this one too.
+    struct Narrowing: Sendable {
+        let query: String
+        /// Each source's items as handed over, to tell whether a source handed over others.
+        let gathered: [[PaletteItem]]
+        /// `gathered` without the items an earlier source handed over.
+        let items: [PaletteItem]
+        /// The indexes in `items` of those that matched `query`; nil for a blank query, which
+        /// scores none.
+        let matches: [Int]?
+        /// Every `matchOffset` of `items`.
+        let offsets: Set<Int>
+    }
+
+    /// `gathered`'s items without those an earlier source handed over, and their match offsets.
+    nonisolated private static func unique(_ gathered: [[PaletteItem]]) -> (
+        items: [PaletteItem], offsets: Set<Int>
+    ) {
         var items: [PaletteItem] = []
         if gathered.count == 1 {
             // No earlier source to drop items of. Go to Item's one source can hand over 100k
@@ -153,48 +271,45 @@ public final class Palette {
                 }
             }
         }
-        guard !query.allSatisfy(\.isWhitespace) else {
-            return firstOfEachKind(items, limit: limit)
+        var offsets: Set<Int> = []
+        var last: Int?
+        for item in items where item.matchOffset != last {
+            offsets.insert(item.matchOffset)
+            last = item.matchOffset
         }
-        // Items of one bucket share their bonus and their kind, so `best` ranks them by match
-        // alone; sorted most frecent first, its last tie-break, the earlier index, follows
-        // frecency. The buckets' best are then merged by score.
-        var buckets: [Bucket: [PaletteItem]] = [:]
-        for item in items {
-            let bucket = Bucket(
-                matchOffset: item.matchOffset, kind: item.kind,
-                frecencyBonus: frecencyBonus(item.frecency))
-            buckets[bucket, default: []].append(item)
-        }
-        var ranked: [Ranked] = []
-        for (bucket, unsorted) in buckets {
-            if isCancelled() { return [] }
-            let items =
-                unsorted.allSatisfy({ $0.frecency == unsorted[0].frecency })
-                ? unsorted
-                : unsorted.enumerated().sorted {
-                    $0.element.frecency != $1.element.frecency
-                        ? $0.element.frecency > $1.element.frecency : $0.offset < $1.offset
-                }.map(\.element)
-            let matched = matchedQuery(query, from: bucket.matchOffset, of: items[0].title)
-            let best = FuzzyMatcher(matched).best(items.map(\.candidate), limit: limit)
-            for (place, found) in best.enumerated() {
-                ranked.append(
-                    Ranked(
-                        item: items[found.index], match: found.match,
-                        score: found.match.score + kindBonus(bucket.kind)
-                            + bucket.frecencyBonus,
-                        bucket: bucket, place: place))
+        return (items, offsets)
+    }
+
+    /// Whether each source handed over the very array it handed over before. An array that
+    /// shares its storage with one still held has the same items, since changing either copies
+    /// it first; a source that makes its items again hands over another array, even with the
+    /// same items, and they are all matched again.
+    nonisolated private static func isSame(
+        _ gathered: [[PaletteItem]], as previous: [[PaletteItem]]
+    ) -> Bool {
+        gathered.count == previous.count
+            && zip(gathered, previous).allSatisfy { new, old in
+                guard new.count == old.count else { return false }
+                return new.isEmpty
+                    || new.withUnsafeBufferPointer { new in
+                        old.withUnsafeBufferPointer { new.baseAddress == $0.baseAddress }
+                    }
             }
-        }
-        ranked.sort()
-        return ranked.prefix(limit).map { ranked in
-            Result(
-                item: ranked.item,
-                ranges: ranked.match.ranges.map {
-                    titleRange($0, in: ranked.item)
-                },
-                score: ranked.score)
+    }
+
+    /// Whether an item that matches `query` matched `previous`: from each offset items are
+    /// matched at, the two agree up to it and the folded rest of `query` starts with the folded
+    /// rest of `previous`, so the matcher's letters for `previous` come first in `query`'s.
+    nonisolated private static func query(
+        _ query: String, extends previous: String, at offsets: Set<Int>
+    ) -> Bool {
+        let (new, old) = (query.utf8, previous.utf8)
+        return offsets.allSatisfy { offset in
+            guard new.prefix(offset).elementsEqual(old.prefix(offset)) else { return false }
+            let rest = { (text: String.UTF8View) in
+                NameSortKey.fold(String(decoding: text.dropFirst(offset), as: UTF8.self))
+            }
+            return rest(new).utf8.starts(with: rest(old).utf8)
         }
     }
 

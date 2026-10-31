@@ -514,6 +514,23 @@ private func ranked(_ titles: [String]) async -> [Palette.Result] {
     #expect(table.rect(ofRow: row).height > PaletteCellView.rowHeight)
 }
 
+/// Rows of one kind show one image, made once, not one per row per key.
+@MainActor @Test func rowsOfOneKindShareTheirIcon() async throws {
+    let fixture = Fixture()
+    try await fixture.type("")
+
+    let newTab = try #require(fixture.cell(at: fixture.row(titled: WindowCommands.newTab.title)))
+    let openQuickly = try #require(
+        fixture.cell(at: fixture.row(titled: WindowCommands.showPalette.title)))
+    let downloads = try #require(fixture.cell(at: fixture.row(titled: "Downloads")))
+    let documents = try #require(fixture.cell(at: fixture.row(titled: "Documents")))
+
+    #expect(newTab.icon.image != nil)
+    #expect(newTab.icon.image === openQuickly.icon.image)
+    #expect(downloads.icon.image != nil)
+    #expect(downloads.icon.image === documents.icon.image)
+}
+
 /// Measuring a row takes its title and widths, not its icon.
 @MainActor @Test func measuringARowDoesNotLookUpItsIcon() async throws {
     let result = try #require(await ranked(["Downloads"]).first)

@@ -56,7 +56,18 @@ no recursive file search or Spotlight (that is M5b.3).
 - **Off the main actor.** Each key gathers every source's items on the main actor, from memory,
   and ranks them in a detached task. A source's items for an earlier query are dropped by
   generation. A new ranking cancels the one it replaces, which stops before its next bucket, and
-  only the latest ranking's results are kept.
+  only the latest ranking's results are kept. (Amended 2026-10-31: a ranking whose results are
+  kept also keeps, for the next one, its items without duplicates and which of them matched.
+  When every source hands over the very arrays it handed over for that ranking, as a source
+  that keeps its items until they change does, the next ranking reuses the items without
+  building the duplicate set again (12 ms for 50k folders, swiftc -O); a source that makes its
+  items again hands over a new array, and everything is matched again. When the query also
+  extends that ranking's, from each match offset its folded rest starting with the other's,
+  only the items that matched are scored: matching needs the query's letters in order, so no
+  other item can match. Each bucket's matches are kept in the order it scored them, so a
+  narrowed bucket holds the same matching items in the same order as the full one, and `best`
+  and the merge rank them as they would. A shorter query, a changed letter or a blank one
+  scores every item.)
 
 ## Alternatives considered
 

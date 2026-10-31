@@ -14,6 +14,15 @@ final class PaletteCellView: NSTableCellView {
     /// Whether the item can run; a command that is off can't.
     private(set) var isEnabled = true
     private var shown: Palette.Result?
+    /// What the title was last drawn from; the next restyle with the same skips building it.
+    private var styled: Style?
+
+    private struct Style: Equatable {
+        let title: String
+        let ranges: [Range<String.Index>]
+        let onAccent: Bool
+        let isEnabled: Bool
+    }
 
     static let identifier = NSUserInterfaceItemIdentifier("palette")
     /// The height of a row whose title fits on one line: a line of system text with room around
@@ -151,6 +160,11 @@ final class PaletteCellView: NSTableCellView {
     private func restyle() {
         guard let result = shown else { return }
         let onAccent = backgroundStyle == .emphasized
+        let style = Style(
+            title: result.item.title, ranges: result.ranges, onAccent: onAccent,
+            isEnabled: isEnabled)
+        guard style != styled else { return }
+        styled = style
         let selected = NSColor.alternateSelectedControlTextColor
         let primary: NSColor =
             onAccent
@@ -174,18 +188,19 @@ final class PaletteCellView: NSTableCellView {
         return style
     }()
 
+    private static let titleFont = NSFont.systemFont(ofSize: fontSize)
+    private static let boldTitleFont = NSFont.boldSystemFont(ofSize: fontSize)
+
     /// `result`'s title, its matched letters bold.
     private static func title(of result: Palette.Result, color: NSColor) -> NSAttributedString {
         let title = result.item.title
         let text = NSMutableAttributedString(
             string: title,
             attributes: [
-                .font: NSFont.systemFont(ofSize: fontSize), .foregroundColor: color,
-                .paragraphStyle: titleStyle,
+                .font: titleFont, .foregroundColor: color, .paragraphStyle: titleStyle,
             ])
-        let bold = NSFont.boldSystemFont(ofSize: fontSize)
         for range in result.ranges {
-            text.addAttribute(.font, value: bold, range: NSRange(range, in: title))
+            text.addAttribute(.font, value: boldTitleFont, range: NSRange(range, in: title))
         }
         return text
     }
@@ -200,18 +215,31 @@ final class PaletteCellView: NSTableCellView {
     }
 
     /// A folder's icon as Finder draws it; for a workspace, the window symbol the sidebar shows.
-    /// An entry shows its type's icon instead, as the list does.
+    /// An entry shows its type's icon instead, as the list does. Each is made once and shown by
+    /// every row of its kind.
     private static func icon(for kind: PaletteItem.Kind) -> NSImage {
-        let image: NSImage? =
-            switch kind {
-            case .folder: NSImage(named: NSImage.folderName)
-            case .workspace:
-                NSImage(systemSymbolName: "macwindow", accessibilityDescription: "Workspace")
-            case .command:
-                NSImage(systemSymbolName: "command", accessibilityDescription: "Command")
-            case .entry: preconditionFailure("an entry's item has no icon type")
-            }
-        guard let image else { preconditionFailure("the system has no image for a \(kind)") }
+        switch kind {
+        case .folder: folderIcon
+        case .workspace: workspaceIcon
+        case .command: commandIcon
+        case .entry: preconditionFailure("an entry's item has no icon type")
+        }
+    }
+
+    private static let folderIcon: NSImage = {
+        guard let image = NSImage(named: NSImage.folderName) else {
+            preconditionFailure("the system has no folder image")
+        }
+        return image
+    }()
+    private static let workspaceIcon = symbol("macwindow", description: "Workspace")
+    private static let commandIcon = symbol("command", description: "Command")
+
+    private static func symbol(_ name: String, description: String) -> NSImage {
+        guard let image = NSImage(systemSymbolName: name, accessibilityDescription: description)
+        else {
+            preconditionFailure("there is no system symbol \(name)")
+        }
         return image
     }
 }
