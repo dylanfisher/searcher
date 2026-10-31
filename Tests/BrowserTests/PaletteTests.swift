@@ -554,3 +554,54 @@ private func expectEachRankingAfterTheLastIsTheFullOne(
     let full = Palette.rank(gathered, for: "pro", limit: 10_000)
     #expect(ranked.results.map(\.item.id) == full.map(\.item.id))
 }
+
+/// Where `items` keeps its elements: the same for an array handed over again unchanged.
+private func storage(of items: [PaletteItem]) -> UnsafeRawPointer? {
+    items.withUnsafeBufferPointer { UnsafeRawPointer($0.baseAddress) }
+}
+
+/// What `source` hands over for `query`, synchronously.
+@MainActor
+private func gathered(from source: some PaletteSource, for query: String = "") -> [PaletteItem] {
+    var items: [PaletteItem]?
+    source.gather(query) { items = $0 }
+    guard let items else { preconditionFailure("a sync source handed over nothing") }
+    return items
+}
+
+/// The commands' items are made again only when the registry's commands or chords change, so
+/// the palette can keep its matches while the query grows (0085-palette-ranking.md).
+@MainActor @Test func theCommandSourceMakesItsItemsAgainOnlyWhenTheCommandsChange() throws {
+    var registry = CommandRegistry()
+    try registry.register(
+        Command(
+            id: CommandID("test.a"), title: "Alpha", chords: [KeyChord("a", modifiers: .command)]))
+    let source = CommandSource(registry: { registry }, run: { _ in })
+    let first = gathered(from: source)
+    #expect(storage(of: gathered(from: source, for: "al")) == storage(of: first))
+
+    // The same command with another chord, as the user's shortcuts give it.
+    registry = CommandRegistry()
+    try registry.register(
+        Command(
+            id: CommandID("test.a"), title: "Alpha", chords: [KeyChord("b", modifiers: .command)]))
+    let rebound = gathered(from: source)
+    #expect(rebound.map(\.chord) == [KeyChord("b", modifiers: .command)])
+
+    try registry.register(Command(id: CommandID("test.b"), title: "Beta", chords: []))
+    #expect(gathered(from: source).map(\.title) == ["Alpha", "Beta"])
+}
+
+/// The saved workspaces' items are made again only when one is saved, renamed, opened, closed
+/// or deleted.
+@MainActor @Test func theWorkspaceSourceMakesItsItemsAgainOnlyWhenTheWorkspacesChange() throws {
+    let fixture = try PaletteFixture()
+    let source = WorkspaceSource(list: fixture.list, open: { _ in })
+    let first = gathered(from: source)
+    #expect(first.map(\.title) == ["Project 1"])
+    #expect(storage(of: gathered(from: source, for: "pro")) == storage(of: first))
+
+    try fixture.list.rename(fixture.workspace, as: "Project 2")
+
+    #expect(gathered(from: source).map(\.title) == ["Project 2"])
+}
