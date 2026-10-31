@@ -211,11 +211,6 @@ public final class GatedLister: Lister, @unchecked Sendable {
     private nonisolated(nonsending) func wait(timeout: TimeInterval, until done: () -> Bool) async
         -> Bool
     {
-        let deadline = Date(timeIntervalSinceNow: timeout)
-        while !condition.withLock(done) {
-            if Date() >= deadline { return false }
-            try? await Task.sleep(for: .milliseconds(2))
-        }
-        return true
+        await poll(timeout: timeout) { condition.withLock(done) }
     }
 }

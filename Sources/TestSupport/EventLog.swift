@@ -35,17 +35,10 @@ public final class EventLog<Element: Sendable>: @unchecked Sendable {
     }
 
     /// Suspends until `done` returns true for the elements so far, and returns false if `timeout`
-    /// passes first. A blocking wait holds one of the cooperative pool's threads, and a loaded run
-    /// can start more such waits than the pool has threads, leaving the tasks that would satisfy
-    /// them nowhere to run.
+    /// passes first. It polls rather than blocks (see `poll`).
     public nonisolated(nonsending) func wait(
         timeout: TimeInterval = patience, until done: ([Element]) -> Bool
     ) async -> Bool {
-        let deadline = Date(timeIntervalSinceNow: timeout)
-        while !done(all) {
-            if Date() >= deadline { return false }
-            try? await Task.sleep(for: .milliseconds(2))
-        }
-        return true
+        await poll(timeout: timeout) { done(all) }
     }
 }

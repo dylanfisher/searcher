@@ -15,15 +15,10 @@ public func settle(
     fileID: String = #fileID, filePath: String = #filePath, line: Int = #line,
     column: Int = #column, until condition: @MainActor () -> Bool
 ) async {
-    let deadline = Date(timeIntervalSinceNow: patience)
-    while !condition() {
-        if Date() > deadline {
-            Issue.record(
-                "timed out waiting",
-                sourceLocation: SourceLocation(
-                    fileID: fileID, filePath: filePath, line: line, column: column))
-            return
-        }
-        try? await Task.sleep(for: .milliseconds(2))
+    if await !poll(until: { condition() }) {
+        Issue.record(
+            "timed out waiting",
+            sourceLocation: SourceLocation(
+                fileID: fileID, filePath: filePath, line: line, column: column))
     }
 }

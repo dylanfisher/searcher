@@ -90,12 +90,7 @@ public final class GatedThumbnailMaker: ThumbnailMaking, @unchecked Sendable {
     public nonisolated(nonsending) func waitForCalls(_ count: Int, timeout: TimeInterval = patience)
         async -> Bool
     {
-        let deadline = Date(timeIntervalSinceNow: timeout)
-        while lock.withLock({ startedCalls.count < count }) {
-            if Date() >= deadline { return false }
-            try? await Task.sleep(for: .milliseconds(2))
-        }
-        return true
+        await poll(timeout: timeout) { lock.withLock { startedCalls.count >= count } }
     }
 }
 

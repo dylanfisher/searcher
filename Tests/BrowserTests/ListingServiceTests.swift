@@ -78,13 +78,8 @@ private let holdOutcomes: [String: GatedLister.Outcome] = Dictionary(
 
 /// Returns once no load holds a slot; fails the test after `patience`.
 private func waitUntilNoLoadRuns(_ service: ListingService) async {
-    let deadline = Date(timeIntervalSinceNow: patience)
-    while await service.runningLoadCount() > 0 {
-        if Date() > deadline {
-            Issue.record("a load still holds a slot")
-            return
-        }
-        try? await Task.sleep(for: .milliseconds(2))
+    if await !poll(until: { await service.runningLoadCount() == 0 }) {
+        Issue.record("a load still holds a slot")
     }
 }
 
@@ -645,12 +640,7 @@ private func isFull(_ update: ListingUpdate) -> Bool {
 
 /// Blocks until `clock` has `count` sleeps waiting; false after `patience`.
 private func waitForSleeps(_ count: Int, on clock: ManualClock) async -> Bool {
-    let deadline = Date(timeIntervalSinceNow: patience)
-    while clock.waitingSleeps != count {
-        if Date() > deadline { return false }
-        try? await Task.sleep(for: .milliseconds(2))
-    }
-    return true
+    await poll { clock.waitingSleeps == count }
 }
 
 @Test func aLoadCancelledWhileQueuedStopsItsTimersAndSendsNothing() async {
@@ -879,11 +869,7 @@ private let musicShare = VolumeIdentity(
     clock.advance(by: LoadTimeouts.slow)
     // The local load waited 3 s too, so a slow update can come before its listing.
     #expect(await log.wait(for: 1))
-    let deadline = Date(timeIntervalSinceNow: patience)
-    while await !log.updates.contains(where: isFull), Date() < deadline {
-        try? await Task.sleep(for: .milliseconds(2))
-    }
-    #expect(await log.updates.contains(where: isFull))
+    #expect(await poll { await log.updates.contains(where: isFull) })
     #expect(await ignored.wait(for: stuck.count))
     #expect(await ignored.updates.allSatisfy(isSlow))
 }
@@ -1056,10 +1042,7 @@ private struct ProbeLister: Lister {
     _ = load(service, "/local", into: log)
     #expect(await log.wait(for: 2))
 
-    let deadline = Date(timeIntervalSinceNow: patience)
-    while await cache.folder(at: "/a/x", on: shareA) == nil, Date() < deadline {
-        try? await Task.sleep(for: .milliseconds(2))
-    }
+    #expect(await poll { await cache.folder(at: "/a/x", on: shareA) != nil })
     #expect(await cache.folder(at: "/a/x", on: shareA)?.entries == files("e", 0..<3))
     #expect(await cache.folder(at: "/local", on: disk) == nil)
 }

@@ -683,13 +683,9 @@ private final class HeldLinkChecks: @unchecked Sendable {
     /// Suspends until `count` checks have read, and their answers have reached the main actor.
     @MainActor
     func finish(_ count: Int) async {
-        let deadline = Date(timeIntervalSinceNow: patience)
-        while condition.withLock({ finished < count }) {
-            guard Date() < deadline else {
-                Issue.record("\(count) link checks didn't finish")
-                return
-            }
-            try? await Task.sleep(for: .milliseconds(2))
+        guard await poll(until: { condition.withLock { finished >= count } }) else {
+            Issue.record("\(count) link checks didn't finish")
+            return
         }
         await drainMainQueue()
         await Task.yield()

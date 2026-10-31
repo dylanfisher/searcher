@@ -240,9 +240,9 @@ private let share = VolumeIdentity(
     let first = preview(paths[0])
     #expect(await maker.waitForCalls(1))
     let second = preview(paths[1])
-    await bounded { service.calls.waitingCount(on: share) == 1 }
+    await waitFor { service.calls.waitingCount(on: share) == 1 }
     let third = preview(paths[2])
-    await bounded { service.calls.waitingCount(on: share) == 2 }
+    await waitFor { service.calls.waitingCount(on: share) == 2 }
 
     // The selection moved on twice: the waiting one goes, then the one being made.
     second.cancel()
@@ -282,7 +282,7 @@ private let share = VolumeIdentity(
     #expect(local === image)
     hung.cancel()
     // A request left running would never end, so the test stops here rather than wait on it.
-    await bounded { maker.stopped == ["/Volumes/share/a.jpg"] }
+    await waitFor { maker.stopped == ["/Volumes/share/a.jpg"] }
     try #require(maker.stopped == ["/Volumes/share/a.jpg"])
     await #expect(throws: CancellationError.self) { try await hung.value }
     #expect(service.calls.isIdle)
@@ -330,12 +330,12 @@ private let share = VolumeIdentity(
         try await service.thumbnail(at: "/p/row.jpg", entry: file("x.jpg"), side: 16, on: disk)
     }
     // The row waits before the preview asks.
-    await bounded { !service.calls.isIdle && service.calls.waitingCount(on: disk) == 1 }
+    await waitFor { !service.calls.isIdle && service.calls.waitingCount(on: disk) == 1 }
     let preview = Task {
         try await service.thumbnail(
             at: "/p/preview.jpg", entry: file("x.jpg"), side: 128, on: disk, forPreview: true)
     }
-    await bounded { service.calls.waitingCount(on: disk) == 2 }
+    await waitFor { service.calls.waitingCount(on: disk) == 2 }
 
     maker.answer(rows[0], with: nil)
 
@@ -361,7 +361,7 @@ private let share = VolumeIdentity(
     }
     #expect(await maker.waitForCalls(4))
     let hung = maker.paths
-    await bounded { clock.waitingSleeps == 4 }
+    await waitFor { clock.waitingSleeps == 4 }
 
     clock.advance(by: ThumbnailService.giveUp)
 
@@ -382,7 +382,7 @@ private let share = VolumeIdentity(
     #expect(try await requests[lastIndex].value === image)
     #expect(service.calls.isIdle)
     // The wait of the one that came in time was stopped.
-    await bounded { clock.waitingSleeps == 0 }
+    await waitFor { clock.waitingSleeps == 0 }
 }
 
 /// A preview on a share has `shareGiveUp`, not `giveUp`: a large file can take longer than
@@ -400,7 +400,7 @@ private let share = VolumeIdentity(
     }
     let first = preview()
     #expect(await maker.waitForCalls(1))
-    await bounded { clock.waitingSleeps == 1 }
+    await waitFor { clock.waitingSleeps == 1 }
 
     clock.advance(by: ThumbnailService.giveUp)
 
@@ -411,7 +411,7 @@ private let share = VolumeIdentity(
     #expect(try await first.value == nil)
     #expect(maker.stopped == [path])
     #expect(service.cached(at: path, entry: file("a.cr3"), side: 512) == nil)
-    await bounded { service.calls.isIdle }
+    await waitFor { service.calls.isIdle }
 
     let again = preview()
     #expect(await maker.waitForCalls(2))
@@ -457,7 +457,7 @@ private final class StuckThumbnailMaker: ThumbnailMaking, @unchecked Sendable {
             at: "/Volumes/share/a.jpg", entry: file("a.jpg"), side: 512, on: share,
             forPreview: true)
     }
-    await bounded { maker.entered == ["/Volumes/share/a.jpg"] }
+    await waitFor { maker.entered == ["/Volumes/share/a.jpg"] }
 
     hung.cancel()
 
@@ -467,11 +467,11 @@ private final class StuckThumbnailMaker: ThumbnailMaking, @unchecked Sendable {
             at: "/Volumes/share/b.jpg", entry: file("b.jpg"), side: 512, on: share,
             forPreview: true)
     }
-    await bounded { service.calls.waitingCount(on: share) == 1 }
+    await waitFor { service.calls.waitingCount(on: share) == 1 }
     next.cancel()
     await #expect(throws: CancellationError.self) { try await next.value }
     maker.release()
-    await bounded { service.calls.isIdle }
+    await waitFor { service.calls.isIdle }
 }
 
 /// A cancel that lands before Quick Look's call returns, and so before the making has a stop to
@@ -484,7 +484,7 @@ private final class StuckThumbnailMaker: ThumbnailMaking, @unchecked Sendable {
             at: "/Volumes/share/a.jpg", entry: file("a.jpg"), side: 512, on: share,
             forPreview: true)
     }
-    await bounded { maker.entered.count == 1 }
+    await waitFor { maker.entered.count == 1 }
     first.cancel()
     #expect(await bounded(cancellation(of: first)) == true)
     let second = Task {
@@ -492,18 +492,18 @@ private final class StuckThumbnailMaker: ThumbnailMaking, @unchecked Sendable {
             at: "/Volumes/share/b.jpg", entry: file("b.jpg"), side: 512, on: share,
             forPreview: true)
     }
-    await bounded { service.calls.waitingCount(on: share) == 1 }
+    await waitFor { service.calls.waitingCount(on: share) == 1 }
     #expect(maker.stopped.isEmpty)
 
     maker.release()
 
-    await bounded { maker.stopped == ["/Volumes/share/a.jpg"] }
-    await bounded { maker.entered == ["/Volumes/share/a.jpg", "/Volumes/share/b.jpg"] }
+    await waitFor { maker.stopped == ["/Volumes/share/a.jpg"] }
+    await waitFor { maker.entered == ["/Volumes/share/a.jpg", "/Volumes/share/b.jpg"] }
     second.cancel()
     #expect(await bounded(cancellation(of: second)) == true)
     maker.release()
-    await bounded { maker.stopped == ["/Volumes/share/a.jpg", "/Volumes/share/b.jpg"] }
-    await bounded { service.calls.isIdle }
+    await waitFor { maker.stopped == ["/Volumes/share/a.jpg", "/Volumes/share/b.jpg"] }
+    await waitFor { service.calls.isIdle }
 }
 
 /// A share's preview whose Quick Look call never returns is given up after `shareGiveUp`: the
@@ -518,8 +518,8 @@ private final class StuckThumbnailMaker: ThumbnailMaking, @unchecked Sendable {
         try await service.thumbnail(
             at: path, entry: file("a.cr3"), side: 512, on: share, forPreview: true)
     }
-    await bounded { maker.entered == [path] }
-    await bounded { clock.waitingSleeps == 1 }
+    await waitFor { maker.entered == [path] }
+    await waitFor { clock.waitingSleeps == 1 }
 
     clock.advance(by: ThumbnailService.shareGiveUp)
 
@@ -531,17 +531,17 @@ private final class StuckThumbnailMaker: ThumbnailMaking, @unchecked Sendable {
             at: "/Volumes/share/b.jpg", entry: file("b.jpg"), side: 512, on: share,
             forPreview: true)
     }
-    await bounded { service.calls.waitingCount(on: share) == 1 }
+    await waitFor { service.calls.waitingCount(on: share) == 1 }
     #expect(maker.entered == [path])
 
     maker.release()
 
-    await bounded { maker.stopped == [path] }
-    await bounded { maker.entered.count == 2 }
+    await waitFor { maker.stopped == [path] }
+    await waitFor { maker.entered.count == 2 }
     next.cancel()
     #expect(await bounded(cancellation(of: next)) == true)
     maker.release()
-    await bounded { service.calls.isIdle }
+    await waitFor { service.calls.isIdle }
 }
 
 /// A local call that never returns is given up after `giveUp`: the caller gets none and the
@@ -553,8 +553,8 @@ private final class StuckThumbnailMaker: ThumbnailMaking, @unchecked Sendable {
     let hung = Task {
         try await service.thumbnail(at: "/p/a.jpg", entry: file("a.jpg"), side: 16, on: disk)
     }
-    await bounded { maker.entered == ["/p/a.jpg"] }
-    await bounded { clock.waitingSleeps == 1 }
+    await waitFor { maker.entered == ["/p/a.jpg"] }
+    await waitFor { clock.waitingSleeps == 1 }
 
     clock.advance(by: ThumbnailService.giveUp)
 
@@ -565,8 +565,8 @@ private final class StuckThumbnailMaker: ThumbnailMaking, @unchecked Sendable {
 
     maker.release()
 
-    await bounded { maker.stopped == ["/p/a.jpg"] }
-    await bounded { service.calls.isIdle }
+    await waitFor { maker.stopped == ["/p/a.jpg"] }
+    await waitFor { service.calls.isIdle }
 }
 
 /// Whether `request` ends with no thumbnail, without throwing, as a task that can't hang, for
@@ -595,13 +595,10 @@ private func cancellation(of request: Task<CGImage?, any Error>) -> Task<Bool, N
 }
 
 /// Polls `condition` until it holds, fails the test after `patience`.
-private func bounded(_ condition: @Sendable () -> Bool) async {
-    let deadline = Date(timeIntervalSinceNow: patience)
-    while !condition() {
-        if Date() > deadline {
-            Issue.record("timed out waiting")
-            return
-        }
-        try? await Task.sleep(for: .milliseconds(2))
+private func waitFor(
+    sourceLocation: SourceLocation = #_sourceLocation, _ condition: @Sendable () -> Bool
+) async {
+    if await !poll(until: condition) {
+        Issue.record("timed out waiting", sourceLocation: sourceLocation)
     }
 }

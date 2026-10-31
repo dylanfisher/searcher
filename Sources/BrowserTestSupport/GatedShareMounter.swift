@@ -130,11 +130,6 @@ public final class GatedShareMounter: ShareMounter, @unchecked Sendable {
     public nonisolated(nonsending) func waitForStarts(
         _ count: Int, timeout: TimeInterval = patience
     ) async -> Bool {
-        let deadline = Date(timeIntervalSinceNow: timeout)
-        while lock.withLock({ startCalls.count < count }) {
-            if Date() >= deadline { return false }
-            try? await Task.sleep(for: .milliseconds(2))
-        }
-        return true
+        await poll(timeout: timeout) { lock.withLock { startCalls.count >= count } }
     }
 }
