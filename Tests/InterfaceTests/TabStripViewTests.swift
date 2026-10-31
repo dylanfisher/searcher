@@ -224,6 +224,21 @@ private let appearances: [NSAppearance.Name] = [.aqua, .darkAqua]
     #expect(closed == [0])
 }
 
+/// Showing the titles and the selection the strip already shows leaves its layout alone: the
+/// window shows them after every command (0139). A new title or selection still shows.
+@MainActor @Test func showingTheSameTabsAgainLaysNothingOut() {
+    let strip = strip(["a", "b"], selected: 0)
+    #expect(!strip.needsLayout)
+
+    strip.show(titles: ["a", "b"], selected: 0)
+    #expect(!strip.needsLayout)
+
+    strip.show(titles: ["a", "c"], selected: 0)
+    #expect(strip.titles == ["a", "c"])
+    strip.show(titles: ["a", "c"], selected: 1)
+    #expect(strip.selectedIndex == 1)
+}
+
 /// Closing a tab moves the others under the mouse without a mouseExited, so the strip reads the
 /// hover again once it lays them out: the close button doesn't stay on a tab the mouse left.
 @MainActor @Test func theHoverFollowsThePointerAfterTheTabsMove() throws {

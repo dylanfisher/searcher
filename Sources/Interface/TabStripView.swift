@@ -62,8 +62,10 @@ final class TabStripView: NSView {
             width: bounds.width - 2 * Self.margin, height: Self.trackHeight)
     }
 
-    /// Shows a tab per title with the one at `selected` selected.
+    /// Shows a tab per title with the one at `selected` selected. The window shows them after
+    /// every command, so titles and a selection already shown change nothing.
     func show(titles: [String], selected: Int) {
+        guard titles != self.titles || selected != selectedIndex else { return }
         while tabs.count > titles.count {
             tabs.removeLast().removeFromSuperview()
         }

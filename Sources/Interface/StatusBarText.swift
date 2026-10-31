@@ -8,13 +8,21 @@ enum StatusBarText {
     /// volume with `available` bytes free, nil while that isn't known. Numbers follow the
     /// system's locale, as Finder's do; the space is in decimal units with two decimals, as
     /// Finder writes it.
-    static func text(items: Int, selected: Int, available: Int64?) -> String {
+    @MainActor static func text(items: Int, selected: Int, available: Int64?) -> String {
         let count =
             selected > 0
             ? "\(selected.formatted()) of \(items.formatted()) selected"
             : "\(items.formatted()) \(items == 1 ? "item" : "items")"
         guard let available else { return count }
-        let space = ByteCountFormatter.string(fromByteCount: available, countStyle: .file)
+        let space = bytes.string(fromByteCount: available)
         return "\(count), \(space) available"
     }
+
+    /// The formatter `ByteCountFormatter.string(fromByteCount:countStyle:)` makes on each call,
+    /// made once.
+    @MainActor private static let bytes = {
+        let formatter = ByteCountFormatter()
+        formatter.countStyle = .file
+        return formatter
+    }()
 }

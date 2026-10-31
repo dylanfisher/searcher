@@ -216,6 +216,70 @@ private func receiver(of item: NSMenuItem, in window: NSWindow) throws -> NSResp
     #expect(fixture.lister.calls == calls)
 }
 
+/// A key that only moves the selection shows its own window's workspace once, and the other
+/// window's not at all: nothing that window shows changed (0057).
+@MainActor @Test func aKeyInOneWindowShowsOnlyItsOwnWorkspaceOnce() async throws {
+    let fixture = try await Fixture()
+    let other = try #require(fixture.windows.controllers.first)
+    let controller = try await fixture.open()
+    let pane = controller.workspace.selectedTab.focusedPane
+    let selection = pane.selection
+    let ownShows = controller.workspaceShowCount
+    let otherShows = other.workspaceShowCount
+
+    try fixture.press(
+        try keyEvent(functionKey(NSDownArrowFunctionKey), modifiers: arrowFlags), in: controller)
+
+    #expect(pane.selection != selection)
+    #expect(controller.workspaceShowCount == ownShows + 1)
+    #expect(other.workspaceShowCount == otherShows)
+}
+
+/// A command in one window that changes what another shows still shows it there: merging a
+/// window gives the other window's strip its tab, titled after its folder.
+@MainActor @Test func mergingAWindowShowsItsTabInTheOthersStrip() async throws {
+    let fixture = try await Fixture()
+    let target = try #require(fixture.windows.controllers.first)
+    let source = try await fixture.open()
+    let pane = source.workspace.selectedTab.focusedPane
+    pane.navigate(to: Location(path: "/root/docs"))
+    await settle { pane.state.isLoaded }
+    #expect(target.tabStrip.view.isHidden)
+    let shows = target.workspaceShowCount
+
+    try fixture.runFromFilterField(WindowCommands.mergeWindowIntoTab.id, in: source)
+
+    #expect(target.workspaceShowCount > shows)
+    #expect(!target.tabStrip.view.isHidden)
+    #expect(target.tabStrip.tabStripView.titles == ["root", "docs"])
+    #expect(target.tabStrip.tabStripView.selectedIndex == 1)
+    #expect(target.window?.title == "docs")
+}
+
+/// A background tab's title in another window's strip follows its pane while commands run in
+/// this window, which leave that window's workspace alone: the pane reports its own change.
+@MainActor @Test func aBackgroundTabsTitleFollowsItsPaneWhileAnotherWindowRunsCommands()
+    async throws
+{
+    let fixture = try await Fixture()
+    let other = try #require(fixture.windows.controllers.first)
+    try fixture.press(try keyEvent("t", modifiers: .command), in: other)
+    let background = other.workspace.tabs[0]
+    #expect(other.workspace.selectedTab !== background)
+    let controller = try await fixture.open()
+    let down = try keyEvent(functionKey(NSDownArrowFunctionKey), modifiers: arrowFlags)
+    let shows = other.workspaceShowCount
+
+    background.focusedPane.navigate(to: Location(path: "/root/docs"))
+    try fixture.press(down, in: controller)
+    await settle { other.tabStrip.tabStripView.titles == ["docs", "root"] }
+    try fixture.press(down, in: controller)
+
+    #expect(other.tabStrip.tabStripView.titles == ["docs", "root"])
+    #expect(other.tabStrip.tabStripView.selectedIndex == 1)
+    #expect(other.workspaceShowCount == shows)
+}
+
 @MainActor @Test func mergeWindowIntoTabIsOffWithOneWindow() async throws {
     let fixture = try await Fixture()
     let first = try #require(fixture.windows.controllers.first)

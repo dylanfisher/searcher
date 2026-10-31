@@ -129,3 +129,33 @@ on one that is there. A restored window keeps its saved frame, as before.
 The key `newWindowSize` this replaced is no longer read, and its size is not carried over. A
 value left under it is not removed either: before the first release, stored data keeps no
 compatibility code (AGENTS.md).
+
+## Amendment: other windows show only what a command changed (2026-10-31)
+
+The audit (Performance 1) found each command showing its own window's workspace twice, once
+from the list's pass and once from the window, and every other window's once: with held arrow
+keys in a four-pane window beside two others, that is four passes of sidebar, layout, focus
+marks, preview panel, tab strip, title, status and toolbar per repeat where one is needed.
+
+The list's pass after a command now skips the window that ran it, which shows its workspace
+once after the command, as before. Each other window shows its workspace again only when its
+`Structure` differs from what it last showed: its tab IDs, the selected tab's ID, the selected
+tab's panes (by ID and object), its layout and whether the sidebar shows
+(`BrowserWindowController.showWorkspaceIfChanged`). That is what a command in another window
+can change there: a merge appends tabs, and every other change to a window's tabs, panes or
+layout is made in that window, which shows it. The rest of what a window shows follows its own
+callbacks, not the list's pass: the sidebar's saved workspaces and their open marks
+(`WorkspaceList.observeSaved`), the focus marks (`onActiveChange`, key and main changes), the
+titles and the status (each pane's `onTitleChange` and `onStatusChange`), the toolbar and the
+status bar's visibility (`Settings.observe`), the operations panel (the queue's snapshots) and
+the edited dot (the save). A window whose structure moved without a pass, as a divider drag
+moves its layout, is shown once at the next command elsewhere, which costs only that pass.
+
+The list still schedules a save after every command. A command that changed a workspace has its
+`onChange` schedule one too, and the save compares each state with the last one written, so a
+command that changed nothing writes nothing (0080); the call keeps the session's order and
+closed windows saved without a list of which commands change them.
+
+Rejected: a version counter on `Workspace` and `WorkspaceList`, bumped by every change to the
+structure. It needs a bump at each mutation in Browser, where a missed one leaves a window
+showing a stale strip; comparing a snapshot of the structure finds every change, whoever made it.

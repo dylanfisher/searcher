@@ -4,7 +4,7 @@ import Testing
 @testable import Interface
 
 /// Finder's words: "N items", "1 item", "0 items", and the space after a comma once known.
-@Test func theTextCountsItemsAsFinderDoes() {
+@MainActor @Test func theTextCountsItemsAsFinderDoes() {
     #expect(StatusBarText.text(items: 0, selected: 0, available: nil) == "0 items")
     #expect(StatusBarText.text(items: 1, selected: 0, available: nil) == "1 item")
     #expect(StatusBarText.text(items: 6, selected: 0, available: nil) == "6 items")
@@ -20,7 +20,7 @@ import Testing
 }
 
 /// With a selection it says how many of how many, as Finder does.
-@Test func aSelectionSaysHowManyOfHowMany() {
+@MainActor @Test func aSelectionSaysHowManyOfHowMany() {
     #expect(StatusBarText.text(items: 6, selected: 1, available: nil) == "1 of 6 selected")
     #expect(
         StatusBarText.text(items: 6, selected: 2, available: 789_740_000_000)

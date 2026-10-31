@@ -110,6 +110,18 @@ public final class BrowserWindowController: NSWindowController, NSWindowDelegate
     private var hideStatusBar: @MainActor (Bool) -> Void = { _ in }
     /// The volume the status bar last gave the space of, so moving to another reads it again.
     private var statusVolume: VolumeIdentity?
+    /// How many times the window built the status bar's line, for tests.
+    private(set) var statusTextCount = 0
+    /// What the status bar's line was last built from, nil while the bar is empty, so a
+    /// command that changes none of it builds none.
+    private var statusCounts: StatusCounts?
+
+    /// The numbers `StatusBarText` writes the status bar's line from.
+    private struct StatusCounts: Equatable {
+        let items: Int
+        let selected: Int
+        let available: Int64?
+    }
     /// The favorites and the saved workspaces, left of the panes.
     let sidebar: WorkspaceSidebarViewController
     /// The sidebar's place in the window's split view, collapsed while it is hidden.
@@ -146,7 +158,8 @@ public final class BrowserWindowController: NSWindowController, NSWindowDelegate
     }
 
     /// Runs after each command, before the window shows its workspace, so the other windows can
-    /// show what it changed in theirs and in the list.
+    /// show what it changed in theirs and in the list. It leaves this window's workspace to the
+    /// window, which shows it once after the command.
     var onCommand: (@MainActor () -> Void)?
     /// Runs as the window closes.
     var onClose: (@MainActor (BrowserWindowController) -> Void)?
@@ -490,15 +503,21 @@ public final class BrowserWindowController: NSWindowController, NSWindowDelegate
         guard let pane = focusedPane.statusPane else { return }
         guard let listing = pane.state.listing else {
             if case .loading = pane.state { return }
+            statusCounts = nil
             statusBar.text = ""
             return
         }
         let countsSelection = pane === focusedPane.commandPane
         guard !countsSelection || !pane.selection.isProvisional else { return }
-        statusBar.text = StatusBarText.text(
+        let counts = StatusCounts(
             items: listing.count,
             selected: countsSelection ? pane.selection.rows(in: listing).count : 0,
             available: available(for: pane))
+        guard counts != statusCounts else { return }
+        statusCounts = counts
+        statusTextCount += 1
+        statusBar.text = StatusBarText.text(
+            items: counts.items, selected: counts.selected, available: counts.available)
     }
 
     /// The space free on `pane`'s volume as last read, or nil while unknown. A folder whose
@@ -824,13 +843,44 @@ public final class BrowserWindowController: NSWindowController, NSWindowDelegate
 
     // MARK: Showing the workspace
 
+    /// How many times the window showed its workspace, for tests.
+    private(set) var workspaceShowCount = 0
+    /// The workspace's tabs, the selected tab's panes and layout, and whether the sidebar shows,
+    /// as `showWorkspace` last showed them.
+    private var shownStructure: Structure?
+
+    /// What a command in another window can change of what this window shows: the tabs, which
+    /// a merge appends to, the selected tab's panes and layout, and the sidebar. The titles, the
+    /// status and the focus marks follow this window's own panes and key state, which call back
+    /// on each change.
+    private struct Structure: Equatable {
+        let tabs: [TabID]
+        let selectedTab: TabID
+        /// Safe to compare only because `tabViews` keeps these panes' view controllers, and so
+        /// the panes, until the next `showWorkspace`: a freed pane's identifier could be reused.
+        let panes: [PaneID: ObjectIdentifier]
+        let layout: Layout
+        let showsSidebar: Bool
+    }
+
+    private var structure: Structure {
+        let tab = workspace.selectedTab
+        return Structure(
+            tabs: workspace.tabs.map(\.id), selectedTab: tab.id,
+            panes: tab.panes.mapValues(ObjectIdentifier.init), layout: tab.layout,
+            showsSidebar: workspace.showsSidebar)
+    }
+
     /// Shows the workspace as it is now: drops the views of closed tabs and panes, makes views
     /// for new ones, puts the selected tab's layout view in the window, marks its focused pane,
     /// moves the first responder into that pane, and shows the titles. Cheap when nothing
-    /// changed, since it runs after every command. Tabs moved in from another window get their
-    /// views here too, selected or not, while that window can still hand its views over.
+    /// changed, since it runs after every command in this window. Tabs moved in from another
+    /// window get their views here too, selected or not, while that window can still hand its
+    /// views over.
     func showWorkspace() {
         guard !isClosed, !workspace.isClosed else { return }
+        workspaceShowCount += 1
+        shownStructure = structure
         showSidebar()
         let open = Set(workspace.tabs.map(\.id))
         for (id, views) in tabViews where !open.contains(id) {
@@ -876,6 +926,14 @@ public final class BrowserWindowController: NSWindowController, NSWindowDelegate
         markFocusedPane(in: views, of: tab)
         updatePreviewPanel()
         showTitles()
+    }
+
+    /// Shows the workspace after a command in another window, if the command changed its tabs,
+    /// the selected tab's panes or layout, or the sidebar, as a merge into it does. A command
+    /// that changed none of them, such as an arrow key, leaves this window as it is.
+    func showWorkspaceIfChanged() {
+        guard !isClosed, !workspace.isClosed, shownStructure != structure else { return }
+        showWorkspace()
     }
 
     private func makeViews(for tab: Tab) -> TabViews {
@@ -979,7 +1037,8 @@ public final class BrowserWindowController: NSWindowController, NSWindowDelegate
     private func showTitles() {
         guard !isClosed, !workspace.isClosed else { return }
         tabStrip.update()
-        tabStripHeight.constant = tabStrip.view.isHidden ? 0 : TabStripView.height
+        let stripHeight = tabStrip.view.isHidden ? 0 : TabStripView.height
+        if tabStripHeight.constant != stripHeight { tabStripHeight.constant = stripHeight }
         showTopBars()
         let tab = workspace.selectedTab
         let title = tab.focusedPane.titleLocation.name

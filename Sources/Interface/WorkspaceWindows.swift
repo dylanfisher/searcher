@@ -5,9 +5,10 @@ import os
 
 /// The app's browser windows: one `BrowserWindowController` per workspace in `list`. After each
 /// command in any window it shows the list as it is: a window for each new workspace, every
-/// window's workspace again, and no window for a workspace that left the list. A pane or tab
-/// that moves between windows takes its view controllers with it, so it keeps its table, scroll
-/// position and folder monitor (docs/decisions/0057-windows-and-tear-out.md). Every window runs
+/// other window's workspace again where the command changed it, and no window for a workspace
+/// that left the list. A pane or tab that moves between windows takes its view controllers with
+/// it, so it keeps its table, scroll position and folder monitor
+/// (docs/decisions/0057-windows-and-tear-out.md). Every window runs
 /// its file commands through one `FileOperationQueue`. Each operation is listed in the
 /// operations panel of the window that queued it, and its questions show as sheets there; when
 /// that window closes, the operation keeps running and the most recently active window takes
@@ -962,10 +963,12 @@ public final class WorkspaceWindows {
             buttons: ["OK"])
     }
 
-    /// Shows the list after a command: opens a window for each new workspace, shows every open
-    /// one again, which takes in tabs merged into it, then closes the windows whose workspace
-    /// left the list. Merged tabs take their views before their old window closes.
-    private func showList() {
+    /// Shows the list after a command in `source`'s window, or after the app opened a window:
+    /// opens a window for each new workspace, shows every other open one again where its tabs,
+    /// panes or sidebar changed, which takes in tabs merged into it, then closes the windows
+    /// whose workspace left the list. Merged tabs take their views before their old window
+    /// closes. `source` shows its own workspace once the command is done.
+    private func showList(after source: BrowserWindowController? = nil) {
         let open = Set(list.workspaces.map(ObjectIdentifier.init))
         let shown = Set(controllers.map { ObjectIdentifier($0.workspace) })
         // Oldest first, so a window opened by a command sits over the one it was opened from.
@@ -973,8 +976,9 @@ public final class WorkspaceWindows {
         where !shown.contains(ObjectIdentifier(workspace)) {
             makeController(for: workspace)
         }
-        for controller in controllers where open.contains(ObjectIdentifier(controller.workspace)) {
-            controller.showWorkspace()
+        for controller in controllers
+        where controller !== source && open.contains(ObjectIdentifier(controller.workspace)) {
+            controller.showWorkspaceIfChanged()
         }
         for controller in controllers where !open.contains(ObjectIdentifier(controller.workspace)) {
             controller.closeWindow()
@@ -999,7 +1003,9 @@ public final class WorkspaceWindows {
             openWith: openWith, commandRuns: commandRuns, folderVisits: folderVisits,
             takePaneController: { [weak self] id, pane in self?.takePaneController(id, of: pane) },
             openSavedWorkspace: { [weak self] id in self?.open(savedWorkspace: id) })
-        controller.onCommand = { [weak self] in self?.showList() }
+        controller.onCommand = { [weak self, weak controller] in
+            self?.showList(after: controller)
+        }
         workspace.restoreTab = { [weak self] tab in
             guard let self else { preconditionFailure("the windows are gone") }
             return restoredTab(tab)
