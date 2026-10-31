@@ -390,6 +390,30 @@ private final class SavingFixture {
     #expect(unsaved.isEmpty, "\(unsaved)")
 }
 
+/// Merging a window into another saves the other window with its new tab and the session
+/// without the merged window, though the other window ran no command.
+@MainActor @Test func mergingAWindowSavesTheOtherWindowAndTheSession() async throws {
+    let fixture = try SavingFixture()
+    let target = fixture.windows.open(at: Location(path: "/root"))
+    _ = await loadedPane(of: target)
+    let source = fixture.windows.open(at: Location(path: "/root"))
+    _ = await loadedPane(of: source)
+    await fixture.waitForSaveWait()
+    fixture.clock.advance(by: fixture.windows.saveDelay)
+    await fixture.windows.finishSaving()
+    #expect(!(await fixture.handed()).isEmpty)
+
+    source.focusedTable.run(WindowCommands.mergeWindowIntoTab.id)
+    await fixture.waitForSaveWait()
+    fixture.clock.advance(by: fixture.windows.saveDelay)
+    await fixture.windows.finishSaving()
+
+    let files = Set(await fixture.handed())
+    #expect(files.contains("workspaces/\(target.workspace.id.uuidString).json"), "\(files)")
+    #expect(files.contains("session.json"), "\(files)")
+    #expect(target.workspace.tabs.count == 2)
+}
+
 @MainActor @Test func restoringThenQuittingWritesNothing() async throws {
     let folder = try TemporaryFolder("WorkspaceWindowsRestoreTests")
     let saving = makeWindows(store: diskStore(folder))

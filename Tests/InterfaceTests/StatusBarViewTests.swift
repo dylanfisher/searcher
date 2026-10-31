@@ -121,6 +121,32 @@ private func menuItem(_ id: CommandID, in menu: NSMenu) -> NSMenuItem? {
 
 private let available = ", 789.74 GB available"
 
+/// A key that leaves the counts and the space as they were builds no new line; one that
+/// changes the number selected does (0131).
+@MainActor @Test func theBarBuildsItsLineOnlyWhenItsCountsChange() async throws {
+    let fixture = try await Fixture()
+    let pane = fixture.tab.focusedPane
+    await fixture.waitForText("4 items" + available)
+    pane.select(Selection([ExactName("a.txt")], cursor: ExactName("a.txt")))
+    #expect(fixture.text == "1 of 4 selected" + available)
+    let builds = fixture.controller.statusTextCount
+    let selection = pane.selection
+
+    try fixture.keyTable.keyDown(
+        with: try keyEvent(functionKey(NSDownArrowFunctionKey), modifiers: arrowFlags))
+
+    #expect(pane.selection != selection)
+    #expect(fixture.text == "1 of 4 selected" + available)
+    #expect(fixture.controller.statusTextCount == builds)
+
+    try fixture.keyTable.keyDown(
+        with: try keyEvent(
+            functionKey(NSUpArrowFunctionKey), modifiers: arrowFlags.union(.shift)))
+
+    #expect(fixture.text == "2 of 4 selected" + available)
+    #expect(fixture.controller.statusTextCount == builds + 1)
+}
+
 /// The bar counts the rows the list shows, hidden files only while they show, and the
 /// selection, as Finder's status bar does.
 @MainActor @Test func theBarCountsTheRowsAndTheSelectionTheListShows() async throws {
