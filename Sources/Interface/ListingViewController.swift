@@ -36,6 +36,8 @@ public final class ListingViewController: NSViewController, NSTableViewDataSourc
     static let folderChevronIdentifier = NSUserInterfaceItemIdentifier("folderChevron")
     /// The opacity of a cut entry's cells.
     static let cutAlpha: CGFloat = 0.5
+    /// Reads the color labels' names, by label, as a row's label reads them. Tests replace it.
+    static var readFileLabels: @MainActor () -> [String] = { NSWorkspace.shared.fileLabels }
 
     let tableView: ListingTableView
     /// Fills the Quick Look panel while this list controls it.
@@ -1037,13 +1039,34 @@ public final class ListingViewController: NSViewController, NSTableViewDataSourc
         }
         parts.append("modified \(text(.dateModified))")
         if !entry.tagLabels.isEmpty {
-            let colors = entry.tagLabels.map { NSWorkspace.shared.fileLabels[$0] }
+            let names = Self.fileLabels()
+            let colors = entry.tagLabels.map { names[$0] }
             parts.append("tags " + colors.joined(separator: ", "))
         }
         if entry.isDataless {
             parts.append(Self.notDownloadedLabel)
         }
         rowView.setAccessibilityLabel(parts.joined(separator: ", "))
+    }
+
+    /// The names `readFileLabels` read, kept: a read takes about 3 µs, and a tagged row's label
+    /// is built at every refresh. Nil until the first read and once the names change.
+    private static var keptFileLabels: [String]?
+    private static var fileLabelsObserver: (any NSObjectProtocol)?
+
+    /// The color labels' names, read once until they change.
+    private static func fileLabels() -> [String] {
+        if let keptFileLabels { return keptFileLabels }
+        if fileLabelsObserver == nil {
+            fileLabelsObserver = NSWorkspace.shared.notificationCenter.addObserver(
+                forName: NSWorkspace.didChangeFileLabelsNotification, object: nil, queue: .main
+            ) { _ in
+                MainActor.assumeIsolated { keptFileLabels = nil }
+            }
+        }
+        let names = readFileLabels()
+        keptFileLabels = names
+        return names
     }
 
     /// Whether `row` is a folder showing a size its walk found.

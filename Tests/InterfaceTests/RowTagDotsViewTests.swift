@@ -45,6 +45,34 @@ func aTaggedRowShowsItsTagColorsAfterItsNameAndAnUntaggedRowNone(_ viewMode: Vie
     #expect(rowView.accessibilityLabel()?.contains("tags Orange, Red") == true)
 }
 
+/// The row's label names the colors as the system names them, read once rather than for each
+/// tag of each row at every refresh, and read again once the names change.
+@MainActor @Test func aRowsLabelNamesTheColorsAsTheSystemDoesAfterTheyChange() async throws {
+    let window = try await TaggingWindow([("a.txt", ["Orange\n7"])], viewMode: .list)
+    let list = try window.list
+    func label() throws -> String? {
+        try #require(
+            list.tableView.rowView(atRow: try window.row(of: "a.txt"), makeIfNecessary: false)
+        )
+        .accessibilityLabel()
+    }
+    #expect(try label()?.hasSuffix("tags \(NSWorkspace.shared.fileLabels[7])") == true)
+    let system = ListingViewController.readFileLabels
+    defer {
+        ListingViewController.readFileLabels = system
+        NSWorkspace.shared.notificationCenter.post(
+            name: NSWorkspace.didChangeFileLabelsNotification, object: nil)
+    }
+
+    ListingViewController.readFileLabels = { (0...7).map { "Label \($0)" } }
+    NSWorkspace.shared.notificationCenter.post(
+        name: NSWorkspace.didChangeFileLabelsNotification, object: nil)
+    list.tableView.reloadData()
+    list.tableView.layoutSubtreeIfNeeded()
+
+    #expect(try label()?.hasSuffix("tags Label 7") == true)
+}
+
 /// A name too long for its cell truncates before the dots, which keep their place: in a column
 /// left of where a folder's chevron goes, as Finder lines them up; in a list at the cell's end.
 @MainActor @Test(arguments: [ViewMode.list, .column])
