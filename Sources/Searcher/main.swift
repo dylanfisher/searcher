@@ -17,7 +17,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     /// makes its own over a suite of its own, with no config file. Launch connects the config
     /// file.
     private lazy var settings = Settings(
-        defaults: .standard, log: { Logger(category: "settings").error("\($0)") })
+        defaults: .standard, log: { Logger(category: .settings).error("\($0)") })
     /// The browser windows, made on first use so a bench launch, which opens its own window,
     /// never makes them. They share the service's mount table, the app's one.
     private lazy var windows: WorkspaceWindows = {
@@ -70,7 +70,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             } catch {
                 preconditionFailure("\(error)")
             }
-            let logger = Logger(category: "cache")
+            let logger = Logger(category: .cache)
             // One store, so a share's sizes are kept in its volume file beside its listings.
             let store = ListingCacheStore(
                 roots: roots, log: { logger.error("\($0)") })
@@ -85,8 +85,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
                 cache: cache, thumbnails: ThumbnailService(), recentListings: RecentListings(),
                 mounts: mounts, shares: ServerShares(),
                 shareMounts: ShareMounts(mounter: NetFSShareMounter(), table: mounts))
-            let sizeLogger = Logger(category: "sizes")
-            let dropLogger = Logger(category: "folderSizes")
+            let sizeLogger = Logger(category: .sizes)
+            let dropLogger = Logger(category: .folderSizes)
             folderSizes = FolderSizeService(
                 cache: FolderSizeCache(
                     store: store, debugLog: { dropLogger.debug("\($0)") }),
@@ -125,7 +125,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             // First: it takes a few small writes, and losing it loses the windows. Before the
             // restore runs it writes nothing, so the session on disk stays for the next launch.
             if windows.awaitsRestore {
-                Logger(category: "workspaces").notice(
+                Logger(category: .workspaces).notice(
                     "quitting before the last session was restored; it stays as saved")
             }
             // A setting changed just now may still be on its way to the config file, or waiting
@@ -137,21 +137,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
                 await settings.flushConfig(by: deadline, clock: .continuous)
             }
             if !(await windows.saveBeforeQuit(by: deadline)) {
-                Logger(category: "workspaces").fault(
+                Logger(category: .workspaces).fault(
                     "the windows weren't saved in \(limit, privacy: .public); quitting anyway")
             }
             if !(await windows.cancelOperationsBeforeQuit(by: deadline)) {
-                Logger(category: "operations").fault(
+                Logger(category: .fileOperations).fault(
                     "file operations didn't stop in \(limit, privacy: .public); quitting anyway")
             }
             if !(await cache.flush(by: deadline, clock: .continuous)) {
-                Logger(category: "cache").fault(
+                Logger(category: .cache).fault(
                     "the listing cache didn't finish writing in \(limit, privacy: .public); quitting without it"
                 )
             }
             if !(await configFlushed.value) {
                 let keys = settings.unwrittenConfigKeys.joined(separator: ", ")
-                Logger(category: "config").fault(
+                Logger(category: .config).fault(
                     "the config file wasn't written in \(limit, privacy: .public); quitting without \(keys, privacy: .public)"
                 )
             }
@@ -183,7 +183,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     /// selected in its folder (docs/decisions/0137-default-file-viewer.md).
     func application(_ application: NSApplication, open urls: [URL]) {
         guard bench == nil else {
-            Logger(category: "reveal").error("a bench launch was asked to open files")
+            Logger(category: .reveal).error("a bench launch was asked to open files")
             return
         }
         windows.reveal(urls)
@@ -205,7 +205,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             preconditionFailure("a launch that isn't a bench has no workspace store")
         }
         windows.follow(storeProblems: storeProblems)
-        let configLogger = Logger(category: "config")
+        let configLogger = Logger(category: .config)
         let settings = settings
         Task {
             // The config file's settings first, so the windows open with them. The store reads
@@ -307,7 +307,7 @@ let bench = UIBenchOptions(
 
 // Started before anything else runs on the main thread, and kept until the process exits.
 let stallWatchdog = StallLogging.start(
-    arguments: CommandLine.arguments, logger: Logger(category: "stall")
+    arguments: CommandLine.arguments, logger: Logger(category: .stall)
 ) { stall in bench?.record(stall) }
 bench?.watchdog = stallWatchdog
 

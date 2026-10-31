@@ -33,7 +33,7 @@ public final class FreeSpace {
     /// Volumes `refresh` asked for while a read was in flight, read again once it returns.
     private var readAgain: Set<VolumeIdentity> = []
     private var observers: [Observer] = []
-    private let logger = Logger(category: "free-space")
+    private let logger = Logger(category: .freeSpace)
 
     private struct Observer {
         weak var owner: AnyObject?

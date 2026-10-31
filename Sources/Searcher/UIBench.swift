@@ -50,7 +50,7 @@ final class UIBench {
     let options: UIBenchOptions
     /// When the process started, on `FrameCommitTimer`'s clock.
     let processStart = UIBench.processStartTime()
-    let signposter = OSSignposter(logger: Logger(category: "bench"))
+    let signposter = OSSignposter(logger: Logger(category: .bench))
     let launchInterval: OSSignpostIntervalState
     /// Keeps App Nap and timer coalescing off while the bench runs.
     private let activity: NSObjectProtocol
@@ -147,7 +147,7 @@ final class UIBench {
             fileOperations = makeQueue()
         }
         let settings = Settings(
-            defaults: defaults, log: { Logger(category: "settings").error("\($0)") })
+            defaults: defaults, log: { Logger(category: .settings).error("\($0)") })
         if options.scenario == .restoredSession {
             return try await restoreSession(
                 in: root, settings: settings, systemActions: systemActions)

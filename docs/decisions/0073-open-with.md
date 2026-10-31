@@ -22,7 +22,7 @@ menus reach the cache, or what Other… shows.
 - **One build per type, kept for the life of the app.** `OpenWith` runs each type's lookup once
   on a global queue, reads each app's bundle ID and display name there, and keeps the result.
   Callers waiting on the same type share one build. The first build of each type is logged
-  under the `openWith` category with its time in ms, for B10.
+  under the `open-with` category with its time in ms, for B10.
 - **Order.** Each type's list puts the default app's copy first, then Launch Services' order,
   keeping the first copy per bundle ID. For several types the menu lists the apps in every
   type's list. The default app leads, marked "(default)" as Finder marks it, only when every type

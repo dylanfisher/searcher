@@ -199,7 +199,7 @@ public final class PaneViewController: NSViewController {
         } catch {
             preconditionFailure("the app's commands clash: \(error)")
         }
-        let logger = Logger(category: "keys")
+        let logger = Logger(category: .keys)
         for dropped in bindings.dropped {
             logger.error("\(dropped.description, privacy: .public)")
         }
@@ -223,7 +223,7 @@ public final class PaneViewController: NSViewController {
     /// Counts monitor starts, so a monitor that finishes starting after a newer one was asked for
     /// is stopped instead of kept.
     private var monitorRequest = 0
-    private let logger = Logger(category: "pane")
+    private let logger = Logger(category: .pane)
     /// The Go to folder sheet while it is up.
     private var goToFolderSheet: GoToFolderSheet?
 

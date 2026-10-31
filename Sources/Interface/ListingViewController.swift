@@ -591,7 +591,7 @@ public final class ListingViewController: NSViewController, NSTableViewDataSourc
                         name: name, reason: Self.noShareToConnectAsReason(serverName)))
             case .notInTable(let mountPoint):
                 // The row shows mounted with the table's next read; nothing went into it.
-                Logger(category: "mounts").notice(
+                Logger(category: .mounts).notice(
                     "\(name, privacy: .private) mounted at \(mountPoint, privacy: .private), which the mount table's read after it didn't hold"
                 )
             }

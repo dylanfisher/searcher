@@ -84,7 +84,7 @@ final class SidebarIcons {
     /// Where a file the bundle lacks, or one that doesn't decode, is reported; its row keeps the
     /// stand-in symbol. Tests read it.
     var logFault: (String) -> Void = { message in
-        Logger(category: "sidebar").fault("\(message, privacy: .public)")
+        Logger(category: .sidebar).fault("\(message, privacy: .public)")
     }
 
     /// `read` gives the bytes of the icon files named; tests replace it.

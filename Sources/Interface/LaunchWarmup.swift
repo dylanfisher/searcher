@@ -95,7 +95,7 @@ public final class LaunchWarmup {
                 }
             }
         }.value
-        Logger(category: "warmup").notice(
+        Logger(category: .warmup).notice(
             "launch warm-up: \(Int((elapsed / .milliseconds(1)).rounded()), privacy: .public) ms off the main thread"
         )
     }
