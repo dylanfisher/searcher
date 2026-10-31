@@ -34,7 +34,7 @@ public enum FinderTags {
     /// The color label number of `entry`, 1 to 7, or 0 for a tag without a color.
     public static func label(of entry: String) -> Int {
         let parts = entry.split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false)
-        guard parts.count == 2, let label = Int(parts[1]), (0...7).contains(label) else {
+        guard parts.count == 2, let label = Int(parts[1]), TagLabels.colors.contains(label) else {
             return 0
         }
         return label

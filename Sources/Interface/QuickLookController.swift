@@ -78,7 +78,7 @@ final class QuickLookController: NSObject, @preconcurrency QLPreviewPanelDataSou
     private var panel: (any PreviewPanel)?
     private var items = noItems
     private static let noItems = Items(
-        location: Location(path: "/"), listing: nil, rows: [], mountPoints: [:])
+        location: .root, listing: nil, rows: [], mountPoints: [:])
     /// The item the panel was last told to show.
     private var shownIndex: Int?
 

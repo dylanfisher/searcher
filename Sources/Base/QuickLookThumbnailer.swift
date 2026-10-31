@@ -37,8 +37,7 @@ public struct QuickLookThumbnailer: ThumbnailMaking {
             // network, which rows never do (0102-thumbnails.md). Callers that know the mount
             // table skip mount points before asking, so this stat doesn't reach a share.
             var parent = stat()
-            let parentPath = (path as NSString).deletingLastPathComponent
-            guard lstat(parentPath, &parent) == 0, parent.st_dev == info.st_dev else {
+            guard lstat(parentPath(of: path), &parent) == 0, parent.st_dev == info.st_dev else {
                 done(nil)
                 return {}
             }

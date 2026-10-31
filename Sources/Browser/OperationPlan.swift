@@ -308,7 +308,7 @@ public struct OperationPlan: Equatable, Sendable {
             let names = pathComponents(spelled)
             let otherNames = pathComponents(otherSpelled)
             let differing = zip(names, otherNames).prefix { $0 == $1 }.count
-            var folder = join("/", names.prefix(differing).joined(separator: "/"))
+            var folder = absolutePath(from: names.prefix(differing))
             do throws(ListingError) {
                 var found: VolumeIdentity
                 while true {
@@ -535,12 +535,9 @@ public struct OperationPlan: Equatable, Sendable {
             throw FileOperationError(errno: errno, path: path)
         }
         let kind = info.st_mode & S_IFMT
-        let modified = info.st_mtimespec
         return ConflictRequest.Item(
             path: path, isFolder: kind == S_IFDIR, bytes: kind == S_IFREG ? info.st_size : nil,
-            modified: Date(
-                timeIntervalSince1970: TimeInterval(modified.tv_sec) + TimeInterval(
-                    modified.tv_nsec) / 1_000_000_000))
+            modified: Date(info.st_mtimespec))
     }
 
     /// An identifier for one operation, or nil when nothing is at the path. On a volume with
@@ -689,7 +686,7 @@ public struct OperationPlan: Equatable, Sendable {
                 throw FileOperationError(errno: errno, path: path)
             }
             above.insert(Identity(device: info.st_dev, inode: info.st_ino))
-            if path == "/" { break }
+            if path == rootPath { break }
             path = parentPath(of: path)
         }
         return sources.first { source in

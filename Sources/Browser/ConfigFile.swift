@@ -454,12 +454,6 @@ public enum ConfigFile {
         return String(decoding: data, as: UTF8.self)
     }
 
-    /// Whether `number` is a Boolean. JSON's `true` reads as an NSNumber, as numbers do; only
-    /// CFBoolean is one.
-    private static func isBoolean(_ number: NSNumber) -> Bool {
-        CFGetTypeID(number) == CFBooleanGetTypeID()
-    }
-
     /// `Settings.preferences` by their names in the file.
     private static let preferencesByName = Dictionary(
         uniqueKeysWithValues: Settings.preferences.map { ($0.name, $0) })

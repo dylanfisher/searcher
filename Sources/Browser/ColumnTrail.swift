@@ -299,8 +299,7 @@ public final class ColumnTrail {
             volumeRoot = isInVolumes && !hidden ? 2 : 0
         }
         let homeRoot = home.flatMap(depth) ?? 0
-        return Location(
-            path: "/" + components.prefix(max(volumeRoot, homeRoot)).joined(separator: "/"))
+        return Location(path: absolutePath(from: components.prefix(max(volumeRoot, homeRoot))))
     }
 
     /// The server whose share `root`, a trail's root, is mounted at, by the app's mount table:

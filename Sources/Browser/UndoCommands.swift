@@ -43,21 +43,24 @@ public enum UndoCommands: CommandSet {
     /// "Move 3 Items", "Rename", "Move to Trash", "Copy", or "Replace" for a copy that replaced
     /// an item, "Duplicate", "New Folder", "Add Tag “Red”" or "Remove Tag “Red”", and
     /// "Delete" for an operation that deleted an item.
+    /// The name of an operation that deleted an item. No command has it as its title.
+    private static let deleteName = "Delete"
+
     static func name(of operation: FileOperation, record: OperationRecord) -> String {
         let deletes = record.changes.contains { change in
             if case .deleted = change { true } else { false }
         }
-        if deletes { return "Delete" }
+        if deletes { return deleteName }
         switch operation {
         case .move: return moveName(record)
-        case .rename: return "Rename"
+        case .rename: return FileCommands.rename.title
         case .trash: return FileCommands.moveToTrash.title
         case .copy:
             let replaces = record.changes.contains { change in
                 if case .replaced = change { true } else { false }
             }
             return replaces ? "Replace" : "Copy"
-        case .deleteImmediately: return "Delete"
+        case .deleteImmediately: return deleteName
         case .newFolder: return FileCommands.newFolder.title
         case .duplicate: return FileCommands.duplicate.title
         case .toggleTag(let tag, _): return tagName(tag, record: record)

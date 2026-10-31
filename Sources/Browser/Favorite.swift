@@ -15,7 +15,7 @@ public struct Favorite: Hashable, Sendable {
     ///
     /// - Precondition: `path` is absolute.
     public init(path: String, bookmark: Data? = nil) {
-        precondition(path.hasPrefix("/"), "a favorite's path \(path) isn't absolute")
+        precondition(isAbsolutePath(path), "a favorite's path \(path) isn't absolute")
         self.path = path
         self.bookmark = bookmark
     }
@@ -56,7 +56,7 @@ public struct Favorite: Hashable, Sendable {
     init?(stored: Any) {
         guard let dictionary = stored as? [String: Any],
             Set(dictionary.keys).isSubset(of: [Self.pathKey, Self.bookmarkKey]),
-            let path = dictionary[Self.pathKey] as? String, path.hasPrefix("/")
+            let path = dictionary[Self.pathKey] as? String, isAbsolutePath(path)
         else { return nil }
         let bookmark = dictionary[Self.bookmarkKey]
         guard bookmark == nil || bookmark is Data else { return nil }

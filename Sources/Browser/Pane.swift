@@ -1598,7 +1598,8 @@ public final class Pane {
     var forgettableMissingFolder: String? {
         guard let path = state.missingFolder else { return nil }
         let onUnmountedVolume =
-            path.hasPrefix(Server.sharesFolder.folderPath + "/") && volumeName == rootVolumeName
+            path.hasPrefix(folderPrefix(Server.sharesFolder.folderPath))
+            && volumeName == rootVolumeName
         return onUnmountedVolume ? nil : path
     }
 

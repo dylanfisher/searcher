@@ -1,3 +1,4 @@
+import Base
 import Foundation
 import ObjectiveC
 import Testing
@@ -7,7 +8,7 @@ import Testing
 /// is removed when the returned object is released, so a suite in the shared temporary directory
 /// leaves nothing behind; one in a `TemporaryFolder` goes with the folder either way.
 public func temporarySuite(in directory: String) -> UserDefaults {
-    let name = (directory as NSString).appendingPathComponent("preferences-\(UUID().uuidString)")
+    let name = join(directory, "preferences-\(UUID().uuidString)")
     guard let defaults = UserDefaults(suiteName: name) else {
         preconditionFailure("UserDefaults refused the suite \(name)")
     }
@@ -29,8 +30,7 @@ private final class SuiteRemover {
     deinit {
         // A suite in a `TemporaryFolder` that was released first has nothing left to remove, and
         // opening it would make cfprefsd create the folder again, empty.
-        let parent = (name as NSString).deletingLastPathComponent
-        guard FileManager.default.fileExists(atPath: parent) else { return }
+        guard FileManager.default.fileExists(atPath: parentPath(of: name)) else { return }
         UserDefaults(suiteName: name)?.removePersistentDomain(forName: name)
         let file = name + ".plist"
         guard FileManager.default.fileExists(atPath: file) else { return }

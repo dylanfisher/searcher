@@ -499,7 +499,7 @@ public actor ConfigStore {
             else { return url }
             // Not standardized, which would drop a leading /private the link names.
             url =
-                destination.hasPrefix("/")
+                isAbsolutePath(destination)
                 ? URL(fileURLWithPath: destination)
                 : url.deletingLastPathComponent().appending(path: destination)
         }

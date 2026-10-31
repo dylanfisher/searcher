@@ -236,8 +236,14 @@ public actor ListingCacheStore {
     nonisolated func url(for volume: VolumeIdentity) -> URL {
         folder.appending(
             path: Self.digest(volume.mountPoint) + "-"
-                + Self.digest("\(volume.device)\0\(volume.mountPoint)") + ".plist")
+                + Self.digest("\(volume.device)\0\(volume.mountPoint)") + Self.fileExtension)
     }
+
+    /// What the name of each volume's file ends in.
+    private static let fileExtension = ".plist"
+
+    /// The number of characters in a `digest`: two hexadecimal digits a byte.
+    private static let digestLength = SHA256.byteCount * 2
 
     /// `text`'s SHA-256 in hexadecimal.
     private static func digest(_ text: String) -> String {
@@ -246,11 +252,13 @@ public actor ListingCacheStore {
 
     /// Whether `name` has the shape `url(for:)` gives a file's name: two digests joined by `-`.
     private static func isVolumeFileName(_ name: String) -> Bool {
-        guard name.hasSuffix(".plist") else { return false }
-        let stem = Array(name.utf8.dropLast(".plist".utf8.count))
+        guard name.hasSuffix(fileExtension) else { return false }
+        let stem = Array(name.utf8.dropLast(fileExtension.utf8.count))
         let hex = Set("0123456789abcdef".utf8)
-        return stem.count == 129 && stem[64] == UInt8(ascii: "-")
-            && stem.enumerated().allSatisfy { $0.offset == 64 || hex.contains($0.element) }
+        return stem.count == 2 * digestLength + 1 && stem[digestLength] == UInt8(ascii: "-")
+            && stem.enumerated().allSatisfy {
+                $0.offset == digestLength || hex.contains($0.element)
+            }
     }
 
     /// Deletes every file whose name doesn't have the form `url(for:)` gives, then the least
@@ -480,7 +488,8 @@ private struct StoredEntry: Codable {
         if container.contains(.tags) {
             let tags = try container.decode([Int].self, forKey: .tags)
             // As written: at least one color label, each 1 to 7 and once.
-            guard !tags.isEmpty, Set(tags).count == tags.count, tags.allSatisfy((1...7).contains)
+            guard !tags.isEmpty, Set(tags).count == tags.count,
+                tags.allSatisfy(TagLabels.colors.contains)
             else {
                 throw DecodingError.dataCorruptedError(
                     forKey: .tags, in: container, debugDescription: "\(tags) aren't tag colors")
