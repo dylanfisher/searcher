@@ -31,6 +31,7 @@ struct FileViewerWriteFailed: LocalizedError {
 @MainActor
 public final class GlobalFileViewerSetting: FileViewerSetting {
     nonisolated static let key = "NSFileViewer"
+    /// Finder's bundle ID, which the key names while Finder is the file viewer.
     nonisolated static let finder = "com.apple.finder"
 
     /// The same test Open at login makes: the key names a bundle ID, which a bare executable

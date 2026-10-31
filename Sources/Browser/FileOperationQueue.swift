@@ -177,7 +177,7 @@ public actor FileOperationQueue {
             },
             makeIdentifier: OperationPlan.identifier, stamp: OperationPlan.stamp,
             sourceHolding: OperationPlan.source(holding:among:),
-            log: { message in Logger(category: "file-operations").error("\(message)") })
+            log: { message in Logger(category: .fileOperations).error("\(message)") })
     }
 
     private let fileSystem: FileSystem

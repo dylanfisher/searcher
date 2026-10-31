@@ -8,12 +8,14 @@ import AppKit
 /// docs/decisions/0139-finder-tab-strip.md).
 @MainActor
 final class TabStripView: NSView {
-    static let height: CGFloat = 34
     /// What VoiceOver calls the strip.
     static let accessibilityName = "Tabs"
-    /// The track's height and the room left and right of it, from Finder's strip.
+    /// The track's height, the room left and right of it, and the room above and below it, from
+    /// Finder's strip.
     static let trackHeight: CGFloat = 28
     static let margin: CGFloat = 6
+    static let verticalMargin: CGFloat = 3
+    static let height = trackHeight + 2 * verticalMargin
     static let trackRadius = trackHeight / 2
     /// The gap between the selected tab's pill and its segment's edges, where the track shows.
     static let pillInset: CGFloat = 2
@@ -165,17 +167,8 @@ final class TabButton: NSButton {
         // the role, title, value and action below.
         cell?.setAccessibilityElement(false)
         setAccessibilityElement(true)
-        addTrackingArea(
-            NSTrackingArea(
-                rect: .zero, options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect],
-                owner: self))
-        guard
-            let image = NSImage(systemSymbolName: "xmark", accessibilityDescription: nil)?
-                .withSymbolConfiguration(.init(pointSize: 9, weight: .semibold))
-        else {
-            preconditionFailure("there is no system symbol xmark")
-        }
-        closeButton.image = image
+        trackHover()
+        closeButton.image = .symbol("xmark", configuration: .init(pointSize: 9, weight: .semibold))
         closeButton.contentTintColor = .secondaryLabelColor
         // VoiceOver closes the tab with its Close Tab action, which works while the button is
         // hidden; the button would read the same action a second time.

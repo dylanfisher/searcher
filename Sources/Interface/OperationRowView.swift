@@ -49,14 +49,14 @@ final class OperationRowView: NSView {
             Self.isTrouble(state.phase) ? Dialog.errorColor : .secondaryLabelColor
         let isPaused = state.phase == .paused
         if old.map({ $0 == .paused }) != isPaused {
-            pauseButton.image = symbol(isPaused ? "play.fill" : "pause.fill")
+            pauseButton.image = .symbol(isPaused ? "play.fill" : "pause.fill")
             pauseButton.setAccessibilityLabel(isPaused ? "Resume" : "Pause")
         }
         let isFinished = state.phase.isFinished
         pauseButton.isHidden = isFinished
         if old?.isFinished != isFinished {
-            cancelButton.image = symbol(isFinished ? "xmark" : "xmark.circle.fill")
-            cancelButton.setAccessibilityLabel(isFinished ? "Clear" : "Cancel")
+            cancelButton.image = .symbol(isFinished ? "xmark" : "xmark.circle.fill")
+            cancelButton.setAccessibilityLabel(isFinished ? "Clear" : Dialog.cancel)
         }
     }
 
@@ -198,7 +198,7 @@ final class OperationRowView: NSView {
                 Self.fraction(of: state.progress)
             }
         bar.isHidden = phase.isFinished
-        bar.alphaValue = isWaiting ? Self.waitingAlpha : 1
+        bar.alphaValue = isWaiting ? Opacity.dimmed : 1
         bar.setAccessibilityValueDescription(isWaiting ? "Waiting" : nil)
         if let fraction {
             bar.stopAnimation(nil)
@@ -219,9 +219,6 @@ final class OperationRowView: NSView {
         }
     }
 
-    /// How dim a waiting operation's bar is, as `PaletteCellView` dims a disabled icon.
-    static let waitingAlpha: CGFloat = 0.5
-
     /// The part done: by bytes, else by files, else by items; nil with nothing to count.
     private static func fraction(of progress: OperationState.Progress) -> Double? {
         if let total = progress.total, total.bytes > 0 {
@@ -235,13 +232,6 @@ final class OperationRowView: NSView {
         }
     }
 
-    private func symbol(_ name: String) -> NSImage {
-        guard let image = NSImage(systemSymbolName: name, accessibilityDescription: nil) else {
-            preconditionFailure("there is no system symbol \(name)")
-        }
-        return image
-    }
-
     @objc private func pauseClicked(_ sender: NSButton) {
         if phase == .paused { onResume() } else { onPause() }
     }
@@ -252,7 +242,7 @@ final class OperationRowView: NSView {
 
     private func buildContent() {
         titleLabel.lineBreakMode = .byTruncatingMiddle
-        detailLabel.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        detailLabel.font = .smallSystem
         detailLabel.lineBreakMode = .byTruncatingMiddle
         for label in [titleLabel, detailLabel] {
             label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)

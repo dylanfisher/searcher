@@ -22,7 +22,7 @@ final class PaneStatusView: NSView {
                 NSAccessibility.post(
                     element: element, notification: notification, userInfo: userInfo)
             }
-    let spinner = NSProgressIndicator()
+    let spinner = NSProgressIndicator.smallSpinner()
     let note = NSTextField(labelWithString: "")
 
     private let text = PaneStatusText()
@@ -61,11 +61,7 @@ final class PaneStatusView: NSView {
         self.now = now
         startWait = DeadlineWait.make(on: clock)
         super.init(frame: .zero)
-        spinner.style = .spinning
-        spinner.controlSize = .small
-        spinner.isDisplayedWhenStopped = false
-        spinner.isHidden = true
-        note.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        note.font = .smallSystem
         note.textColor = .secondaryLabelColor
         note.lineBreakMode = .byTruncatingTail
         note.isHidden = true

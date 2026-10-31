@@ -42,7 +42,7 @@ public final class WorkspaceSystemActions: SystemActions {
                 + "Turn on Finder under Searcher in the Automation list."
         }
 
-        public var recoveryOptions: [String] { [Self.buttonTitle, "OK"] }
+        public var recoveryOptions: [String] { [Self.buttonTitle, Dialog.ok] }
 
         public func attemptRecovery(optionIndex recoveryOptionIndex: Int) -> Bool {
             guard recoveryOptionIndex == 0 else { return false }
@@ -72,7 +72,7 @@ public final class WorkspaceSystemActions: SystemActions {
     /// `errAETimeout`: Finder didn't reply within `finderTimeout`.
     nonisolated static let timeoutCode = -1712
 
-    private let logger = Logger(category: "workspace")
+    private let logger = Logger(category: .systemActions)
     /// The app with a bundle ID, or nil when there is none.
     private let applicationURL: @MainActor (String) -> URL?
     /// Shows the user an action that failed.
@@ -95,7 +95,7 @@ public final class WorkspaceSystemActions: SystemActions {
             sendToFinder: Self.openInfoWindows,
             openURL: { url in
                 if !NSWorkspace.shared.open(url) {
-                    Logger(category: "workspace").error(
+                    Logger(category: .systemActions).error(
                         "NSWorkspace couldn't open \(url.absoluteString)")
                 }
             }, pasteboard: .general)
@@ -169,7 +169,7 @@ public final class WorkspaceSystemActions: SystemActions {
                 } else if code != Self.timeoutCode {
                     failure = InfoFailed(reason: error.localizedDescription)
                 } else {
-                    Logger(category: "workspace").error(
+                    Logger(category: .systemActions).error(
                         "Finder didn't answer Get Info in \(Self.finderTimeout) s")
                 }
             }
@@ -241,7 +241,7 @@ public final class WorkspaceSystemActions: SystemActions {
     }
 
     private nonisolated static func finder() -> NSAppleEventDescriptor {
-        NSAppleEventDescriptor(bundleIdentifier: "com.apple.finder")
+        NSAppleEventDescriptor(bundleIdentifier: GlobalFileViewerSetting.finder)
     }
     /// Finder's `information window` property of an item, from its scripting dictionary.
     nonisolated static let informationWindow: DescType = 0x6977_6E64  // 'iwnd'
@@ -310,7 +310,7 @@ public final class WorkspaceSystemActions: SystemActions {
     public nonisolated func application(at url: URL) -> OpenWith.App {
         dispatchPrecondition(condition: .notOnQueue(.main))
         return OpenWith.App(readingBundleAt: url) { url in
-            Logger(category: "openWith").error(
+            Logger(category: .openWith).error(
                 "no readable bundle at \(url.path); listed by its path")
         }
     }
@@ -326,7 +326,7 @@ public final class WorkspaceSystemActions: SystemActions {
             icon = try await QLThumbnailGenerator.shared.generateBestRepresentation(for: request)
                 .cgImage
         } catch {
-            Logger(category: "openWith").error(
+            Logger(category: .openWith).error(
                 "no icon for \(url.path): \(error.localizedDescription)"
             )
         }

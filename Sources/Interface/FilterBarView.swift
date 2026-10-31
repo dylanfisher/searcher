@@ -7,7 +7,8 @@ import Browser
 /// filter (0037-type-to-filter.md).
 @MainActor
 final class FilterBarView: NSView, NSSearchFieldDelegate {
-    static let height: CGFloat = 28
+    /// As tall as the path bar above it.
+    static let height = PathBarView.height
     /// What VoiceOver calls the field.
     static let fieldLabel = "Filter by name"
 

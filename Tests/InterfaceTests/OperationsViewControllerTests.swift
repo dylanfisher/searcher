@@ -213,7 +213,7 @@ private func content(of row: OperationRowView, in view: NSView) -> NSRect {
     let queued = try fixture.row(2).bar
     #expect(!queued.isIndeterminate)
     #expect(queued.doubleValue == 0)
-    #expect(queued.alphaValue == OperationRowView.waitingAlpha)
+    #expect(queued.alphaValue == Opacity.dimmed)
     #expect(queued.accessibilityValueDescription() == "Waiting")
     let running = try fixture.row(3).bar
     #expect(!running.isIndeterminate)

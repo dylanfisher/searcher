@@ -685,7 +685,7 @@ extension Fixture {
         return (listing[row].name, try #require(cell).alphaValue)
     }
     #expect(alphas.map(\.0) == ["sub", "x.txt"])
-    #expect(alphas.map(\.1) == [1, ListingViewController.cutAlpha])
+    #expect(alphas.map(\.1) == [1, Opacity.dimmed])
 }
 
 @MainActor @Test func everyColumnTakesDropsIntoItsFolder() async throws {
@@ -1717,7 +1717,7 @@ private func informationTitles(_ view: ColumnPreviewView) throws -> [String] {
     let fields = try #require(view.accessibilityChildren() as? [NSTextField])
     let titles = [
         ColumnPreviewView.createdTitle, ColumnPreviewView.modifiedTitle,
-        ColumnPreviewView.lastOpenedTitle, ColumnPreviewView.tagsTitle,
+        ColumnPreviewView.lastOpenedTitle, TagCommands.menuTitle,
     ]
     return fields.map(\.stringValue).filter(titles.contains)
 }
@@ -1767,7 +1767,7 @@ private func informationTitles(_ view: ColumnPreviewView) throws -> [String] {
     #expect(view.lastOpenedField.stringValue == EntryCellFormatter().longDate(opened))
     #expect(!view.tagPills.isHidden)
     #expect(view.tagPills.names.joined(separator: ", ") == "Red, Work")
-    #expect(try informationTitles(view).last == ColumnPreviewView.tagsTitle)
+    #expect(try informationTitles(view).last == TagCommands.menuTitle)
     #expect(places() == before)
     // Below Last opened, in the view's unflipped coordinates.
     let lastOpened = view.lastOpenedField.convert(view.lastOpenedField.bounds, to: view)
@@ -2004,7 +2004,7 @@ private func aligned(_ view: NSView, in ancestor: NSView) -> NSRect {
     }
     let fields = try #require(view.accessibilityChildren() as? [NSTextField])
     let information = try #require(fields.first { $0.stringValue == "Information" })
-    let tags = try #require(fields.first { $0.stringValue == ColumnPreviewView.tagsTitle })
+    let tags = try #require(fields.first { $0.stringValue == TagCommands.menuTitle })
     let lines = [
         view.nameField, view.summaryField, information, view.rows[0].titleField,
         view.rows[1].titleField, view.rows[2].titleField, tags,

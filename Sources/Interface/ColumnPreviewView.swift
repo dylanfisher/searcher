@@ -28,7 +28,6 @@ final class ColumnPreviewView: NSView {
     static let createdTitle = "Created"
     static let modifiedTitle = "Modified"
     static let lastOpenedTitle = "Last opened"
-    static let tagsTitle = "Tags"
     /// A date that was read and isn't there, or a read that failed, as Finder shows an unknown
     /// value.
     static let noDate = "--"
@@ -140,7 +139,7 @@ final class ColumnPreviewView: NSView {
         self.iconCache = iconCache
         self.formatter = formatter
         informationField = NSTextField(labelWithString: Self.informationTitle)
-        tagsTitleField = NSTextField(labelWithString: Self.tagsTitle)
+        tagsTitleField = NSTextField(labelWithString: TagCommands.menuTitle)
         rows = [
             InformationRow(title: Self.createdTitle, value: createdField),
             InformationRow(title: Self.modifiedTitle, value: modifiedField),

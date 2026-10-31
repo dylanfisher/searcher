@@ -54,20 +54,13 @@ final class CommandRunRowView: NSView {
             IndeterminateBars.align(bar)
         }
         stopButton.isEnabled = run.phase != .stopping
-        stopButton.image = symbol(isFailed ? "xmark" : "stop.circle.fill")
+        stopButton.image = .symbol(isFailed ? "xmark" : "stop.circle.fill")
         stopButton.setAccessibilityLabel(isFailed ? "Clear" : "Stop")
     }
 
     static func isFailed(_ phase: CommandRuns.Phase) -> Bool {
         if case .failed = phase { return true }
         return false
-    }
-
-    private func symbol(_ name: String) -> NSImage {
-        guard let image = NSImage(systemSymbolName: name, accessibilityDescription: nil) else {
-            preconditionFailure("there is no system symbol \(name)")
-        }
-        return image
     }
 
     @objc private func stopClicked(_ sender: NSButton) {

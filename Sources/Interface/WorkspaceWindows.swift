@@ -68,7 +68,7 @@ public final class WorkspaceWindows {
     var restoreClock: any Clock<Duration> = ContinuousClock()
     /// Where a restore reports cached rows that didn't come in time. Tests read it.
     var logFault: (String) -> Void = { message in
-        Logger(category: "workspaces").fault("\(message)")
+        Logger(category: .workspaces).fault("\(message)")
     }
     /// When the first change not yet saved came, on `saveClock`.
     private var firstUnsaved: Duration?
@@ -112,7 +112,7 @@ public final class WorkspaceWindows {
     public let folderVisits: FolderVisits
     /// The app's undo history, fed every operation as it finishes.
     let undoHistory = UndoHistory(log: { message in
-        Logger(category: "undo").error("\(message)")
+        Logger(category: .undo).error("\(message)")
     })
     /// The apps Open With lists for each file type, shared by every window.
     let openWith: OpenWith
@@ -170,7 +170,7 @@ public final class WorkspaceWindows {
         folderVisits = FolderVisits(store: store)
         favorites = Favorites(settings: settings)
         self.clipboard = CutState(clipboard: clipboard)
-        let openWithLogger = Logger(category: "openWith")
+        let openWithLogger = Logger(category: .openWith)
         openWith = OpenWith(
             systemActions: systemActions,
             didBuild: { type, elapsed in
@@ -263,7 +263,7 @@ public final class WorkspaceWindows {
         let queue = fileOperations
         let done = DispatchSemaphore(value: 0)
         Task.detached {
-            let logger = Logger(category: "drop")
+            let logger = Logger(category: .drop)
             for error in await queue.removePendingDropFolders() {
                 logger.error(
                     "a drop folder is left at quit: \(String(describing: error))")
@@ -271,7 +271,7 @@ public final class WorkspaceWindows {
             done.signal()
         }
         if done.wait(timeout: .now() + Self.quitCleanupLimit) == .timedOut {
-            Logger(category: "drop").error("quitting before the drop folders were removed")
+            Logger(category: .drop).error("quitting before the drop folders were removed")
         }
     }
 
@@ -331,7 +331,7 @@ public final class WorkspaceWindows {
         for url in urls {
             guard url.isFileURL else {
                 let scheme = url.scheme ?? "none"
-                Logger(category: "reveal").fault(
+                Logger(category: .reveal).fault(
                     "a reveal named a URL that isn't a file's, scheme \(scheme, privacy: .public)")
                 continue
             }
@@ -622,7 +622,7 @@ public final class WorkspaceWindows {
         guard let name = state.name else { return state }
         let free = WorkspaceList.freeName(name, among: names)
         guard free != name else { return state }
-        Logger(category: "workspaces").notice(
+        Logger(category: .workspaces).notice(
             "renaming workspace \(state.id, privacy: .public) from \(name, privacy: .public) to \(free, privacy: .public): the name was taken"
         )
         return state.renamed(free)
@@ -924,7 +924,7 @@ public final class WorkspaceWindows {
     public func follow(storeProblems problems: AsyncStream<StoreProblem>) {
         Task { [weak self] in
             for await problem in problems {
-                Logger(category: "workspaces").error(
+                Logger(category: .workspaces).error(
                     "\(problem.description)")
                 self?.unshownProblems.append(problem)
                 // Problems reported together, as one load reports them, go in one alert.
@@ -960,7 +960,7 @@ public final class WorkspaceWindows {
             : "\(problems.count) saved windows couldn't be kept as they were."
         return Dialog.alert(
             message: message, information: problems.map(\.description).joined(separator: "\n\n"),
-            buttons: ["OK"])
+            buttons: [Dialog.ok])
     }
 
     /// Shows the list after a command in `source`'s window, or after the app opened a window:

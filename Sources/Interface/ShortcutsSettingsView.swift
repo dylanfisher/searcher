@@ -285,9 +285,9 @@ private struct ShortcutRow: View {
                     Spacer()
                     if notice.isConflict {
                         Button("Replace") { model.replace(row.id) }.controlSize(.small)
-                        Button("Cancel") { model.cancel(row.id) }.controlSize(.small)
+                        Button(Dialog.cancel) { model.cancel(row.id) }.controlSize(.small)
                     } else {
-                        Button("OK") { model.cancel(row.id) }.controlSize(.small)
+                        Button(Dialog.ok) { model.cancel(row.id) }.controlSize(.small)
                     }
                 }
             }

@@ -25,7 +25,7 @@ final class PathBarView: NSView {
     private static let highlightOutset: CGFloat = 2
     /// Room on each side of a chevron, so it doesn't touch a highlight.
     private static let separatorPadding: CGFloat = 1
-    private static let font = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
+    private static let font = NSFont.smallSystem
 
     /// Runs with the clicked folder and the name of its child on the path to the pane's folder.
     var onSelect: (@MainActor (Location, String) -> Void)?
@@ -115,12 +115,9 @@ final class PathBarView: NSView {
             button.tag = index
             return button
         }
-        guard
-            let chevron = NSImage(
-                systemSymbolName: "chevron.right", accessibilityDescription: nil)?
-                .withSymbolConfiguration(
-                    .init(pointSize: Self.font.pointSize, weight: .semibold, scale: .small))
-        else { preconditionFailure("SF Symbols has no chevron.right") }
+        let chevron = NSImage.symbol(
+            NSImage.chevronRightSymbol,
+            configuration: .init(pointSize: Self.font.pointSize, weight: .semibold, scale: .small))
         separators = segments.dropFirst().map { _ in
             let separator = NSImageView(image: chevron)
             separator.contentTintColor = .tertiaryLabelColor

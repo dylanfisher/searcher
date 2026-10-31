@@ -23,16 +23,15 @@ final class ConfigErrorBanner: NSView {
         fill.borderWidth = 0
         fill.cornerRadius = 0
         fill.fillColor = NSColor.systemYellow.withAlphaComponent(0.18)
-        icon.image = NSImage(
-            systemSymbolName: "exclamationmark.triangle.fill", accessibilityDescription: nil)
+        icon.image = .symbol("exclamationmark.triangle.fill")
         icon.contentTintColor = .systemYellow
         icon.setContentHuggingPriority(.required, for: .horizontal)
-        message.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        message.font = .smallSystem
         message.maximumNumberOfLines = 2
         message.lineBreakMode = .byTruncatingTail
         message.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         openButton.controlSize = .small
-        openButton.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        openButton.font = .smallSystem
         openButton.bezelStyle = .push
         openButton.target = self
         openButton.action = #selector(open)

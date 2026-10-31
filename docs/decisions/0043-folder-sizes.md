@@ -136,7 +136,7 @@ pane's side is in [0051](0051-folder-sizes-in-list.md)'s M4.21 amendment):
 - **Eviction marks only the evicted parent's children**, for the same reason: past
   `mostWatchedFolders` the oldest parent's stream stops, and only its children were watched
   through it.
-- **Drop log.** `FolderSizeCache` takes a `debugLog`; the app sends it to category `folderSizes`
+- **Drop log.** `FolderSizeCache` takes a `debugLog`; the app sends it to category `folder-sizes`
   at debug level. Each drop or mark logs a line with the count, up to 20 paths and the reason (a
   change at a path, lost events at a path, a parent no longer watched, a changed folder date, or
   Recalculate Sizes). Nothing is logged when nothing was dropped.

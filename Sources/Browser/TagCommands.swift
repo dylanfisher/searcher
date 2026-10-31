@@ -7,7 +7,8 @@ import Base
 /// queue, with nothing selected, and at a server, whose shares aren't changed
 /// (docs/decisions/0121-tag-commands.md).
 public enum TagCommands: CommandSet {
-    /// The title of the File submenu that lists the commands.
+    /// The title of the File submenu that lists the commands, and, as in Finder, of the row
+    /// menu's line under the tag dots at rest and the column preview's tags heading.
     public static let menuTitle = "Tags"
 
     /// Each standard tag's command, in `FinderTag.all`'s order.

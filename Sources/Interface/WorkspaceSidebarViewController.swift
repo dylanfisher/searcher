@@ -181,11 +181,8 @@ final class WorkspaceSidebarViewController: NSViewController, NSOutlineViewDataS
         /// the rows of lists and columns that show a volume make theirs here
         /// (docs/decisions/0118-row-eject-buttons.md).
         static func makeEjectButton() -> HoverButton {
-            let name = "eject.fill"
-            guard let image = NSImage(systemSymbolName: name, accessibilityDescription: "Eject")
-            else { preconditionFailure("the system has no \(name) symbol") }
             let button = HoverButton(look: .glyph)
-            button.image = image
+            button.image = .symbol("eject.fill", description: "Eject")
             return button
         }
 
@@ -286,6 +283,9 @@ final class WorkspaceSidebarViewController: NSViewController, NSOutlineViewDataS
     /// What a favorite dragged within the sidebars carries: its path.
     static let favoriteType = NSPasteboard.PasteboardType("com.dylanfisher.searcher.favorite")
     static let removeTitle = "Remove from Sidebar"
+    /// The opacity of a favorite's icon while it isn't found, beside its name in the tertiary
+    /// label color.
+    private static let missingIconAlpha: CGFloat = 0.4
 
     /// The title of the context menu item that ejects the volume `name`, as Finder's.
     static func ejectTitle(_ name: String) -> String { "Eject “\(name)”" }
@@ -631,14 +631,14 @@ final class WorkspaceSidebarViewController: NSViewController, NSOutlineViewDataS
             : names.dropLast().joined(separator: ", ") + ", and " + names[names.count - 1]
         return Dialog.alert(
             message: "The disks \(listed) weren’t ejected.",
-            information: refusals.map(\.reason).joined(separator: "\n"), buttons: ["OK"])
+            information: refusals.map(\.reason).joined(separator: "\n"), buttons: [Dialog.ok])
     }
 
     /// The alert saying the volume `name` wasn't ejected, and the system's `reason`.
     static func ejectFailedAlert(name: String, reason: String) -> NSAlert {
         Dialog.alert(
             message: "The disk “\(name)” wasn’t ejected.", information: reason,
-            buttons: ["OK"])
+            buttons: [Dialog.ok])
     }
 
     // MARK: Data source
@@ -828,7 +828,7 @@ final class WorkspaceSidebarViewController: NSViewController, NSOutlineViewDataS
         let cell =
             outlineView.makeView(withIdentifier: Self.cellID, owner: nil) as? Cell
             ?? makeCell(Self.cellID)
-        cell.imageView?.image = symbol("macwindow", description: "Workspace")
+        cell.imageView?.image = .symbol(NSImage.workspaceSymbol, description: "Workspace")
         cell.textField?.stringValue = saved.name
         cell.openMark.isHidden = !saved.isOpen
         cell.ejectButton.isHidden = true
@@ -843,7 +843,7 @@ final class WorkspaceSidebarViewController: NSViewController, NSOutlineViewDataS
             ?? makeCell(Self.favoriteCellID)
         let isMissing = item.state == .missing
         cell.imageView?.image = icon(for: item)
-        cell.imageView?.alphaValue = isMissing ? 0.4 : 1
+        cell.imageView?.alphaValue = isMissing ? Self.missingIconAlpha : 1
         cell.textField?.stringValue = item.name
         cell.textField?.textColor = isMissing ? .tertiaryLabelColor : .labelColor
         cell.openMark.isHidden = true
@@ -934,7 +934,7 @@ final class WorkspaceSidebarViewController: NSViewController, NSOutlineViewDataS
         label.lineBreakMode = .byTruncatingTail
         label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         let mark = cell.openMark
-        mark.image = symbol("circle.fill", description: "Open")
+        mark.image = .symbol("circle.fill", description: "Open")
         mark.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 5, weight: .regular)
         mark.contentTintColor = .secondaryLabelColor
         // The cell's label says "open"; the dot alone adds nothing for VoiceOver.
@@ -974,11 +974,5 @@ final class WorkspaceSidebarViewController: NSViewController, NSOutlineViewDataS
     private func add(_ view: NSView, to cell: NSView) {
         view.translatesAutoresizingMaskIntoConstraints = false
         cell.addSubview(view)
-    }
-
-    private func symbol(_ name: String, description: String) -> NSImage {
-        guard let image = NSImage(systemSymbolName: name, accessibilityDescription: description)
-        else { preconditionFailure("the system has no \(name) symbol") }
-        return image
     }
 }

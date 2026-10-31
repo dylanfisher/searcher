@@ -9,7 +9,7 @@ extension BrowserWindowController {
     /// focused pane, a command runs as its key would, and a saved workspace opens or comes to
     /// the front.
     public func showPalette(adding extra: [any PaletteSource] = []) {
-        guard palette == nil, !isClosed, !workspace.isClosed, let window else { return }
+        guard palette == nil, isLive, let window else { return }
         let workspace = workspace
         let focusedPane: @MainActor @Sendable () -> Pane = { workspace.selectedTab.focusedPane }
         let visits = folderVisits
@@ -46,7 +46,7 @@ extension BrowserWindowController {
     /// there, as the pane shows them, and selects the chosen one there with its row in the middle
     /// of the view (docs/decisions/0101-go-to-item.md).
     func showItemPalette() {
-        guard palette == nil, !isClosed, !workspace.isClosed, let window else { return }
+        guard palette == nil, isLive, let window else { return }
         let source = EntrySource(pane: workspace.selectedTab.focusedPane)
         let label = "Go to Item"
         let controller = PaletteWindowController(
@@ -107,7 +107,7 @@ extension BrowserWindowController {
     /// registry, so they follow the user's shortcuts.
     private func menuChords(of ids: [CommandID]) -> Set<KeyChord> {
         // A closed window's workspace has no focused table to read.
-        guard !isClosed, !workspace.isClosed else { return [] }
+        guard isLive else { return [] }
         let registry = focusedTable.registry
         return Set(ids.flatMap { registry.command(for: $0).map(MainMenuBuilder.menuChords) ?? [] })
     }
@@ -116,7 +116,7 @@ extension BrowserWindowController {
     /// pane's table, the sidebar or the filter field. One that has left the window or is
     /// hidden gives them to the focused pane.
     private func giveKeys(backTo responder: NSResponder?) {
-        guard !isClosed, !workspace.isClosed, let window else { return }
+        guard isLive, let window else { return }
         if let view = responder as? NSView, view.window === window,
             !view.isHiddenOrHasHiddenAncestor, window.makeFirstResponder(view)
         {
@@ -126,7 +126,7 @@ extension BrowserWindowController {
     }
 
     private func canRunFromPalette(_ id: CommandID) -> Bool {
-        !isClosed && !workspace.isClosed && focusedTable.canRunCommand(id)
+        isLive && focusedTable.canRunCommand(id)
     }
 
     /// Runs a command the palette chose on the focused pane's table, as its key would, if it

@@ -88,6 +88,8 @@ public final class BrowserWindowController: NSWindowController, NSWindowDelegate
     /// Set once the workspace closed with its last tab or the window closed; the window shows
     /// nothing after that.
     private(set) var isClosed = false
+    /// Whether neither the window nor its workspace has closed, so the window still shows and acts.
+    var isLive: Bool { !isClosed && !workspace.isClosed }
     /// Whether the window is main, as its delegate last heard: kept here rather than read from
     /// `isMainWindow`, which a test's window, never shown, can't become.
     private var isMain = false
@@ -324,16 +326,16 @@ public final class BrowserWindowController: NSWindowController, NSWindowDelegate
         sidebar.onEscape = { [weak self] in self?.giveKeysBack() }
         sidebar.openFavorite = { [weak self] path in
             favorites.open(path) { [weak self] in
-                guard let self, !isClosed, !workspace.isClosed else { return nil }
+                guard let self, isLive else { return nil }
                 return workspace.selectedTab.focusedPane
             }
         }
         sidebar.openLocation = { [weak self] location in
-            guard let self, !isClosed, !workspace.isClosed else { return }
+            guard let self, isLive else { return }
             workspace.selectedTab.focusedPane.navigate(to: location)
         }
         sidebar.outlineView.passKey = { [weak self] event in
-            guard let self, !isClosed, !workspace.isClosed else { return false }
+            guard let self, isLive else { return false }
             let table = focusedTable
             guard
                 let command = KeyChord.candidates(for: event).lazy.compactMap({
@@ -498,7 +500,7 @@ public final class BrowserWindowController: NSWindowController, NSWindowDelegate
     /// folder loads, or its column hasn't opened yet, or its selection is still settling, the
     /// line stays as it was, as the path bar keeps its folder while the next one loads.
     func showStatus() {
-        guard !isClosed, !workspace.isClosed, settings.showsStatusBar else { return }
+        guard isLive, settings.showsStatusBar else { return }
         let focusedPane = workspace.selectedTab.focusedPane
         guard let pane = focusedPane.statusPane else { return }
         guard let listing = pane.state.listing else {
@@ -534,12 +536,6 @@ public final class BrowserWindowController: NSWindowController, NSWindowDelegate
             freeSpace.refresh(volume)
         }
         return freeSpace.available(on: volume)
-    }
-
-    /// The controller's window, which `init` makes; a controller never loses it.
-    public var requiredWindow: NSWindow {
-        guard let window else { preconditionFailure("a browser window controller has no window") }
-        return window
     }
 
     /// The view controller of the selected tab's focused pane.
@@ -681,7 +677,7 @@ public final class BrowserWindowController: NSWindowController, NSWindowDelegate
         Dialog.alert(
             message: "Are you sure you want to delete the workspace “\(name)”?",
             information: "Its window closes. You can’t undo this action.",
-            buttons: ["Delete", Dialog.cancel], firstIsDestructive: true)
+            buttons: [Dialog.delete, Dialog.cancel], firstIsDestructive: true)
     }
 
     /// The delete question while it shows.
@@ -806,7 +802,7 @@ public final class BrowserWindowController: NSWindowController, NSWindowDelegate
             $0.action == item.action
         }
         guard item.action == #selector(runMenuCommand(_:)) || isStandard else { return true }
-        guard !isClosed, !workspace.isClosed else { return false }
+        guard isLive else { return false }
         // A text field answers the Edit menu's actions itself, through its field editor and the
         // window's undo manager; none reaches the panes from there.
         if isStandard, keysAreInText { return false }
@@ -823,7 +819,7 @@ public final class BrowserWindowController: NSWindowController, NSWindowDelegate
     /// command's first chord, Cmd-Shift-] or [. Returns false when the command is off, as with
     /// one tab, so the key still moves the key view.
     private func runControlTab(_ event: NSEvent) -> Bool {
-        guard !isClosed, !workspace.isClosed, let chord = KeyChord(event: event),
+        guard isLive, let chord = KeyChord(event: event),
             chord.key == .tab, chord.modifiers.contains(.control)
         else { return false }
         let table = focusedTable
@@ -878,7 +874,7 @@ public final class BrowserWindowController: NSWindowController, NSWindowDelegate
     /// window get their views here too, selected or not, while that window can still hand its
     /// views over.
     func showWorkspace() {
-        guard !isClosed, !workspace.isClosed else { return }
+        guard isLive else { return }
         workspaceShowCount += 1
         shownStructure = structure
         showSidebar()
@@ -932,7 +928,7 @@ public final class BrowserWindowController: NSWindowController, NSWindowDelegate
     /// the selected tab's panes or layout, or the sidebar, as a merge into it does. A command
     /// that changed none of them, such as an arrow key, leaves this window as it is.
     func showWorkspaceIfChanged() {
-        guard !isClosed, !workspace.isClosed, shownStructure != structure else { return }
+        guard isLive, shownStructure != structure else { return }
         showWorkspace()
     }
 
@@ -1035,7 +1031,7 @@ public final class BrowserWindowController: NSWindowController, NSWindowDelegate
     /// Shows the tabs' titles, the window's and the toolbar's buttons as the selected tab's
     /// focused pane has them now.
     private func showTitles() {
-        guard !isClosed, !workspace.isClosed else { return }
+        guard isLive else { return }
         tabStrip.update()
         let stripHeight = tabStrip.view.isHidden ? 0 : TabStripView.height
         if tabStripHeight.constant != stripHeight { tabStripHeight.constant = stripHeight }
@@ -1058,7 +1054,7 @@ public final class BrowserWindowController: NSWindowController, NSWindowDelegate
     /// Runs command `id` for a toolbar button on the focused pane's table, as its menu item does
     /// from outside the tables.
     private func runToolbarCommand(_ id: CommandID) {
-        guard !isClosed, !workspace.isClosed else { return }
+        guard isLive else { return }
         focusedTable.run(id)
         followFocus(after: id)
     }
@@ -1090,7 +1086,7 @@ public final class BrowserWindowController: NSWindowController, NSWindowDelegate
 
     /// Marks the selected tab's focused pane, once its views are built.
     private func markFocusedPane() {
-        guard !isClosed, !workspace.isClosed else { return }
+        guard isLive else { return }
         let tab = workspace.selectedTab
         guard let views = tabViews[tab.id] else { return }
         markFocusedPane(in: views, of: tab)
@@ -1134,7 +1130,7 @@ public final class BrowserWindowController: NSWindowController, NSWindowDelegate
     /// pane of the selected tab, that pane takes the focus, so the commands its keys and menu
     /// items run act on it. Into or out of the sidebar, the focused pane's ring hides or shows.
     private func firstResponderDidChange() {
-        guard !isClosed, !workspace.isClosed else { return }
+        guard isLive else { return }
         let tab = workspace.selectedTab
         guard let views = tabViews[tab.id] else {
             updatePreviewPanel()

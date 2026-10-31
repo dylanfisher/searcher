@@ -142,15 +142,7 @@ enum ContextMenuBuilder {
             case .command(let id):
                 guard let command = registry.command(for: id) else { throw .unregistered(id) }
                 let menuItem = commandItem(command, target: target)
-                if let symbol = symbols[id] {
-                    guard
-                        let image = NSImage(
-                            systemSymbolName: symbol, accessibilityDescription: nil)
-                    else {
-                        preconditionFailure("no system symbol named \(symbol)")
-                    }
-                    menuItem.image = image
-                }
+                if let symbol = symbols[id] { menuItem.image = .symbol(symbol) }
                 menu.addItem(menuItem)
             }
         }

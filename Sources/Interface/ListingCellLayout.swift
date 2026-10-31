@@ -311,14 +311,10 @@ enum ListingCellLayout {
             badge.setAccessibilityElement(false)
             badge.isHidden = true
             // In the badge's place, for a share whose mount is taking a while.
-            let spinner = NSProgressIndicator(frame: badge.frame)
+            let spinner = NSProgressIndicator.smallSpinner(frame: badge.frame)
             spinner.identifier = ListingViewController.connectingSpinnerIdentifier
-            spinner.style = .spinning
-            spinner.controlSize = .small
-            spinner.isDisplayedWhenStopped = false
             spinner.autoresizingMask = badge.autoresizingMask
             spinner.setAccessibilityLabel(ListingViewController.connectingLabel)
-            spinner.isHidden = true
             guard let named = cell as? ListingNameCellView else {
                 preconditionFailure("the name column's cell is a \(type(of: cell))")
             }

@@ -708,7 +708,7 @@ private final class PressedTableView: ListingTableView {
     #expect(try alphas() == [1, 1])
 
     clipboard.cut([URL(fileURLWithPath: "/folder/a", isDirectory: false)])
-    #expect(try alphas() == [ListingViewController.cutAlpha, 1])
+    #expect(try alphas() == [Opacity.dimmed, 1])
 
     pasteboard.clearContents()
     clipboard.clipboardMayHaveChanged()
@@ -736,7 +736,7 @@ private final class PressedTableView: ListingTableView {
         URL(fileURLWithPath: "/folder/a", isDirectory: false),
         URL(fileURLWithPath: "/folder/new", isDirectory: false),
     ])
-    #expect(try alphas() == ["a": ListingViewController.cutAlpha, "b": 1])
+    #expect(try alphas() == ["a": Opacity.dimmed, "b": 1])
     let builds = clipboard.cutNameBuilds
 
     pane.apply(.patches([.update(file("new"))]), at: pane.location)
@@ -746,7 +746,7 @@ private final class PressedTableView: ListingTableView {
     pane.setSort(.name, ascending: false)
     await settle { controller.listing?.row(named: "renamed") == 0 }
 
-    #expect(try alphas() == ["b": 1, "new": ListingViewController.cutAlpha, "renamed": 1])
+    #expect(try alphas() == ["b": 1, "new": Opacity.dimmed, "renamed": 1])
     #expect(clipboard.cutNameBuilds == builds)
 }
 
@@ -765,7 +765,7 @@ private final class PressedTableView: ListingTableView {
     controller.pane.navigate(to: Location(path: "/other"))
     await settle { controller.listing?.row(named: "c") != nil }
 
-    #expect(try cell(controller, row: 0, column: 0).alphaValue == ListingViewController.cutAlpha)
+    #expect(try cell(controller, row: 0, column: 0).alphaValue == Opacity.dimmed)
     #expect(try cell(controller, row: 1, column: 0).alphaValue == 1)
 }
 

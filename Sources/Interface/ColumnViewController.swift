@@ -324,11 +324,7 @@ final class ColumnViewController: NSViewController {
         }
         addChild(controller)
         columnsView.addSubview(controller.view)
-        let indicator = NSProgressIndicator()
-        indicator.style = .spinning
-        indicator.controlSize = .small
-        indicator.isDisplayedWhenStopped = false
-        indicator.isHidden = true
+        let indicator = NSProgressIndicator.smallSpinner()
         columnsView.addSubview(indicator)
         let id = ObjectIdentifier(column.pane)
         spinners[id] = ColumnSpinner(indicator: indicator)

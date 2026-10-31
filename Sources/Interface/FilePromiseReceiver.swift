@@ -29,7 +29,7 @@ enum FilePromiseReceiver {
     /// from one that stopped.
     nonisolated static let progressInterval: Duration = .seconds(5)
 
-    private static let logger = Logger(category: "drop")
+    private static let logger = Logger(category: .drop)
 
     /// What the receiver waits for: a file, `idleTimeout` with nothing new, or a folder that
     /// can't be read.

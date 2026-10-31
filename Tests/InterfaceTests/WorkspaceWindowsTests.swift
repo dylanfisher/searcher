@@ -392,7 +392,7 @@ private final class SheetLog {
     let row = try #require(
         second.workspace.selectedTab.focusedPane.state.listing?.row(named: "a.txt"))
     let view = list.delegate?.tableView?(list, viewFor: list.tableColumns[0], row: row)
-    #expect(view?.alphaValue == ListingViewController.cutAlpha)
+    #expect(view?.alphaValue == Opacity.dimmed)
 }
 
 @MainActor @Test func theWindowsShareOneQueueAndItsFileCommandsAreOnWithASelection() async throws {

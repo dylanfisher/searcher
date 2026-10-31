@@ -96,7 +96,7 @@ public final class PaletteWindowController: NSWindowController, NSWindowDelegate
     /// isn't on screen, as in tests, gets no panel on screen either; the panel still takes its
     /// keys in code.
     func show(over opener: NSWindow) {
-        guard let panel = window else { preconditionFailure("the palette has no panel") }
+        let panel = requiredWindow
         guard let screen = opener.screen ?? NSScreen.main else {
             preconditionFailure("there is no screen to show the palette on")
         }
