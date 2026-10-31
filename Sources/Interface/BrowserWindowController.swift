@@ -856,6 +856,8 @@ public final class BrowserWindowController: NSWindowController, NSWindowDelegate
     private struct Structure: Equatable {
         let tabs: [TabID]
         let selectedTab: TabID
+        /// Safe to compare only because `tabViews` keeps these panes' view controllers, and so
+        /// the panes, until the next `showWorkspace`: a freed pane's identifier could be reused.
         let panes: [PaneID: ObjectIdentifier]
         let layout: Layout
         let showsSidebar: Bool

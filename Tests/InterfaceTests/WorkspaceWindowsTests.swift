@@ -256,6 +256,30 @@ private func receiver(of item: NSMenuItem, in window: NSWindow) throws -> NSResp
     #expect(target.window?.title == "docs")
 }
 
+/// A background tab's title in another window's strip follows its pane while commands run in
+/// this window, which leave that window's workspace alone: the pane reports its own change.
+@MainActor @Test func aBackgroundTabsTitleFollowsItsPaneWhileAnotherWindowRunsCommands()
+    async throws
+{
+    let fixture = try await Fixture()
+    let other = try #require(fixture.windows.controllers.first)
+    try fixture.press(try keyEvent("t", modifiers: .command), in: other)
+    let background = other.workspace.tabs[0]
+    #expect(other.workspace.selectedTab !== background)
+    let controller = try await fixture.open()
+    let down = try keyEvent(functionKey(NSDownArrowFunctionKey), modifiers: arrowFlags)
+    let shows = other.workspaceShowCount
+
+    background.focusedPane.navigate(to: Location(path: "/root/docs"))
+    try fixture.press(down, in: controller)
+    await settle { other.tabStrip.tabStripView.titles == ["docs", "root"] }
+    try fixture.press(down, in: controller)
+
+    #expect(other.tabStrip.tabStripView.titles == ["docs", "root"])
+    #expect(other.tabStrip.tabStripView.selectedIndex == 1)
+    #expect(other.workspaceShowCount == shows)
+}
+
 @MainActor @Test func mergeWindowIntoTabIsOffWithOneWindow() async throws {
     let fixture = try await Fixture()
     let first = try #require(fixture.windows.controllers.first)
