@@ -16,35 +16,14 @@ private let tree: [String: [DirectoryEntry]] = [
 
 /// Lists a `StubLister`'s folders, a test can change, until `hold()`; from then on each call
 /// blocks until `release()`, so a test sees what a pane shows before the lister answers.
-private final class HeldStubLister: Lister, @unchecked Sendable {
+private final class HeldStubLister: Lister, Sendable {
     let stub = StubLister(tree)
-    private let condition = NSCondition()
-    private var held = false
-    private var waiting = 0
+    let gate = Hold()
 
     func list(_ path: String, onBatch: ([DirectoryEntry]) throws -> Void) throws {
-        condition.withLock {
-            waiting += 1
-            condition.broadcast()
-            while held { condition.wait() }
-            waiting -= 1
-        }
+        gate.pass()
         try stub.list(path, onBatch: onBatch)
     }
-
-    func hold() {
-        condition.withLock { held = true }
-    }
-
-    func release() {
-        condition.withLock {
-            held = false
-            condition.broadcast()
-        }
-    }
-
-    /// Calls blocked by `hold()` now.
-    var heldCalls: Int { condition.withLock { held ? waiting : 0 } }
 }
 
 @MainActor
@@ -66,7 +45,7 @@ private func listing(_ names: [String]) async -> Listing {
     pane.select(Selection([ExactName("docs")], cursor: ExactName("docs")))
     pane.navigate(to: Location(path: "/r/docs"))
     await settle { pane.state.isLoaded }
-    lister.hold()
+    lister.gate.hold()
 
     pane.goBack()
 
@@ -74,7 +53,7 @@ private func listing(_ names: [String]) async -> Listing {
     #expect(pane.state.isCachedRefreshing)
     #expect(pane.state.names == ["a.txt", "docs", "other"])
     #expect(pane.selection.cursor == ExactName("docs"))
-    lister.release()
+    lister.gate.release()
     await settle { pane.state.isLoaded }
     #expect(pane.selection.cursor == ExactName("docs"))
 }
@@ -86,12 +65,12 @@ private func listing(_ names: [String]) async -> Listing {
     pane.navigate(to: Location(path: "/r/docs"))
     await settle { pane.state.isLoaded }
     lister.stub.set("/r", to: [file("new.txt")])
-    lister.hold()
+    lister.gate.hold()
 
     pane.goBack()
     #expect(pane.state.names == ["a.txt", "docs", "other"])
-    await settle { lister.heldCalls == 1 }
-    lister.release()
+    await settle { lister.gate.heldCalls == 1 }
+    lister.gate.release()
 
     await settle { pane.state.isLoaded }
     #expect(pane.state.names == ["new.txt"])
@@ -105,7 +84,7 @@ private func listing(_ names: [String]) async -> Listing {
     await settle { !columns().isEmpty && columns().allSatisfy { $0.state.isLoaded } }
     pane.navigate(to: Location(path: "/r/other"))
     await settle { columns().last?.location.path == "/r/other" && columns().last!.state.isLoaded }
-    lister.hold()
+    lister.gate.hold()
 
     pane.goBack()
 
@@ -116,7 +95,7 @@ private func listing(_ names: [String]) async -> Listing {
     let other = columns().last
     #expect(other?.location.path == "/r/other")
     #expect(other?.state.names == ["o.txt"])
-    lister.release()
+    lister.gate.release()
     await settle { columns().allSatisfy { $0.state.isLoaded } }
 }
 
@@ -128,12 +107,12 @@ private func listing(_ names: [String]) async -> Listing {
     pane.navigate(to: Location(path: "/r/docs"))
     await settle { pane.state.isLoaded }
     pane.setSort(.name, ascending: false)
-    lister.hold()
+    lister.gate.hold()
 
     pane.goBack()
 
     #expect(pane.state.isLoading)
-    lister.release()
+    lister.gate.release()
     await settle { pane.state.isLoaded }
 }
 
@@ -235,25 +214,14 @@ private func listing(_ names: [String]) async -> Listing {
 private let share = VolumeIdentity(
     device: "//me@nas.invalid/share", mountPoint: "/net/share", kind: .network)
 
-/// Paths under `/net/share` are on the share until `unmount()`; then reading them fails with
-/// ENOENT. Every other path is on a local disk.
-private final class ShareMounts: @unchecked Sendable {
-    private let lock = NSLock()
-    private var mounted = true
-
-    func unmount() {
-        lock.withLock { mounted = false }
-    }
-
-    func volume(of path: String) throws(ListingError) -> VolumeIdentity {
-        guard isPath(path, atOrUnder: share.mountPoint) else { return ListingService.listerVolume }
-        guard lock.withLock({ mounted }) else { throw ListingError(path: path, code: ENOENT) }
-        return share
-    }
+/// Paths under `/net/share` are on the share until `unmount()`. Every other path is on the
+/// lister's volume.
+private func shareMount() -> StubShareMount {
+    StubShareMount(share, elsewhere: ListingService.listerVolume)
 }
 
 @MainActor
-private func sharePane(at path: String, recent: RecentListings, mounts: ShareMounts) -> Pane {
+private func sharePane(at path: String, recent: RecentListings, mounts: StubShareMount) -> Pane {
     Pane(
         location: Location(path: path),
         service: ListingService(
@@ -271,7 +239,7 @@ private func sharePane(at path: String, recent: RecentListings, mounts: ShareMou
             lister: StubLister([
                 "/net/share/music": [folder("live"), file("a")], "/net/share/music/live": [],
             ]),
-            volumeOf: { path throws(ListingError) in try ShareMounts().volume(of: path) },
+            volumeOf: { path throws(ListingError) in try shareMount().volume(of: path) },
             recentListings: recent),
         systemActions: StubSystemActions(), settings: untouchedSettings())
     await settle { pane.state.isLoaded }
@@ -311,7 +279,7 @@ private func sharePane(at path: String, recent: RecentListings, mounts: ShareMou
     let recent = RecentListings()
     // As when a local folder was listed at the path before a share was mounted over it.
     recent.keep(await listing(["old"]), listedAt: testDate, at: music)
-    let mounts = ShareMounts()
+    let mounts = shareMount()
     let pane = sharePane(at: music, recent: recent, mounts: mounts)
     await settle { pane.state.isLoaded }
     #expect(recent.listing(at: music) != nil)
@@ -332,12 +300,12 @@ private func sharePane(at path: String, recent: RecentListings, mounts: ShareMou
     await settle { pane.state.names == ["a.txt"] }
     pane.navigate(to: Location(path: "/r/docs"))
     await settle { pane.state.isLoaded }
-    lister.hold()
+    lister.gate.hold()
 
     // Leaving the folder cleared the filter, so the kept listing isn't in the pane's arrangement.
     pane.goBack()
 
     #expect(pane.state.isLoading)
-    lister.release()
+    lister.gate.release()
     await settle { pane.state.names == ["a.txt", "docs", "other"] }
 }

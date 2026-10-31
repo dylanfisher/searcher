@@ -6,6 +6,11 @@ import Testing
 /// tests that are correct. The bound only costs time when the thing never happens.
 public let patience: TimeInterval = 60
 
+/// How long a test waits to see that something doesn't happen: long enough for a command that
+/// wrongly went ahead to have queued its operation and finished it. Only for what no condition
+/// can show; anything that must happen is waited for with `settle` or `poll`.
+public let quietPeriod: Duration = .milliseconds(300)
+
 /// Services the main queue until `condition` holds; fails the test after `patience`.
 ///
 /// The location parameters are literals rather than `#_sourceLocation`, a Testing macro that a

@@ -15,9 +15,6 @@ private let rename = KeyChord(.return)
 private let copyToOtherPane = KeyChord("c", modifiers: [.command, .shift])
 private let moveToOtherPane = KeyChord("m", modifiers: [.command, .shift])
 
-/// Long enough for a command that wrongly went ahead to have queued its operation and finished it.
-private let settleTime: Duration = .milliseconds(300)
-
 /// A window of one tab over a real folder, with a queue whose questions `prompter` answers.
 @MainActor
 private final class Window {
@@ -88,31 +85,6 @@ private final class Window {
         }
         return try #require(trail.columns.last?.pane)
     }
-}
-
-/// Watches `pane`'s folder and applies what changes there to the pane, as the window does. The
-/// pane stops the monitor when it leaves the folder; the test stops it at the end.
-@MainActor
-private func watch(_ pane: Pane) async throws -> FolderMonitor {
-    let location = pane.location
-    let monitor = try await BlockingCallThread.run { [weak pane] in
-        try FolderMonitor(location: location) { [weak pane] change in
-            DispatchQueue.main.async {
-                MainActor.assumeIsolated { pane?.apply(change, at: location) }
-            }
-        }
-    }
-    pane.monitor = monitor
-    return monitor
-}
-
-/// The names selected one by one; empty while the selection isn't settled or after Select All.
-@MainActor
-private func selectedNames(_ pane: Pane) -> Set<String> {
-    guard pane.selection.isSettled, case .only(let names) = pane.selection.members else {
-        return []
-    }
-    return Set(names.map(\.name))
 }
 
 private func write(_ names: String..., in folder: String) throws {
@@ -221,7 +193,7 @@ private let f8 = KeyChord(.function(8))
         window.prompter.confirms.all == [
             .otherPane(.copy([source.url.path + "/a.txt"], into: destination.url.path))
         ])
-    try await Task.sleep(for: settleTime)
+    try await Task.sleep(for: quietPeriod)
     #expect(!exists(destination.url.path + "/a.txt"))
 
     window.prompter.answer(confirming: true)
@@ -246,7 +218,7 @@ private let f8 = KeyChord(.function(8))
             .otherPane(.move([source.url.path + "/a.txt"], into: destination.url.path))
         ])
     window.prompter.answer(confirming: false)
-    try await Task.sleep(for: settleTime)
+    try await Task.sleep(for: quietPeriod)
 
     #expect(exists(source.url.path + "/a.txt"))
     #expect(!exists(destination.url.path + "/a.txt"))
@@ -279,7 +251,7 @@ private let f8 = KeyChord(.function(8))
     #expect(try !window.isEnabled(moveToOtherPane))
     try window.press(copyToOtherPane)
     try window.press(moveToOtherPane)
-    try await Task.sleep(for: settleTime)
+    try await Task.sleep(for: quietPeriod)
 
     #expect(window.prompter.confirms.all.isEmpty)
     #expect(window.tab.layout.panes.count == 1)
@@ -357,7 +329,7 @@ private let f8 = KeyChord(.function(8))
         released = window.pane
         try window.press(newFolder)
         await settle { exists(folder.url.path + "/untitled folder") }
-        try await Task.sleep(for: settleTime)
+        try await Task.sleep(for: quietPeriod)
         window.pane.close()
     }
 
@@ -371,14 +343,14 @@ private let f8 = KeyChord(.function(8))
     defer { chmod(folder.url.path, 0o755) }
 
     try window.press(newFolder)
-    try await Task.sleep(for: settleTime)
+    try await Task.sleep(for: quietPeriod)
     #expect(chmod(folder.url.path, 0o755) == 0)
     try write("new.txt", in: folder.url.path)
     window.pane.reload()
     await settle { window.pane.state.listing?.row(named: "new.txt") != nil }
     window.select("new.txt")
 
-    try await Task.sleep(for: settleTime)
+    try await Task.sleep(for: quietPeriod)
     #expect(window.nameEdits == 0)
 }
 
@@ -405,7 +377,7 @@ private let f8 = KeyChord(.function(8))
     try window.press(newFolder)
     await settle { exists(folder.url.path + "/untitled folder") }
     window.select("b.txt")
-    try await Task.sleep(for: settleTime)
+    try await Task.sleep(for: quietPeriod)
     window.pane.apply(.relist, at: window.pane.location)
 
     await settle { window.pane.state.listing?.row(named: "untitled folder") != nil }
@@ -445,7 +417,7 @@ private final class NewFolderGate: @unchecked Sendable {
     window.select("b.txt")
     gate.open()
     await settle { exists(folder.url.path + "/untitled folder") }
-    try await Task.sleep(for: settleTime)
+    try await Task.sleep(for: quietPeriod)
     window.pane.apply(.relist, at: window.pane.location)
 
     await settle { window.pane.state.listing?.row(named: "untitled folder") != nil }
@@ -462,14 +434,14 @@ private final class NewFolderGate: @unchecked Sendable {
 
     try window.press(newFolder)
     await settle { exists(folder.url.path + "/untitled folder") }
-    try await Task.sleep(for: settleTime)
+    try await Task.sleep(for: quietPeriod)
     window.pane.apply(.relist, at: window.pane.location)
-    try await Task.sleep(for: settleTime)
+    try await Task.sleep(for: quietPeriod)
     #expect(selectedNames(window.pane) == ["a.txt"])
     window.pane.setFilter("")
 
     await settle { window.pane.state.listing?.row(named: "untitled folder") != nil }
-    try await Task.sleep(for: settleTime)
+    try await Task.sleep(for: quietPeriod)
     #expect(selectedNames(window.pane) == ["a.txt"])
 }
 
@@ -521,7 +493,7 @@ private final class NewFolderGate: @unchecked Sendable {
     }
     #expect(try window.isEnabled(newFolder))
     try window.press(trash)
-    try await Task.sleep(for: settleTime)
+    try await Task.sleep(for: quietPeriod)
     #expect(exists(source.url.path + "/a.txt"))
 
     window.select("a.txt")

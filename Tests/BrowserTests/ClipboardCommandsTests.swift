@@ -11,9 +11,6 @@ private let cut = KeyChord("x", modifiers: .command)
 private let paste = KeyChord("v", modifiers: .command)
 private let moveHere = KeyChord("v", modifiers: [.command, .option])
 
-/// Long enough for a command that wrongly went ahead to have queued its operation and finished it.
-private let settleTime: Duration = .milliseconds(300)
-
 /// A window of one tab over a real folder, with a queue whose questions `prompter` answers and a
 /// clipboard that other windows can share.
 @MainActor
@@ -87,29 +84,6 @@ private final class Window {
         }
         return try #require(trail.columns.last?.pane)
     }
-}
-
-/// Watches `pane`'s folder and applies what changes there to the pane, as the window does.
-@MainActor
-private func watch(_ pane: Pane) async throws -> FolderMonitor {
-    let location = pane.location
-    let monitor = try await BlockingCallThread.run { [weak pane] in
-        try FolderMonitor(location: location) { [weak pane] change in
-            DispatchQueue.main.async {
-                MainActor.assumeIsolated { pane?.apply(change, at: location) }
-            }
-        }
-    }
-    pane.monitor = monitor
-    return monitor
-}
-
-@MainActor
-private func selectedNames(_ pane: Pane) -> Set<String> {
-    guard pane.selection.isSettled, case .only(let names) = pane.selection.members else {
-        return []
-    }
-    return Set(names.map(\.name))
 }
 
 private func write(_ names: String..., in folder: String) throws {
@@ -422,7 +396,7 @@ private func names(in folder: String) throws -> Set<String> {
 
     await settle { exists(destination.url.path + "/a.txt") }
     #expect(exists(source.url.path + "/a.txt"))
-    try await Task.sleep(for: settleTime)
+    try await Task.sleep(for: quietPeriod)
     #expect(to.prompter.confirms.all.isEmpty)
 }
 
@@ -482,7 +456,7 @@ private func names(in folder: String) throws -> Set<String> {
 
     try window.press(cut)
     try window.press(paste)
-    try await Task.sleep(for: settleTime)
+    try await Task.sleep(for: quietPeriod)
 
     #expect(try names(in: folder.url.path) == ["a.txt"])
     #expect(window.prompter.conflicts.all.isEmpty)
@@ -504,7 +478,7 @@ private func names(in folder: String) throws -> Set<String> {
     try to.press(paste)
 
     await settle { selectedNames(to.pane) == ["a.txt", "b.txt"] }
-    try await Task.sleep(for: settleTime)
+    try await Task.sleep(for: quietPeriod)
     #expect(to.nameEdits == 0)
 }
 

@@ -1028,9 +1028,8 @@ private func unlistedFiles(_ count: Int) -> [FolderChange.Patch] {
 /// batches costs as much to patch as one large one.
 @MainActor @Test func waitingPatchesOverThePatchLimitListTheFolderAgain() async {
     let fixture = await PaneFixture.loaded()
-    let queue = DispatchQueue(label: "PaneTests.rowWork")
+    let queue = heldQueue("PaneTests.rowWork")
     fixture.pane.rowWorkQueue = queue
-    queue.suspend()
     let here = fixture.pane.location
 
     fixture.pane.apply(.patches([.update(file("first"))]), at: here)
@@ -1921,27 +1920,13 @@ private func shownWidths(_ pane: Pane) -> [Double] {
 
 /// Reads each folder's volume as `disk`, at once until the test calls `hold()`; from then on
 /// each read blocks until `release()`, as `statfs` on a volume that stopped answering does.
-private final class HeldVolumeReads: @unchecked Sendable {
+private final class HeldVolumeReads: Sendable {
     let disk = VolumeIdentity(device: "/dev/disk9s1", mountPoint: "/", kind: .local)
-    private let condition = NSCondition()
-    private var held = false
+    let gate = Hold()
 
     func volume(of path: String) -> VolumeIdentity {
-        condition.withLock {
-            while held { condition.wait() }
-        }
+        gate.pass()
         return disk
-    }
-
-    func hold() {
-        condition.withLock { held = true }
-    }
-
-    func release() {
-        condition.withLock {
-            held = false
-            condition.broadcast()
-        }
     }
 }
 
@@ -1966,37 +1951,37 @@ private func volumePane(_ reads: HeldVolumeReads) async -> Pane {
     let reads = HeldVolumeReads()
     let pane = await volumePane(reads)
     #expect(pane.folderVolume == reads.disk)
-    reads.hold()
+    reads.gate.hold()
 
     pane.reload()
 
     #expect(pane.folderVolume == reads.disk)
-    reads.release()
+    reads.gate.release()
 }
 
 /// A split's copy, made with its source's rows, has its source's volume before it lists anything.
 @MainActor @Test func aCopyWithItsSourcesRowsHasItsSourcesVolume() async {
     let reads = HeldVolumeReads()
     let pane = await volumePane(reads)
-    reads.hold()
+    reads.gate.hold()
 
     let copy = pane.copy(takingFocus: false)
 
     #expect(copy.folderVolume == reads.disk)
-    reads.release()
+    reads.gate.release()
 }
 
 /// Another folder's volume isn't known until its load reads it: the last folder's isn't used.
 @MainActor @Test func anotherFoldersVolumeIsUnknownUntilItsLoadReadsIt() async {
     let reads = HeldVolumeReads()
     let pane = await volumePane(reads)
-    reads.hold()
+    reads.gate.hold()
 
     pane.navigate(to: Location(path: "/other"))
 
     #expect(pane.location == Location(path: "/other"))
     #expect(pane.folderVolume == nil)
-    reads.release()
+    reads.gate.release()
     await settle { pane.state.isLoaded && pane.folderVolume == reads.disk }
 }
 

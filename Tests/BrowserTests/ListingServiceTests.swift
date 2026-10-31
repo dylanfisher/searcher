@@ -416,28 +416,22 @@ private func waitUntilLoadFinishes(_ service: ListingService, _ lister: GatedLis
 }
 
 @Test func deniedFolderFailsWithTheError() async throws {
-    let folder = FileManager.default.temporaryDirectory
-        .appending(path: "ListingServiceTests-\(UUID().uuidString)")
-    try makeFolder(folder)
-    defer {
-        chmod(folder.path, 0o755)
-        do {
-            try FileManager.default.removeItem(at: folder)
-        } catch {
-            Issue.record(error, "removing \(folder.path)")
-        }
-    }
-    #expect(chmod(folder.path, 0o000) == 0)
+    let folder = try TemporaryFolder("ListingServiceTests")
+    let denied = folder.url.appending(path: "denied")
+    try makeFolder(denied)
+    // Opened again while `folder` is held, so it can remove what it holds.
+    defer { withExtendedLifetime(folder) { _ = chmod(denied.path, 0o755) } }
+    #expect(chmod(denied.path, 0o000) == 0)
     let service = ListingService()
     let log = UpdateLog()
-    _ = load(service, folder.path, into: log)
+    _ = load(service, denied.path, into: log)
 
     #expect(await log.wait(for: 1))
     guard case .failed(let error, _, _) = await log.updates.first else {
         Issue.record("updates are \(await log.updates)")
         return
     }
-    #expect(error == ListingError(path: folder.path, code: EACCES))
+    #expect(error == ListingError(path: denied.path, code: EACCES))
 }
 
 @Test func repeatedNameKeepsTheLastEntry() async {

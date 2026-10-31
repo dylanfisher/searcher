@@ -26,6 +26,16 @@ public func storedSettings(in folder: TemporaryFolder) -> Settings {
     Settings(defaults: temporarySuite(in: folder.url.path), log: unexpectedSettingsLog)
 }
 
+/// Settings over the suite named `suite`, opened as each launch opens it, so a test can check
+/// what survives a relaunch.
+@MainActor
+public func reopenedSettings(suite: String, home: String = NSHomeDirectory()) -> Settings {
+    guard let defaults = UserDefaults(suiteName: suite) else {
+        preconditionFailure("UserDefaults refused the suite \(suite)")
+    }
+    return Settings(defaults: defaults, home: home, log: unexpectedSettingsLog)
+}
+
 /// A `Settings` log for a test that stores no value of another shape: each line fails it.
 public func unexpectedSettingsLog(_ line: String) {
     Issue.record("settings logged: \(line)")
