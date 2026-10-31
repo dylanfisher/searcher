@@ -26,8 +26,9 @@ public final class CommandRuns {
     /// Where a program named without a `/` is looked for.
     public enum SearchPath: Sendable {
         /// The `PATH` the shell at the URL has as a login shell, or the user's own login shell
-        /// for nil, read once, at the first run that needs it: an app started from the Finder
-        /// gets launchd's short `PATH`, which has none of Homebrew's folders.
+        /// for nil, read at the first run that needs it and kept once a read succeeds: an app
+        /// started from the Finder gets launchd's short `PATH`, which has none of Homebrew's
+        /// folders.
         case loginShell(URL?)
         /// This `PATH`, as a test gives it.
         case fixed(String)
@@ -116,14 +117,19 @@ public final class CommandRuns {
     }
 
     /// Stops run `id`: its process is sent `SIGTERM`, then `SIGKILL` `killDelay` later if it
-    /// is still running, and the run leaves the list once it has ended. A run that has ended
-    /// changes nothing.
+    /// is still running, and the run leaves the list once it has ended. A run whose process
+    /// hasn't started, as while the `PATH` is read, leaves at once, and its process is ended as
+    /// soon as it starts. A run that has ended changes nothing.
     public func stop(_ id: ID) {
         guard let index = runs.firstIndex(where: { $0.id == id }), runs[index].phase == .running
         else { return }
-        runs[index].phase = .stopping
+        if let process = processes[id] {
+            runs[index].phase = .stopping
+            process.terminate()
+        } else {
+            runs.remove(at: index)
+        }
         notify()
-        processes[id]?.terminate()
     }
 
     /// Takes failed run `id` out of the list.
@@ -188,12 +194,13 @@ public final class CommandRuns {
             return
         }
         processes[id] = process
-        if isStopped || runs.first(where: { $0.id == id })?.phase == .stopping {
+        // Stopped while it started: it has left the list already.
+        if isStopped || runs.first(where: { $0.id == id })?.phase != .running {
             process.terminate()
         }
         let ended = await BlockingCallThread.run { process.wait() }
         processes[id] = nil
-        let stopped = runs.first(where: { $0.id == id })?.phase == .stopping
+        let stopped = runs.first(where: { $0.id == id })?.phase != .running
         end(id, failing: stopped ? nil : Self.failure(of: ended))
     }
 
@@ -208,21 +215,28 @@ public final class CommandRuns {
         notify()
     }
 
-    /// The search path: the fixed one, or the login shell's, read once.
+    /// The search path: the fixed one, or the login shell's, read once it reads. A read that
+    /// fails fails the runs waiting for it, and the next run reads again.
     private func path() async -> Result<String, Failure> {
         switch searchPath {
         case .fixed(let path):
             return .success(path)
         case .loginShell(let shell):
-            if let readPath { return await readPath.value }
-            let startWait = startWait
-            let read = Task {
-                await BlockingCallThread.run { () -> Result<String, Failure> in
-                    Self.loginShellPath(shell, startWait: startWait)
+            let read: Task<Result<String, Failure>, Never>
+            if let readPath {
+                read = readPath
+            } else {
+                let startWait = startWait
+                read = Task {
+                    await BlockingCallThread.run { () -> Result<String, Failure> in
+                        Self.loginShellPath(shell, startWait: startWait)
+                    }
                 }
+                readPath = read
             }
-            readPath = read
-            return await read.value
+            let result = await read.value
+            if case .failure = result, readPath == read { readPath = nil }
+            return result
         }
     }
 
@@ -256,13 +270,19 @@ public final class CommandRuns {
             case .failed(let reason): return failed(reason)
             }
         }
+        let timedOut = Flag()
         let timeout = Task {
             guard await DeadlineWait.reached(startWait(pathTimeout)) else { return }
+            timedOut.set()
+            // Ends the wait even when the shell has exited and something it started in the
+            // background holds its output open.
             process.terminate()
         }
         let ended = process.wait()
         timeout.cancel()
-        if ended.isSignal { return failed("it didn't answer", errors: ended.errors) }
+        if timedOut.isSet || ended.isSignal {
+            return failed("it didn't answer", errors: ended.errors)
+        }
         guard ended.status == 0 else {
             return failed("it exited with status \(ended.status)", errors: ended.errors)
         }
@@ -290,6 +310,12 @@ public final class CommandRuns {
     ) -> Result<ChildProcess, Failure> {
         BlockingCallThread.requireCurrent()
         let directory = URL(fileURLWithPath: folder, isDirectory: true)
+        var isFolder: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: folder, isDirectory: &isFolder),
+            isFolder.boolValue
+        else {
+            return .failure(Failure(reason: "the folder \(folder) isn't there", errors: ""))
+        }
         let program = arguments[0]
         let executable: URL
         if program.contains("/") {
@@ -299,6 +325,16 @@ public final class CommandRuns {
         } else {
             return .failure(
                 Failure(reason: "\"\(program)\" isn't in the PATH: \(path)", errors: ""))
+        }
+        // A script whose #! names a program that isn't there fails to start as if the script
+        // weren't there.
+        if let interpreter = interpreter(of: executable),
+            !FileManager.default.fileExists(atPath: interpreter)
+        {
+            return .failure(
+                Failure(
+                    reason: "\(executable.path) runs \(interpreter), which isn't there",
+                    errors: ""))
         }
         var environment = ProcessInfo.processInfo.environment
         environment["PATH"] = path
@@ -316,6 +352,17 @@ public final class CommandRuns {
                 return .failure(Failure(reason: reason, errors: ""))
             }
         }
+    }
+
+    /// The program the `#!` line of the script at `url` names; nil for a file without one, or
+    /// none there.
+    private nonisolated static func interpreter(of url: URL) -> String? {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? handle.close() }
+        guard let start = try? handle.read(upToCount: 512), start.starts(with: Array("#!".utf8))
+        else { return nil }
+        let line = String(decoding: start.dropFirst(2).prefix { $0 != 0x0A }, as: UTF8.self)
+        return line.split(whereSeparator: { $0 == " " || $0 == "\t" }).first.map(String.init)
     }
 
     /// The first executable file named `program` in `path`'s folders, in order.
@@ -358,5 +405,18 @@ public final class CommandRuns {
     private func notify() {
         observers.removeAll { $0.owner == nil }
         for observer in observers { observer.handler() }
+    }
+}
+
+/// A flag one thread sets and another reads.
+private final class Flag: @unchecked Sendable {
+    // `lock` guards `value`.
+    private let lock = NSLock()
+    private var value = false
+
+    var isSet: Bool { lock.withLock { value } }
+
+    func set() {
+        lock.withLock { value = true }
     }
 }

@@ -58,36 +58,47 @@ arguments and the selection.
 - **The program.** An `argv[0]` with a `/` is a path, relative to the pane's folder when it
   doesn't start with one. One without is looked for in the login shell's `PATH`: an app started
   from the Finder gets launchd's `PATH`, which has none of Homebrew's folders. The shell is the
-  user's from `getpwuid`, run once, at the first run that needs it, off the main thread, as
+  user's from `getpwuid`, run at the first run that needs it, off the main thread, as
   `<shell> -l -c 'printf "\n__SEARCHER_PATH__%s" "$PATH"'`; what follows the last marker is the
-  `PATH`, so a startup file that prints something doesn't spoil it. A shell that takes more than
-  `CommandRuns.pathTimeout` (10 s) is stopped and the run fails saying so. A program not found
-  fails naming it and the `PATH` searched; nothing falls back. The child gets that `PATH` too,
-  so a script's `#!/usr/bin/env python3` finds what the user's Terminal finds. Tests pass the
-  search path or a stand-in shell (`CommandRuns.SearchPath`).
+  `PATH`, so a startup file that prints something doesn't spoil it. A good read is kept for the
+  app's life; a failed one fails the runs waiting for it, loudly, and the next run reads again,
+  so a startup file the user fixes takes effect without a relaunch. A shell that takes more than
+  `CommandRuns.pathTimeout` (10 s) is stopped and the run fails saying so; the time bounds the
+  read even when the shell has exited and something its startup files started in the
+  background holds its output open, since after `terminate()` a `ChildProcess` waits for its
+  process's exit and no longer for its pipes. A program not found fails naming it and the `PATH`
+  searched; nothing falls back. A pane's folder that is gone fails naming the folder, and a
+  script whose `#!` names a program that isn't there fails naming that program, both checked
+  just before the launch, since the launch would blame the script for either. The child gets
+  that `PATH` too, so a script's `#!/usr/bin/env python3` finds what the user's Terminal finds.
+  Tests pass the search path or a stand-in shell (`CommandRuns.SearchPath`).
 - **Running.** No shell. Each run is a `ChildProcess`, the plumbing `SmbutilShares` had, moved
   to Base so both use one copy (the second occurrence, shared because it lifted out whole): stdin
   `/dev/null`, the working folder the pane's, stdout and stderr each drained to the end on a
-  thread of its own (stdout dropped, stderr's last 4 KB kept), the end waited for with a
-  semaphore the termination handler signals, on `BlockingCallThread`s with `requireCurrent`
-  first (0038, 0115). Runs start at once, beside each other and beside the file operations: a
-  command isn't queued behind a copy, and `FileOperationQueue` isn't involved.
+  thread of its own (stdout read and none of it kept, stderr's last 4 KB kept), the end waited
+  for with a semaphore the termination handler signals, on `BlockingCallThread`s with
+  `requireCurrent` first (0038, 0115). Runs start at once, beside each other and beside the file
+  operations: a command isn't queued behind a copy, and `FileOperationQueue` isn't involved.
 - **Shown in the operations panel**, one row per run, in the window that started it (0067):
   the title and a moving bar while it runs, with Stop; a failure (a launch error, a status other
   than 0, a signal) stays as "“Convert to ALAC” exited with status 1" with the last six lines of
   stderr under it, until Clear. A run that ends well leaves the panel. The panel shows itself
-  for a run still going after `OperationsViewController.attentionDelay` (1 s), and for a
-  failure, once each, as for a file operation, so a command that copies a path never flashes
-  the panel. The runs live in `CommandRuns`, one for the app, beside the queue rather than in
-  it: the queue's lanes, plans, conflicts and undo records describe file operations, and a run
-  has none of them. Each run carries its window's workspace ID; `WorkspaceWindows` gives each
-  panel its window's runs, and a closed window's runs to the most recently active window
+  for a run still going after `OperationsViewController.attentionDelay` (1 s), once, and for a
+  failure, once, as for a file operation: a run that brought the panel up and then fails asks
+  again, so the failure shows if the user closed the panel meanwhile. A command that copies a
+  path never flashes the panel. The runs live in `CommandRuns`, one for the app, beside the
+  queue rather than in it: the queue's lanes, plans, conflicts and undo records describe file
+  operations, and a run has none of them. Each run carries its window's workspace ID;
+  `WorkspaceWindows` gives each panel its window's runs, a run with no window of its own to the
+  most recently active window, and a closed window's runs to the most recently active window
   (`CommandRuns.handOver`), as 0067 does for operations.
 - **Stopping.** Stop sends `SIGTERM`, then `SIGKILL` `CommandRuns.killDelay` (2 s) later if it
   is still running; the run is always waited for, so it is reaped, and leaves the panel when it
-  has ended. A stopped run is no failure. Quitting calls `CommandRuns.stopAll()` from
-  `applicationWillTerminate`, beside `ServerShares.stop()`, which sends `SIGTERM` and doesn't
-  wait; a program that ignores it outlives the app and is reaped by launchd.
+  has ended. A run stopped before its process started, as while the `PATH` is read, leaves at
+  once, and a process that starts for it after is ended at once. A stopped run is no failure.
+  Quitting calls `CommandRuns.stopAll()` from `applicationWillTerminate`, beside
+  `ServerShares.stop()`, which sends `SIGTERM` and doesn't wait; a program that ignores it
+  outlives the app and is reaped by launchd.
 - **No undo.** A command does what its program does, which the app can't see or reverse. Its
   results show as the folder's watch reports them. It isn't in the undo history.
 - **Registered with the built-ins.** `AppCommands.keyBindings(settings:…)` registers
