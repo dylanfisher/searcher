@@ -2786,10 +2786,12 @@ extension PressFixture {
 }
 
 /// A window whose sidebar lists HAL9000 for its shares `main` and `music`, with its one pane at
-/// `/root` in `viewMode`, its rows drawn with the app's own icon cache, which reads the share
-/// icon from CoreTypes (0114-server-location.md).
+/// `/root` in `viewMode`, its rows drawn with `iconCache`: by default the app's own, which reads
+/// the share icon from CoreTypes (0114-server-location.md).
 @MainActor
-private func serverWindow(viewMode: ViewMode) async throws -> (BrowserWindowController, Pane) {
+private func serverWindow(
+    viewMode: ViewMode, iconCache: TypeIconCache = .shared
+) async throws -> (BrowserWindowController, Pane) {
     let settings = untouchedSettings()
     let shares = ["main", "music"].map { name in
         SidebarVolume(
@@ -2802,9 +2804,21 @@ private func serverWindow(viewMode: ViewMode) async throws -> (BrowserWindowCont
                 "/Volumes/main": [file("n.txt")], "/Volumes/music": [file("m.txt")],
             ]) { $1 }),
         mounts: StubMounts([mountedShare("main"), mountedShare("music")]).table())
+    let workspaces = WorkspaceList()
+    let workspace = Workspace(
+        tab: Tab(
+            pane: Pane(
+                location: Location(path: "/root"), service: service,
+                systemActions: StubSystemActions(), settings: settings)))
+    workspaces.add(workspace)
     let controller = BrowserWindowController(
-        location: Location(path: "/root"), service: service, systemActions: StubSystemActions(),
-        settings: settings, favorites: Favorites(settings: settings), volumes: volumes)
+        workspace: workspace, workspaces: workspaces, favorites: Favorites(settings: settings),
+        volumes: volumes, settings: settings,
+        takePaneController: { _, pane in
+            PaneViewController(
+                pane: pane, iconCache: iconCache, formatter: .init(),
+                tableView: ListingTableView(), monitorsFolders: true)
+        })
     let window = try #require(controller.window)
     window.contentView?.layoutSubtreeIfNeeded()
     let pane = controller.workspace.selectedTab.focusedPane
@@ -2832,9 +2846,13 @@ private func sidebarRow(_ name: String, in controller: BrowserWindowController) 
 }
 
 /// A click on a server's sidebar row lists its shares in the focused pane, each with the share
-/// icon read from CoreTypes once the read lands.
+/// icon once its read lands. The cache is a real one; only its read of the CoreTypes file is a
+/// stub, which answers at once, so a loaded run doesn't redraw rows for a slow disk read
+/// (`aWindowAtAServerReadsTheShareIconFromTheSystem` reads the real file).
 @MainActor @Test func aServerClickedInTheSidebarListsItsSharesWithTheShareIcon() async throws {
-    let (controller, pane) = try await serverWindow(viewMode: .list)
+    let data = try redSquareData(side: 40)
+    let cache = TypeIconCache(readIcons: { _ in [TypeIconCache.shareIconName: data] })
+    let (controller, pane) = try await serverWindow(viewMode: .list, iconCache: cache)
     let id = controller.workspace.selectedTab.layout.focused
 
     controller.sidebar.openClicked(row: try sidebarRow("HAL9000", in: controller))
@@ -2845,12 +2863,15 @@ private func sidebarRow(_ name: String, in controller: BrowserWindowController) 
     let list = try #require(controller.paneViewController(for: id)).listingViewController
     let table = list.tableView
     let name = try #require(table.tableColumns.first { $0.title == "Name" })
-    let standIn = TypeIconCache.shared.icon(for: .volume)
+    let standIn = cache.icon(for: .volume)
     let icon = {
         (list.tableView(table, viewFor: name, row: 0) as? NSTableCellView)?.imageView?.image
     }
     await settle { icon() != nil && icon() !== standIn }
-    #expect(icon() != nil && icon() !== standIn)
+    let shareIcon = cache.shareIcon(for: list) {}
+    #expect(shareIcon !== standIn)
+    #expect(icon() === shareIcon)
+    #expect(shareIcon.size == NSSize(width: 40, height: 40))
 }
 
 /// In column view a click or Return on a server's sidebar row shows the server's column alone,

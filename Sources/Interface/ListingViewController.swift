@@ -955,7 +955,7 @@ public final class ListingViewController: NSViewController, NSTableViewDataSourc
         if column == .name {
             cell.imageView?.image =
                 showsShares
-                ? iconCache.shareIcon { [weak self] in self?.shareIconDidLoad() }
+                ? iconCache.shareIcon(for: self) { [weak self] in self?.shareIconDidLoad() }
                 : keptThumbnail(row: row, in: listing).map(NSImage.init(thumbnail:))
                     ?? iconCache.icon(for: listing.kind(atRow: row).type)
             showFolderChevron(Self.showsChevron(listing[row]), in: cell)
