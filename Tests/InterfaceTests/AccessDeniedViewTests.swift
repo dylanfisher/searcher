@@ -33,7 +33,7 @@ private struct DeniedFixture {
         controller = PaneViewController(
             pane: pane, iconCache: TypeIconCache { _ in NSImage() }, formatter: .init(),
             tableView: table, monitorsFolders: false)
-        controller.view.frame = NSRect(x: 0, y: 0, width: 800, height: 400)
+        controller.view.frame = testListFrame
     }
 
     var deniedView: AccessDeniedView { controller.accessDeniedView }

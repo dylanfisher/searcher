@@ -62,7 +62,7 @@ private final class Fixture {
             controller.mountTable = mounts
             controller.springLoader = loader
             pane.onChange = { [weak controller] in controller?.paneDidChange() }
-            controller.view.frame = NSRect(x: 0, y: 0, width: 800, height: 400)
+            controller.view.frame = testListFrame
             columnController = controller
             listController = nil
         } else {
@@ -73,7 +73,7 @@ private final class Fixture {
             controller.mountTable = mounts
             controller.springLoader = loader
             pane.onChange = { [weak controller] in controller?.paneDidChange() }
-            controller.view.frame = NSRect(x: 0, y: 0, width: 800, height: 400)
+            controller.view.frame = testListFrame
             listController = controller
             columnController = nil
         }
@@ -96,10 +96,7 @@ private final class Fixture {
 
     /// Puts the file at `path` on the drag's pasteboard, as Finder writes it.
     func drag(_ path: String) {
-        pasteboard.clearContents()
-        let item = NSPasteboardItem()
-        item.setString(URL(fileURLWithPath: path).absoluteString, forType: .fileURL)
-        #expect(pasteboard.writeObjects([item]))
+        writeDrag(of: [URL(fileURLWithPath: path)], to: pasteboard)
     }
 
     /// The list, or each column left to right.

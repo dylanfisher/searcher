@@ -7,33 +7,29 @@ import Testing
 @MainActor
 func gripEvent(
     _ type: NSEvent.EventType, x: Double, option: Bool = false, clicks: Int = 1
-) -> NSEvent {
-    guard
-        let event = NSEvent.mouseEvent(
-            with: type, location: NSPoint(x: x, y: 4), modifierFlags: option ? .option : [],
-            timestamp: 0, windowNumber: 0, context: nil, eventNumber: 0, clickCount: clicks,
-            pressure: 1)
-    else { preconditionFailure("AppKit made no \(type) event") }
-    return event
+) throws -> NSEvent {
+    try mouseEvent(
+        type, at: NSPoint(x: x, y: 4), in: nil, modifiers: option ? .option : [],
+        clickCount: clicks)
 }
 
 /// Drags `grip` `offset` points to the right, Option held or not, as a press, one move and a
 /// release.
 @MainActor
-func drag(_ grip: ColumnGripView, by offset: Double, option: Bool = false) {
-    grip.mouseDown(with: gripEvent(.leftMouseDown, x: 100, option: option))
-    grip.mouseDragged(with: gripEvent(.leftMouseDragged, x: 100 + offset, option: option))
-    grip.mouseUp(with: gripEvent(.leftMouseUp, x: 100 + offset, option: option))
+func drag(_ grip: ColumnGripView, by offset: Double, option: Bool = false) throws {
+    try grip.mouseDown(with: gripEvent(.leftMouseDown, x: 100, option: option))
+    try grip.mouseDragged(with: gripEvent(.leftMouseDragged, x: 100 + offset, option: option))
+    try grip.mouseUp(with: gripEvent(.leftMouseUp, x: 100 + offset, option: option))
 }
 
 /// Double-clicks `grip`, Option held or not, as AppKit sends it: a click, then a press with a
 /// click count of two.
 @MainActor
-func doubleClick(_ grip: ColumnGripView, option: Bool = false) {
-    grip.mouseDown(with: gripEvent(.leftMouseDown, x: 100, option: option))
-    grip.mouseUp(with: gripEvent(.leftMouseUp, x: 100, option: option))
-    grip.mouseDown(with: gripEvent(.leftMouseDown, x: 100, option: option, clicks: 2))
-    grip.mouseUp(with: gripEvent(.leftMouseUp, x: 100, option: option, clicks: 2))
+func doubleClick(_ grip: ColumnGripView, option: Bool = false) throws {
+    try grip.mouseDown(with: gripEvent(.leftMouseDown, x: 100, option: option))
+    try grip.mouseUp(with: gripEvent(.leftMouseUp, x: 100, option: option))
+    try grip.mouseDown(with: gripEvent(.leftMouseDown, x: 100, option: option, clicks: 2))
+    try grip.mouseUp(with: gripEvent(.leftMouseUp, x: 100, option: option, clicks: 2))
 }
 
 /// What a grip reported, in order.
@@ -52,28 +48,28 @@ private final class GripLog {
     }
 }
 
-@MainActor @Test func aDragReportsItsOffsetFromWhereItStarted() {
+@MainActor @Test func aDragReportsItsOffsetFromWhereItStarted() throws {
     let grip = ColumnGripView(
         frame: NSRect(x: 0, y: 0, width: ColumnGripView.thickness, height: 400))
     let log = GripLog()
     log.attach(to: grip)
 
-    drag(grip, by: -30)
-    drag(grip, by: 12, option: true)
+    try drag(grip, by: -30)
+    try drag(grip, by: 12, option: true)
 
     #expect(
         log.calls == ["begin false", "resize -30.0", "end", "begin true", "resize 12.0", "end"])
 }
 
 /// The first click of a double-click starts and ends a drag that moves nothing; the second fits.
-@MainActor @Test func aDoubleClickFitsAndOptionFitsEveryColumn() {
+@MainActor @Test func aDoubleClickFitsAndOptionFitsEveryColumn() throws {
     let grip = ColumnGripView(
         frame: NSRect(x: 0, y: 0, width: ColumnGripView.thickness, height: 400))
     let log = GripLog()
     log.attach(to: grip)
 
-    doubleClick(grip)
-    doubleClick(grip, option: true)
+    try doubleClick(grip)
+    try doubleClick(grip, option: true)
 
     #expect(
         log.calls == ["begin false", "end", "fit false", "begin true", "end", "fit true"])

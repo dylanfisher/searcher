@@ -12,7 +12,7 @@ import Testing
 /// table first responder.
 @MainActor
 private struct Fixture {
-    let window = testWindow(size: NSSize(width: 800, height: 400))
+    let window = testWindow(size: testListSize)
     let pane: Pane
     let controller: PaneViewController
     let table = ListingTableView()
@@ -33,7 +33,7 @@ private struct Fixture {
         controller = PaneViewController(
             pane: pane, iconCache: TypeIconCache { _ in NSImage() }, formatter: .init(),
             tableView: table, monitorsFolders: false)
-        controller.view.frame = NSRect(x: 0, y: 0, width: 800, height: 400)
+        controller.view.frame = testListFrame
         window.contentView?.addSubview(controller.view)
         let pane = pane
         await settle { pane.state.isLoaded }

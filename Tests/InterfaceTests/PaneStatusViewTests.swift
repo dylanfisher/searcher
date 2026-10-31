@@ -31,13 +31,6 @@ private func kept(listedAt: Date?, isComplete: Bool = true) async -> ListingStat
     ListingState.KeptRows(listing: await someRows(), listedAt: listedAt, isComplete: isComplete)
 }
 
-/// Gives the status view's spinner task a chance to run after a clock advance.
-@MainActor
-private func letTasksRun() async {
-    for _ in 0..<20 { await Task.yield() }
-    try? await Task.sleep(for: .milliseconds(20))
-}
-
 @MainActor @Test func cachedRowsShowTheSpinnerOnlyOnceTheClockPasses150ms() async throws {
     let clock = ManualClock()
     let view = statusView(clock: clock)
@@ -46,7 +39,8 @@ private func letTasksRun() async {
         .cachedRefreshing(await someRows(), listedAt: fiveMinutesAgo), location: album,
         volumeName: "music")
     clock.advance(by: LoadTimeouts.spinnerDelay - .milliseconds(1))
-    await letTasksRun()
+    // The spinner's wait goes on, so the spinner can't show before the next advance.
+    await settle { clock.waitingSleeps == 1 }
 
     #expect(view.spinner.isHidden)
     #expect(view.note.isHidden)
@@ -76,7 +70,7 @@ private func letTasksRun() async {
         .offline(await kept(listedAt: fiveMinutesAgo, isComplete: false)), location: album,
         volumeName: "music")
     clock.advance(by: LoadTimeouts.spinnerDelay)
-    await letTasksRun()
+    try await waitOutQuietPeriod()
 
     #expect(view.note.stringValue == "music is offline. Listed 5 minutes ago.")
     #expect(!view.note.isHidden)
@@ -157,7 +151,7 @@ private func letTasksRun() async {
     view.show(.loading, location: album, volumeName: nil)
     view.show(.loaded(rows), location: album, volumeName: nil)
     clock.advance(by: LoadTimeouts.spinnerDelay)
-    await letTasksRun()
+    try await waitOutQuietPeriod()
 
     #expect(view.spinner.isHidden)
 }

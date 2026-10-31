@@ -35,7 +35,7 @@ private struct Fixture {
             pane: pane,
             iconCache: TypeIconCache(makeIcon: { _ in Self.typeIcon }, readIcons: readIcons),
             formatter: .init(), tableView: ListingTableView(), monitorsFolders: monitorsFolders)
-        controller.view.frame = NSRect(x: 0, y: 0, width: 800, height: 400)
+        controller.view.frame = testListFrame
         await settle {
             switch pane.state {
             case .loaded, .notConnected: true
@@ -202,10 +202,7 @@ private struct Fixture {
     await settle { pane.state.isLoaded }
     let pasteboard = testPasteboard()
     defer { pasteboard.releaseGlobally() }
-    let item = NSPasteboardItem()
-    item.setString(URL(fileURLWithPath: "/Users/someone/a.txt").absoluteString, forType: .fileURL)
-    #expect(pasteboard.writeObjects([item]))
-    let info = StubDraggingInfo(pasteboard: pasteboard, mask: [.copy, .move, .generic, .link])
+    let info = dragInfo(of: [URL(fileURLWithPath: "/Users/someone/a.txt")], on: pasteboard)
     func mainRow() throws -> Int { try #require(pane.state.listing?.row(named: "main")) }
     func ejects(row: Int) -> Bool {
         list.contextMenu(forRow: row).items.contains { $0.title == "Eject “main”" }

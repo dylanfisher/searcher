@@ -24,7 +24,7 @@ private final class KeyWindow: NSWindow {
 private final class Fixture {
     let folder: TemporaryFolder
     let window = KeyWindow(
-        contentRect: NSRect(x: 0, y: 0, width: 800, height: 400), styleMask: [.titled],
+        contentRect: testListFrame, styleMask: [.titled],
         backing: .buffered, defer: true)
     let pane: Pane
     let controller: PaneViewController
@@ -58,7 +58,7 @@ private final class Fixture {
             }, onAnyFinish: { feed.yield($0) })
         history.follow(finished)
         window.isReleasedWhenClosed = false
-        controller.view.frame = NSRect(x: 0, y: 0, width: 800, height: 400)
+        controller.view.frame = testListFrame
         window.contentView?.addSubview(controller.view)
         let pane = pane
         await settle { pane.state.isLoaded && (!monitors || pane.monitor != nil) }
@@ -465,7 +465,7 @@ func eachRenameStartsWithNothingToUndo(closingByReturn: Bool) async throws {
     #expect(fixture.field.message == RenameFieldController.message(for: .colon))
     #expect(fixture.field.isEditing)
     _ = try fixture.editor()
-    try await Task.sleep(for: .milliseconds(100))
+    try await waitOutQuietPeriod()
     #expect(fixture.operationCount == 0)
     #expect(fixture.exists("song.flac"))
 
@@ -504,7 +504,7 @@ func eachRenameStartsWithNothingToUndo(closingByReturn: Bool) async throws {
 
     #expect(!fixture.field.isShown)
     #expect(fixture.window.firstResponder === fixture.controller.keyView)
-    try await Task.sleep(for: .milliseconds(100))
+    try await waitOutQuietPeriod()
     #expect(fixture.operationCount == 0)
     #expect(fixture.exists("song.flac"))
     #expect(await fixture.settledSelectedNames() == ["song.flac"])
@@ -545,7 +545,7 @@ func eachRenameStartsWithNothingToUndo(closingByReturn: Bool) async throws {
 
     await settle { fixture.exists("untitled folder") }
     await settle { fixture.pane.state.listing?.row(named: "untitled folder") != nil }
-    try await Task.sleep(for: .milliseconds(100))
+    try await waitOutQuietPeriod()
     #expect(!fixture.field.isShown)
     #expect(await fixture.settledSelectedNames() == ["song.flac"])
 }
@@ -683,7 +683,7 @@ private func showColumns(_ fixture: Fixture) async throws -> ListingViewControll
 
     #expect(!fixture.field.isShown)
     #expect(fixture.window.firstResponder === fixture.controller.keyView)
-    try await Task.sleep(for: .milliseconds(100))
+    try await waitOutQuietPeriod()
     #expect(fixture.operationCount == 0)
 }
 
@@ -703,7 +703,7 @@ private func showColumns(_ fixture: Fixture) async throws -> ListingViewControll
     await settle { fixture.pane.state.listing?.row(named: "new.txt") != nil }
     await fixture.select("new.txt")
 
-    try await Task.sleep(for: .milliseconds(100))
+    try await waitOutQuietPeriod()
     #expect(!fixture.field.isShown)
 }
 
@@ -719,7 +719,8 @@ private func showColumns(_ fixture: Fixture) async throws -> ListingViewControll
     try fixture.type("tune")
     try fixture.send(#selector(NSResponder.insertNewline(_:)))
     await settle { fixture.exists("tune.flac") }
-    try await Task.sleep(for: .milliseconds(100))
+    // The field waits for the patch.
+    await settle { clock.waitingSleeps == 1 }
     #expect(fixture.field.isShown)
     #expect(fixture.pane.state.listing?.row(named: "song.flac") != nil)
 
@@ -764,12 +765,14 @@ private final class FirstListingOnly: Lister, @unchecked Sendable {
     try fixture.type("tune")
     try fixture.send(#selector(NSResponder.insertNewline(_:)))
     await settle { fixture.exists("tune.flac") }
-    try await Task.sleep(for: .milliseconds(100))
+    // The field waits for the patch.
+    await settle { clock.waitingSleeps == 1 }
     #expect(fixture.field.isShown)
 
     clock.advance(by: RenameFieldController.patchTimeout)
     #expect(await lister.calls.wait { $0.count == 2 })
-    try await Task.sleep(for: .milliseconds(100))
+    // The advance ended the first wait; the field waits again, for the relist.
+    await settle { clock.waitingSleeps == 1 }
     #expect(fixture.field.isShown)
     clock.advance(by: RenameFieldController.patchTimeout)
 
@@ -856,7 +859,7 @@ extension Fixture {
     fixture.clickElsewhere()
     fixture.pane.navigate(to: fixture.pane.location.folderChild(named: "sub"))
 
-    try await Task.sleep(for: .milliseconds(200))
+    try await waitOutQuietPeriod()
     #expect(fixture.exists("song.flac"))
     #expect(fixture.exists("sub/song.flac"))
     #expect(!fixture.exists("sub/tune.flac"))
@@ -927,7 +930,7 @@ extension Fixture {
     #expect(fixture.field.message == RenameFieldController.message(for: .colon))
     #expect(fixture.field.isEditing)
     #expect(fixture.field.field.stringValue == "a:b.flac")
-    try await Task.sleep(for: .milliseconds(100))
+    try await waitOutQuietPeriod()
     #expect(fixture.operationCount == 0)
     #expect(fixture.exists("song.flac"))
 }
@@ -947,7 +950,7 @@ extension Fixture {
 
     #expect(!fixture.field.isShown)
     #expect(fixture.field.message == nil)
-    try await Task.sleep(for: .milliseconds(100))
+    try await waitOutQuietPeriod()
     #expect(fixture.hasKeys(other))
     #expect(fixture.operationCount == 0)
     #expect(fixture.exists("song.flac"))
@@ -963,14 +966,15 @@ extension Fixture {
 
     #expect(!fixture.field.isShown)
     #expect(fixture.hasKeys(other))
-    try await Task.sleep(for: .milliseconds(100))
+    try await waitOutQuietPeriod()
     #expect(fixture.operationCount == 0)
 }
 
 @MainActor @Test func returnWhileTheRenameWaitsForItsRowStartsNoSecondRename() async throws {
     let fixture = try await Fixture("song.flac", monitors: false)
     defer { fixture.stop() }
-    fixture.field.startWait = DeadlineWait.make(on: ManualClock())
+    let clock = ManualClock()
+    fixture.field.startWait = DeadlineWait.make(on: clock)
     await fixture.select("song.flac")
     try fixture.press(returnKey)
     try fixture.type("tune")
@@ -980,7 +984,8 @@ extension Fixture {
     try fixture.press(returnKey)
     #expect(!fixture.field.isEditing)
     await settle { fixture.exists("tune.flac") }
-    try await Task.sleep(for: .milliseconds(100))
+    // The field waits for the patch.
+    await settle { clock.waitingSleeps == 1 }
     try fixture.press(returnKey)
 
     #expect(!fixture.field.isEditing)
@@ -993,13 +998,14 @@ extension Fixture {
 /// shows the new name over the old row.
 @MainActor
 private func renameAndWait(_ fixture: Fixture) async throws {
-    fixture.field.startWait = DeadlineWait.make(on: ManualClock())
+    let clock = ManualClock()
+    fixture.field.startWait = DeadlineWait.make(on: clock)
     await fixture.select("song.flac")
     try fixture.press(returnKey)
     try fixture.type("tune")
     try fixture.send(#selector(NSResponder.insertNewline(_:)))
     await settle { fixture.exists("tune.flac") }
-    try await Task.sleep(for: .milliseconds(100))
+    await settle { clock.waitingSleeps == 1 }
     #expect(fixture.field.isShown)
 }
 
@@ -1056,7 +1062,7 @@ private func renameAndWait(_ fixture: Fixture) async throws {
     #expect(NSApplication.shared.sendAction(action, to: taker, from: undo))
 
     #expect(editor.string == "b.txt")
-    try await Task.sleep(for: .milliseconds(100))
+    try await waitOutQuietPeriod()
     #expect(fixture.operationCount == operations)
     #expect(fixture.exists("b.txt"))
     #expect(fixture.history.canUndo)

@@ -4,15 +4,6 @@ import Testing
 
 @testable import Interface
 
-/// A pasteboard of the test's own, so a test never writes the user's clipboard. Released when
-/// `body` returns.
-@MainActor
-private func withTestPasteboard(_ body: (NSPasteboard) throws -> Void) rethrows {
-    let pasteboard = testPasteboard()
-    defer { pasteboard.releaseGlobally() }
-    try body(pasteboard)
-}
-
 private let files = [
     URL(fileURLWithPath: "/Users/someone/report 3.txt"),
     URL(fileURLWithPath: "/Users/someone/Café/notes"),

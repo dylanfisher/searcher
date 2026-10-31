@@ -1419,7 +1419,7 @@ private func resizeColumn(_ index: Int, of controller: BrowserWindowController, 
     throws
 {
     let columns = controller.paneViewController.columnViewController
-    drag(try #require(columns.grip(forColumnAt: index + 1)), by: offset)
+    try drag(try #require(columns.grip(forColumnAt: index + 1)), by: offset)
 }
 
 @MainActor private var standard: Double { Settings.defaultColumnWidth }
@@ -1565,7 +1565,7 @@ private func resizedColumnWindow(in windows: WorkspaceWindows) async throws
     _ = try await showColumns(in: other)
 
     let columns = other.paneViewController.columnViewController
-    drag(try #require(columns.grip(forColumnAt: 1)), by: 40, option: true)
+    try drag(try #require(columns.grip(forColumnAt: 1)), by: 40, option: true)
     #expect(await saveAll(windows))
 
     #expect(shownColumnWidths(saved) == [standard + 40, standard + 40])
@@ -1584,11 +1584,11 @@ private func resizedColumnWindow(in windows: WorkspaceWindows) async throws
     let columns = controller.paneViewController.columnViewController
     let grip = try #require(columns.grip(forColumnAt: 1))
 
-    grip.mouseDown(with: gripEvent(.leftMouseDown, x: 100))
-    grip.mouseDragged(with: gripEvent(.leftMouseDragged, x: 150))
-    grip.mouseDragged(with: gripEvent(.leftMouseDragged, x: 100))
-    grip.mouseUp(with: gripEvent(.leftMouseUp, x: 100))
-    drag(grip, by: 0)
+    try grip.mouseDown(with: gripEvent(.leftMouseDown, x: 100))
+    try grip.mouseDragged(with: gripEvent(.leftMouseDragged, x: 150))
+    try grip.mouseDragged(with: gripEvent(.leftMouseDragged, x: 100))
+    try grip.mouseUp(with: gripEvent(.leftMouseUp, x: 100))
+    try drag(grip, by: 0)
     #expect(await saveAll(windows))
 
     #expect(controller.window?.isDocumentEdited == false)

@@ -12,7 +12,7 @@ import Testing
 
 /// The mask AppKit gives a destination for each set of keys held, from a source that allows
 /// every operation, as Finder and the list do.
-private let noKeys: NSDragOperation = [.copy, .move, .generic, .link]
+private let noKeys = StubDraggingInfo.noKeys
 private let option: NSDragOperation = .copy
 private let command: NSDragOperation = .generic
 private let commandOption: NSDragOperation = .link
@@ -121,7 +121,7 @@ private func twoVolumes() async -> MountTable {
 @MainActor
 private final class Fixture {
     let root: TemporaryFolder
-    let window = testWindow(size: NSSize(width: 800, height: 400))
+    let window = testWindow(size: testListSize)
     let actions = StubSystemActions()
     let pane: Pane
     let controller: PaneViewController
@@ -168,7 +168,7 @@ private final class Fixture {
         }
         let mounts = MountTable(read: { [volumes] in volumes })
         window.isReleasedWhenClosed = false
-        controller.view.frame = NSRect(x: 0, y: 0, width: 800, height: 400)
+        controller.view.frame = testListFrame
         window.contentView?.addSubview(controller.view)
         let pane = pane
         await settle { pane.state.isLoaded && pane.monitor != nil && mounts.isRead }
@@ -184,19 +184,7 @@ private final class Fixture {
 
     /// Puts `urls` on the drag's pasteboard as Finder writes them, and returns its info.
     func drag(_ urls: [URL], mask: NSDragOperation = noKeys) -> StubDraggingInfo {
-        pasteboard.clearContents()
-        let items = urls.map { url in
-            let item = NSPasteboardItem()
-            item.setString(url.absoluteString, forType: .fileURL)
-            return item
-        }
-        #expect(pasteboard.writeObjects(items))
-        // A drop reads the URLs back; if the pasteboard server gave none, the drop would be nil and
-        // a test would fail far from the cause.
-        #expect(
-            PasteboardFileClipboard(pasteboard: pasteboard).fileURLs().map(\.path)
-                == urls.map(\.path))
-        return StubDraggingInfo(pasteboard: pasteboard, mask: mask)
+        dragInfo(of: urls, on: pasteboard, mask: mask)
     }
 
     func row(_ name: String) throws -> Int {
@@ -398,7 +386,7 @@ private final class Fixture {
     let parent = fixture.drag([fixture.folder])
     #expect(fixture.validate(parent, row: -1, .on) == [])
 
-    try await Task.sleep(for: .milliseconds(100))
+    try await waitOutQuietPeriod()
     #expect(fixture.operations.isEmpty)
 }
 
@@ -416,7 +404,7 @@ private final class Fixture {
     let opened = fixture.actions.openedWithApp
     #expect(opened.map { $0.urls.map(\.path) } == [sources.map(\.path)])
     #expect(opened.map(\.application.path) == [fixture.folder.path + "/Tool.app"])
-    try await Task.sleep(for: .milliseconds(100))
+    try await waitOutQuietPeriod()
     #expect(fixture.operations.isEmpty)
     #expect(fixture.exists(sources[0]))
 }
@@ -899,16 +887,14 @@ private let readsToTimeOut = Int(
     let controller = PaneViewController(
         pane: pane, iconCache: TypeIconCache { _ in NSImage() }, formatter: .init(),
         tableView: ListingTableView(), monitorsFolders: false)
-    controller.view.frame = NSRect(x: 0, y: 0, width: 800, height: 400)
+    controller.view.frame = testListFrame
     let list = controller.listingViewController
     list.fileOperations = FileOperationQueue(prompts: .unexpected) { _ in }
     list.mountTable = mounts
     let pasteboard = testPasteboard()
     defer { pasteboard.releaseGlobally() }
-    let item = NSPasteboardItem()
-    item.setString(URL(fileURLWithPath: "/Users/someone/a.txt").absoluteString, forType: .fileURL)
-    #expect(pasteboard.writeObjects([item]))
-    let info = StubDraggingInfo(pasteboard: pasteboard, mask: noKeys)
+    let info = dragInfo(
+        of: [URL(fileURLWithPath: "/Users/someone/a.txt")], on: pasteboard, mask: noKeys)
     func validate(row: Int, _ operation: NSTableView.DropOperation) -> NSDragOperation {
         list.tableView(
             list.tableView, validateDrop: info, proposedRow: row, proposedDropOperation: operation)

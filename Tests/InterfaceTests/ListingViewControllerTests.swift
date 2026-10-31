@@ -38,7 +38,7 @@ func controller(
     let controller = ListingViewController(
         pane: pane, iconCache: iconCache, formatter: formatter, tableView: tableView)
     pane.onChange = { [weak controller] in controller?.paneDidChange() }
-    controller.view.frame = NSRect(x: 0, y: 0, width: 800, height: 400)
+    controller.view.frame = testListFrame
     await settle { pane.state.isLoaded }
     return controller
 }
@@ -517,7 +517,7 @@ private func rowEdges(of controller: ListingViewController) throws -> (
     let controller = await controller(showing: entries)
     let table = controller.tableView
 
-    controller.view.frame = NSRect(x: 0, y: 0, width: 800, height: 400)
+    controller.view.frame = testListFrame
     controller.view.layoutSubtreeIfNeeded()
     let tall = controller.pane.visibleRowCount
     controller.view.frame = NSRect(x: 0, y: 0, width: 800, height: 200)
@@ -1125,6 +1125,10 @@ private final class HoldableLister: Lister, @unchecked Sendable {
     private let condition = NSCondition()
     private var folders: [String: [DirectoryEntry]]
     private var isHeld = false
+    private var heldCallCount = 0
+
+    /// Calls waiting for `release`.
+    var heldCalls: Int { condition.withLock { heldCallCount } }
 
     init(_ folders: [String: [DirectoryEntry]] = [:]) {
         self.folders = folders
@@ -1147,7 +1151,11 @@ private final class HoldableLister: Lister, @unchecked Sendable {
 
     func list(_ path: String, onBatch: ([DirectoryEntry]) throws -> Void) throws {
         condition.lock()
-        while isHeld { condition.wait() }
+        if isHeld {
+            heldCallCount += 1
+            while isHeld { condition.wait() }
+            heldCallCount -= 1
+        }
         let entries = folders[path]
         condition.unlock()
         guard let entries else { throw ListingError(path: path, code: ENOENT) }
@@ -1183,7 +1191,7 @@ private func sizedController(
         pane: pane, iconCache: TypeIconCache(), formatter: formatter,
         tableView: ListingTableView())
     pane.onChange = { [weak controller] in controller?.paneDidChange() }
-    controller.view.frame = NSRect(x: 0, y: 0, width: 800, height: 400)
+    controller.view.frame = testListFrame
     await settle { pane.state.isLoaded }
     return controller
 }
@@ -1263,7 +1271,8 @@ private func folderSize(_ name: String, in pane: Pane) -> Listing.FolderSizeValu
     await settle { !pane.waitingSizes.isEmpty }
     await settle { clock.waitingSleeps == 1 }
     clock.advance(by: Pane.sizeBatchInterval - .milliseconds(1))
-    try await Task.sleep(for: .milliseconds(50))
+    // The batch's wait goes on, so no batch can start before the next advance.
+    #expect(clock.waitingSleeps == 1)
     #expect(folderSize("b", in: pane) == nil)
 
     clock.advance(by: .milliseconds(1))
@@ -1304,7 +1313,7 @@ private func folderSize(_ name: String, in pane: Pane) -> Listing.FolderSizeValu
     let controller = await sizedController(
         showing: [folder("Music"), file("notes", size: 500)], walks: walks,
         settings: untouchedSettings())
-    try await Task.sleep(for: .milliseconds(50))
+    try await waitOutQuietPeriod()
 
     #expect(walks.volumeReads == 0)
     #expect(walks.started.isEmpty)
@@ -1347,7 +1356,7 @@ private func folderSize(_ name: String, in pane: Pane) -> Listing.FolderSizeValu
     lister.hold()
     let version = pane.stateVersion
     pane.reload()
-    try await Task.sleep(for: .milliseconds(20))
+    await settle { lister.heldCalls == 1 }
     settings.folderSizes = false
     lister.release()
     await settle { pane.stateVersion != version && pane.state.isLoaded }
@@ -1370,7 +1379,7 @@ private func folderSize(_ name: String, in pane: Pane) -> Listing.FolderSizeValu
 
     controller.pane.navigate(to: Location(path: "/other"))
     await settle { controller.pane.state.isLoaded }
-    try await Task.sleep(for: .milliseconds(50))
+    try await waitOutQuietPeriod()
 
     #expect(walks.cancelled.isEmpty)
     walks.release("/folder/Music", bytes: 1)
@@ -1386,7 +1395,7 @@ private func folderSize(_ name: String, in pane: Pane) -> Listing.FolderSizeValu
     await settle { walks.cancelled == ["/folder/Music"] }
     let trail = try #require(pane.columnTrail)
     await settle { trail.focused.pane.state.isLoaded }
-    try await Task.sleep(for: .milliseconds(50))
+    try await waitOutQuietPeriod()
 
     #expect(walks.started == ["/folder/Music"])
 }
@@ -1405,7 +1414,7 @@ private func folderSize(_ name: String, in pane: Pane) -> Listing.FolderSizeValu
         pane.reload()
         await settle { pane.stateVersion != version && pane.state.isLoaded }
     }
-    try await Task.sleep(for: .milliseconds(50))
+    try await waitOutQuietPeriod()
 
     #expect(try sizeText(controller) == ["4 MB"])
     #expect(walks.started.count == 1)
@@ -1455,9 +1464,9 @@ private func folderSize(_ name: String, in pane: Pane) -> Listing.FolderSizeValu
         })
     #expect(sizes[Array(composed.utf8)] == .size(bytes: 1_000, isPartial: false))
     #expect(sizes[Array(decomposed.utf8)] == .size(bytes: 2_000, isPartial: false))
-    try await Task.sleep(for: .milliseconds(100))
+    try await waitOutQuietPeriod()
     clock.advance(by: Pane.sizeBatchInterval)
-    try await Task.sleep(for: .milliseconds(100))
+    try await waitOutQuietPeriod()
     #expect(walks.started.count == 2)
 }
 
@@ -1515,7 +1524,7 @@ private func folderSize(_ name: String, in pane: Pane) -> Listing.FolderSizeValu
 
     pane.isVisible = false
     await settle { walks.cancelled == ["/folder/Music"] }
-    try await Task.sleep(for: .milliseconds(50))
+    try await waitOutQuietPeriod()
     #expect(walks.started.count == 1)
 
     pane.isVisible = true
@@ -1590,7 +1599,7 @@ private func folderSize(_ name: String, in pane: Pane) -> Listing.FolderSizeValu
     VolumeEvents.willUnmount(at: "/volume-d/music")
 
     await settle { walks.cancelled == ["/volume-d/music"] }
-    try await Task.sleep(for: .milliseconds(50))
+    try await waitOutQuietPeriod()
     #expect(walks.cancelled == ["/volume-d/music"])
     _ = controller
 }
@@ -1619,7 +1628,7 @@ private func photoController(
         pane: pane, iconCache: TypeIconCache { _ in typeIcon }, formatter: .init(),
         tableView: ListingTableView())
     pane.onChange = { [weak controller] in controller?.paneDidChange() }
-    controller.view.frame = NSRect(x: 0, y: 0, width: 800, height: 400)
+    controller.view.frame = testListFrame
     await settle { pane.state.isLoaded }
     controller.view.layoutSubtreeIfNeeded()
     return controller
@@ -1742,7 +1751,7 @@ private func rowImage(_ controller: ListingViewController, row: Int) -> NSImage?
         pane: pane, iconCache: TypeIconCache { _ in typeIcon }, formatter: .init(),
         tableView: ListingTableView())
     pane.onChange = { [weak controller] in controller?.paneDidChange() }
-    controller.view.frame = NSRect(x: 0, y: 0, width: 800, height: 400)
+    controller.view.frame = testListFrame
     await settle { pane.state.isLoaded }
     controller.view.layoutSubtreeIfNeeded()
 
@@ -1774,7 +1783,7 @@ private func rowImage(_ controller: ListingViewController, row: Int) -> NSImage?
         pane: pane, iconCache: TypeIconCache { _ in typeIcon }, formatter: .init(),
         tableView: ListingTableView())
     pane.onChange = { [weak controller] in controller?.paneDidChange() }
-    controller.view.frame = NSRect(x: 0, y: 0, width: 800, height: 400)
+    controller.view.frame = testListFrame
     await settle { pane.state.isLoaded }
     controller.view.layoutSubtreeIfNeeded()
     #expect(await maker.waitForCalls(1))
@@ -1830,7 +1839,7 @@ private func rowImage(_ controller: ListingViewController, row: Int) -> NSImage?
         pane: pane, iconCache: TypeIconCache { _ in typeIcon }, formatter: .init(),
         tableView: ListingTableView())
     pane.onChange = { [weak controller] in controller?.paneDidChange() }
-    controller.view.frame = NSRect(x: 0, y: 0, width: 800, height: 400)
+    controller.view.frame = testListFrame
     await settle { pane.state.listing != nil }
     controller.view.layoutSubtreeIfNeeded()
     #expect(!controller.askedThumbnails.isEmpty)

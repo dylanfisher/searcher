@@ -535,7 +535,7 @@ func theSortedTitleDrawsAsAppKitsOwnAndTheOthersMuted(
 ) async throws {
     let list = await controller(showing: [file("a")])
     let window = KeyStateWindow(
-        contentRect: NSRect(x: 0, y: 0, width: 800, height: 400), styleMask: [.titled],
+        contentRect: testListFrame, styleMask: [.titled],
         backing: .buffered, defer: true)
     window.isReleasedWhenClosed = false
     window.appearance = NSAppearance(named: appearance)

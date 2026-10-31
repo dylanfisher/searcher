@@ -26,7 +26,7 @@ private struct Post {
 /// table's own selection changes, which `NSTableView` reports to VoiceOver itself, are counted.
 @MainActor
 private final class Fixture {
-    let window = testWindow(size: NSSize(width: 800, height: 400))
+    let window = testWindow(size: testListSize)
     let pane: Pane
     let controller: PaneViewController
     let table = ListingTableView()
@@ -60,7 +60,7 @@ private final class Fixture {
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.selectionChanges += 1 }
         }
-        controller.view.frame = NSRect(x: 0, y: 0, width: 800, height: 400)
+        controller.view.frame = testListFrame
         window.contentView?.addSubview(controller.view)
         window.makeFirstResponder(table)
     }
