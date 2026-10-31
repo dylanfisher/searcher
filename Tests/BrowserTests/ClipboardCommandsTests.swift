@@ -396,7 +396,7 @@ private func names(in folder: String) throws -> Set<String> {
 
     await settle { exists(destination.url.path + "/a.txt") }
     #expect(exists(source.url.path + "/a.txt"))
-    try await Task.sleep(for: quietPeriod)
+    try await waitOutQuietPeriod()
     #expect(to.prompter.confirms.all.isEmpty)
 }
 
@@ -456,7 +456,7 @@ private func names(in folder: String) throws -> Set<String> {
 
     try window.press(cut)
     try window.press(paste)
-    try await Task.sleep(for: quietPeriod)
+    try await waitOutQuietPeriod()
 
     #expect(try names(in: folder.url.path) == ["a.txt"])
     #expect(window.prompter.conflicts.all.isEmpty)
@@ -478,7 +478,7 @@ private func names(in folder: String) throws -> Set<String> {
     try to.press(paste)
 
     await settle { selectedNames(to.pane) == ["a.txt", "b.txt"] }
-    try await Task.sleep(for: quietPeriod)
+    try await waitOutQuietPeriod()
     #expect(to.nameEdits == 0)
 }
 

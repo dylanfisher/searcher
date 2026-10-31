@@ -951,7 +951,8 @@ private struct LoadingThirdColumn {
     let spinners = try fixture.spinners()
     #expect(spinners.allSatisfy { $0.isHidden })
 
-    // Real time passing doesn't show a spinner; only the injected clock does.
+    // Real time passing doesn't show a spinner; only the injected clock does. The wait is
+    // past the spinner's own delay, not the quiet period, since that delay is what it tests.
     try await Task.sleep(for: LoadTimeouts.spinnerDelay * 2)
     #expect(spinners.allSatisfy { $0.isHidden })
 

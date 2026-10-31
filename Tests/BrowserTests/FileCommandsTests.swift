@@ -193,7 +193,7 @@ private let f8 = KeyChord(.function(8))
         window.prompter.confirms.all == [
             .otherPane(.copy([source.url.path + "/a.txt"], into: destination.url.path))
         ])
-    try await Task.sleep(for: quietPeriod)
+    try await waitOutQuietPeriod()
     #expect(!exists(destination.url.path + "/a.txt"))
 
     window.prompter.answer(confirming: true)
@@ -218,7 +218,7 @@ private let f8 = KeyChord(.function(8))
             .otherPane(.move([source.url.path + "/a.txt"], into: destination.url.path))
         ])
     window.prompter.answer(confirming: false)
-    try await Task.sleep(for: quietPeriod)
+    try await waitOutQuietPeriod()
 
     #expect(exists(source.url.path + "/a.txt"))
     #expect(!exists(destination.url.path + "/a.txt"))
@@ -251,7 +251,7 @@ private let f8 = KeyChord(.function(8))
     #expect(try !window.isEnabled(moveToOtherPane))
     try window.press(copyToOtherPane)
     try window.press(moveToOtherPane)
-    try await Task.sleep(for: quietPeriod)
+    try await waitOutQuietPeriod()
 
     #expect(window.prompter.confirms.all.isEmpty)
     #expect(window.tab.layout.panes.count == 1)
@@ -329,7 +329,7 @@ private let f8 = KeyChord(.function(8))
         released = window.pane
         try window.press(newFolder)
         await settle { exists(folder.url.path + "/untitled folder") }
-        try await Task.sleep(for: quietPeriod)
+        try await waitOutQuietPeriod()
         window.pane.close()
     }
 
@@ -343,14 +343,14 @@ private let f8 = KeyChord(.function(8))
     defer { chmod(folder.url.path, 0o755) }
 
     try window.press(newFolder)
-    try await Task.sleep(for: quietPeriod)
+    try await waitOutQuietPeriod()
     #expect(chmod(folder.url.path, 0o755) == 0)
     try write("new.txt", in: folder.url.path)
     window.pane.reload()
     await settle { window.pane.state.listing?.row(named: "new.txt") != nil }
     window.select("new.txt")
 
-    try await Task.sleep(for: quietPeriod)
+    try await waitOutQuietPeriod()
     #expect(window.nameEdits == 0)
 }
 
@@ -377,7 +377,7 @@ private let f8 = KeyChord(.function(8))
     try window.press(newFolder)
     await settle { exists(folder.url.path + "/untitled folder") }
     window.select("b.txt")
-    try await Task.sleep(for: quietPeriod)
+    try await waitOutQuietPeriod()
     window.pane.apply(.relist, at: window.pane.location)
 
     await settle { window.pane.state.listing?.row(named: "untitled folder") != nil }
@@ -417,7 +417,7 @@ private final class NewFolderGate: @unchecked Sendable {
     window.select("b.txt")
     gate.open()
     await settle { exists(folder.url.path + "/untitled folder") }
-    try await Task.sleep(for: quietPeriod)
+    try await waitOutQuietPeriod()
     window.pane.apply(.relist, at: window.pane.location)
 
     await settle { window.pane.state.listing?.row(named: "untitled folder") != nil }
@@ -434,14 +434,14 @@ private final class NewFolderGate: @unchecked Sendable {
 
     try window.press(newFolder)
     await settle { exists(folder.url.path + "/untitled folder") }
-    try await Task.sleep(for: quietPeriod)
+    try await waitOutQuietPeriod()
     window.pane.apply(.relist, at: window.pane.location)
-    try await Task.sleep(for: quietPeriod)
+    try await waitOutQuietPeriod()
     #expect(selectedNames(window.pane) == ["a.txt"])
     window.pane.setFilter("")
 
     await settle { window.pane.state.listing?.row(named: "untitled folder") != nil }
-    try await Task.sleep(for: quietPeriod)
+    try await waitOutQuietPeriod()
     #expect(selectedNames(window.pane) == ["a.txt"])
 }
 
@@ -493,7 +493,7 @@ private final class NewFolderGate: @unchecked Sendable {
     }
     #expect(try window.isEnabled(newFolder))
     try window.press(trash)
-    try await Task.sleep(for: quietPeriod)
+    try await waitOutQuietPeriod()
     #expect(exists(source.url.path + "/a.txt"))
 
     window.select("a.txt")
