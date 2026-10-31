@@ -12,7 +12,6 @@ import Testing
 
 /// The mask AppKit gives a destination for each set of keys held, from a source that allows
 /// every operation, as Finder and the list do.
-private let noKeys = StubDraggingInfo.noKeys
 private let option: NSDragOperation = .copy
 private let command: NSDragOperation = .generic
 private let commandOption: NSDragOperation = .link
@@ -35,8 +34,8 @@ private func twoVolumes() async -> MountTable {
     let home = ["/Users/someone/a.txt"]
     let disk = ["/Volumes/disk/b.txt"]
     let cases: [(String, [String], NSDragOperation, DropOperation?)] = [
-        ("same volume", home, noKeys, .move),
-        ("other volume", disk, noKeys, .copy),
+        ("same volume", home, StubDraggingInfo.noKeys, .move),
+        ("other volume", disk, StubDraggingInfo.noKeys, .copy),
         ("same volume, Option", home, option, .copy),
         ("other volume, Option", disk, option, .copy),
         ("same volume, Command", home, command, .move),
@@ -56,7 +55,7 @@ private func twoVolumes() async -> MountTable {
 
     let mixed = DropOperation(
         dropping: ["/Users/someone/a.txt", "/Volumes/disk/b.txt"], into: "/Users/someone/c",
-        allowed: noKeys, mounts: mounts)
+        allowed: StubDraggingInfo.noKeys, mounts: mounts)
 
     #expect(mixed == .copy)
 }
@@ -74,7 +73,8 @@ private func twoVolumes() async -> MountTable {
 @MainActor @Test func aDropIntoItselfOrItsOwnFolderIsRefused() async {
     let mounts = await twoVolumes()
     func operation(_ sources: [String], into folder: String) -> DropOperation? {
-        DropOperation(dropping: sources, into: folder, allowed: noKeys, mounts: mounts)
+        DropOperation(
+            dropping: sources, into: folder, allowed: StubDraggingInfo.noKeys, mounts: mounts)
     }
 
     #expect(operation(["/Users/someone/Photos"], into: "/Users/someone/Photos") == nil)
@@ -92,7 +92,7 @@ private func twoVolumes() async -> MountTable {
     }
 
     #expect(operation(option) == .duplicate)
-    #expect(operation(noKeys) == nil)
+    #expect(operation(StubDraggingInfo.noKeys) == nil)
     #expect(operation(command) == nil)
     #expect(operation(commandOption) == nil)
     #expect(DropOperation.duplicate.dragOperation(allowed: option) == .copy)
@@ -106,7 +106,8 @@ private func twoVolumes() async -> MountTable {
     await settle { table.isRead }
 
     let operation = DropOperation(
-        dropping: ["/Users/someone/a.txt"], into: "/Users/someone/c", allowed: noKeys,
+        dropping: ["/Users/someone/a.txt"], into: "/Users/someone/c",
+        allowed: StubDraggingInfo.noKeys,
         mounts: table)
 
     #expect(operation == .copy)
@@ -183,7 +184,7 @@ private final class Fixture {
     }
 
     /// Puts `urls` on the drag's pasteboard as Finder writes them, and returns its info.
-    func drag(_ urls: [URL], mask: NSDragOperation = noKeys) -> StubDraggingInfo {
+    func drag(_ urls: [URL], mask: NSDragOperation = StubDraggingInfo.noKeys) -> StubDraggingInfo {
         dragInfo(of: urls, on: pasteboard, mask: mask)
     }
 
@@ -479,7 +480,7 @@ private final class PhotoPromiser: NSObject, NSFilePromiseProviderDelegate {
     fixture.pasteboard.clearContents()
     let provider = NSFilePromiseProvider(fileType: "public.jpeg", delegate: promiser)
     #expect(fixture.pasteboard.writeObjects([provider]))
-    let info = StubDraggingInfo(pasteboard: fixture.pasteboard, mask: noKeys)
+    let info = StubDraggingInfo(pasteboard: fixture.pasteboard, mask: StubDraggingInfo.noKeys)
 
     #expect(fixture.validate(info, row: -1, .on) == .copy)
     #expect(fixture.validate(info, row: try fixture.row("sub"), .on) == .copy)
@@ -894,7 +895,8 @@ private let readsToTimeOut = Int(
     let pasteboard = testPasteboard()
     defer { pasteboard.releaseGlobally() }
     let info = dragInfo(
-        of: [URL(fileURLWithPath: "/Users/someone/a.txt")], on: pasteboard, mask: noKeys)
+        of: [URL(fileURLWithPath: "/Users/someone/a.txt")], on: pasteboard,
+        mask: StubDraggingInfo.noKeys)
     func validate(row: Int, _ operation: NSTableView.DropOperation) -> NSDragOperation {
         list.tableView(
             list.tableView, validateDrop: info, proposedRow: row, proposedDropOperation: operation)

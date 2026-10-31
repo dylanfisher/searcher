@@ -16,11 +16,11 @@ import Testing
 
     settings.applyAppearance(to: view)
     #expect(view.appearance?.name == .darkAqua)
-    #expect(view.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua)
+    #expect(view.effectiveAppearance.isDark)
 
     settings.appearance = .light
     #expect(view.appearance?.name == .aqua)
-    #expect(view.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .aqua)
+    #expect(!view.effectiveAppearance.isDark)
 
     settings.appearance = .auto
     #expect(view.appearance == nil)
