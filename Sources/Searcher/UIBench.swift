@@ -39,22 +39,6 @@ import os
 /// intervals in the `bench` category wrap each span.
 @MainActor
 final class UIBench {
-    /// Presses of each row command other than ↓, in the launch that presses ↓.
-    static let rowCommandPresses = 200
-    /// Cmd-A presses, patches landing with every row selected or after Shift-↓, and clicks
-    /// selecting half the rows, in the same launch.
-    static let allSelectedSamples = 100
-    /// Reloads of W2 with every row selected, and after Cmd-A on the first batch, in the same
-    /// launch. Each lists the folder again.
-    static let reloadSamples = 20
-    /// Type-to-select queries in the same launch, each after a pause that starts a new one.
-    static let typeSelectQueries = 2
-    /// Keys typed per type-to-select query.
-    static let typeSelectLength = 12
-    /// Characters typed into the filter field per launch.
-    static let filterQueryLength = 5
-    /// ↓ presses at most in each column the `column-walk` scenario walks.
-    static let columnWalkPresses = 100
     /// Saved workspaces the sidebar lists while ↓ runs with it shown.
     static let sidebarWorkspaces = 5
 
@@ -239,17 +223,19 @@ final class UIBench {
         try await waitUntilLoaded()
         record.keyDown = try await pressDown(options.keyPresses)
         if options.keyPresses > 0 {
-            try await pressRowCommands(Self.rowCommandPresses)
-            record.selectAll = try await pressSelectAll(Self.allSelectedSamples)
-            record.patchAllSelected = try await patchWithAllSelected(Self.allSelectedSamples)
-            record.reloadAllSelected = try await reloadWithAllSelected(Self.reloadSamples)
+            try await pressRowCommands(UIBenchOptions.rowCommandPresses)
+            record.selectAll = try await pressSelectAll(UIBenchOptions.allSelectedSamples)
+            record.patchAllSelected = try await patchWithAllSelected(
+                UIBenchOptions.allSelectedSamples)
+            record.reloadAllSelected = try await reloadWithAllSelected(UIBenchOptions.reloadSamples)
             // These change the selection from every row, so they come after the cases above.
             record.patchAddingAllSelected = try await patchAddingWithAllSelected(
-                Self.allSelectedSamples)
-            record.clickHalf = try await clickHalf(Self.allSelectedSamples)
-            record.patchAfterShiftDown = try await patchAfterShiftDown(Self.allSelectedSamples)
-            record.loadAfterSelectAll = try await loadAfterSelectAll(Self.reloadSamples)
-            record.typeSelect = try await typeSelect(Self.typeSelectQueries)
+                UIBenchOptions.allSelectedSamples)
+            record.clickHalf = try await clickHalf(UIBenchOptions.allSelectedSamples)
+            record.patchAfterShiftDown = try await patchAfterShiftDown(
+                UIBenchOptions.allSelectedSamples)
+            record.loadAfterSelectAll = try await loadAfterSelectAll(UIBenchOptions.reloadSamples)
+            record.typeSelect = try await typeSelect(UIBenchOptions.typeSelectQueries)
             // The sort change times one selected row, as it did before these cases.
             _ = try await press([.down], "key down before sort")
         }
@@ -399,6 +385,53 @@ final class UIBench {
 
     nonisolated static func milliseconds(_ duration: Duration) -> Double {
         duration / .milliseconds(1)
+    }
+
+    /// Checks `done` at once, then every `interval`, until it returns true, and throws `failure`
+    /// once `timeout` has passed with it still false.
+    func poll(
+        timeout: Duration, every interval: Duration, failure: @autoclosure () -> String,
+        until done: () async throws -> Bool
+    ) async throws {
+        try await poll(deadline: .now + timeout, every: interval, failure: failure, until: done)
+    }
+
+    /// Checks `done` at once, then every `interval`, until it returns true, with no deadline of
+    /// its own: the runner stops a launch that runs past its timeout.
+    func poll(every interval: Duration, until done: () async throws -> Bool) async throws {
+        try await poll(
+            deadline: nil, every: interval,
+            failure: { preconditionFailure("a poll with no deadline never times out") },
+            until: done)
+    }
+
+    private func poll(
+        deadline: ContinuousClock.Instant?, every interval: Duration, failure: () -> String,
+        until done: () async throws -> Bool
+    ) async throws {
+        while try await !done() {
+            if let deadline, ContinuousClock.now >= deadline { throw Failure(failure()) }
+            try await Task.sleep(for: interval)
+        }
+    }
+
+    /// The failure `state` is for the folder at `path`, which names it. Traps on a state that
+    /// isn't one, and on a server's: the bench lists folders, never a server.
+    nonisolated static func failure(of state: ListingState, at path: String) -> Failure {
+        switch state {
+        case .offline:
+            return Failure("\(path) went offline")
+        case .denied(let error), .failed(let error):
+            return Failure("\(path) could not be listed: \(error)")
+        case .notConnected, .serverListed:
+            neverAServer()
+        case .loading, .partial, .loaded, .cachedRefreshing, .slow:
+            preconditionFailure("\(path) is \(state), not a failure")
+        }
+    }
+
+    nonisolated static func neverAServer() -> Never {
+        preconditionFailure("the bench lists folders, never a server")
     }
 
     /// The process's start time from the kernel, moved onto `FrameCommitTimer`'s clock.

@@ -15,7 +15,7 @@ extension BenchCase {
     ]
 
     /// A shown folder no bench creates: the batch names nothing in it to read.
-    static let folderEventsFolder = "/searcher-bench/shown"
+    static let folderEventsFolder = "/\(UIBenchOptions.benchPrefix)/shown"
     static let folderEventsBatch: [FileEvent] =
         (0..<1_000).map {
             FileEvent(

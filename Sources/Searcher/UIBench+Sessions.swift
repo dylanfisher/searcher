@@ -46,7 +46,7 @@ extension UIBench {
         }
         // A pasteboard of its own, so the bench never reads or writes the user's clipboard.
         let pasteboard = NSPasteboard(
-            name: NSPasteboard.Name("searcher-bench-\(UUID().uuidString)"))
+            name: NSPasteboard.Name("\(UIBenchOptions.benchPrefix)-\(UUID().uuidString)"))
         let windows = WorkspaceWindows(
             service: service, mountTable: MountTable(), systemActions: systemActions,
             settings: settings, folderSizes: nil,
@@ -84,17 +84,11 @@ extension UIBench {
                     return false
                 case .partial(let rows), .loaded(let rows), .cachedRefreshing(let rows, _):
                     guard rows.count > 0 else { return false }
-                case .offline:
-                    continuation.resume(
-                        returning: .failure(Failure("\(pane.location.folderPath) went offline")))
-                    return true
-                case .denied(let error), .failed(let error):
+                case .offline, .denied, .failed, .notConnected, .serverListed:
                     continuation.resume(
                         returning: .failure(
-                            Failure("\(pane.location.folderPath) could not be listed: \(error)")))
+                            Self.failure(of: pane.state, at: pane.location.folderPath)))
                     return true
-                case .notConnected, .serverListed:
-                    preconditionFailure("the bench lists folders, never a server")
                 }
                 timeFrame(from: processStart, in: window, UIBenchRecord.launchSpan, launchInterval)
                 {
@@ -203,8 +197,7 @@ extension UIBench {
                 switch update {
                 case .full, .failed, .volumeGone: continuation.resume(returning: update)
                 case .cached, .firstBatch, .slow, .gaveUp: break
-                case .notConnected, .serverListed:
-                    preconditionFailure("the bench lists folders, never a server")
+                case .notConnected, .serverListed: Self.neverAServer()
                 }
             }
         }
@@ -253,7 +246,7 @@ extension UIBench {
 
         // A pasteboard of its own, so the bench never reads or writes the user's clipboard.
         let pasteboard = NSPasteboard(
-            name: NSPasteboard.Name("searcher-bench-\(UUID().uuidString)"))
+            name: NSPasteboard.Name("\(UIBenchOptions.benchPrefix)-\(UUID().uuidString)"))
         let windows = WorkspaceWindows(
             service: ListingService(cache: cache), mountTable: MountTable(),
             systemActions: systemActions, settings: settings, folderSizes: nil,
@@ -302,15 +295,10 @@ extension UIBench {
                         returning: .failure(
                             Failure("\(path) showed its own first batch in place of cached rows")))
                     return true
-                case .offline:
-                    continuation.resume(returning: .failure(Failure("\(path) went offline")))
-                    return true
-                case .denied(let error), .failed(let error):
+                case .offline, .denied, .failed, .notConnected, .serverListed:
                     continuation.resume(
-                        returning: .failure(Failure("\(path) could not be listed: \(error)")))
+                        returning: .failure(Self.failure(of: pane.state, at: path)))
                     return true
-                case .notConnected, .serverListed:
-                    preconditionFailure("the bench lists folders, never a server")
                 }
                 timeFrame(from: start, in: window, Self.restoredCachedRowsSpan, interval) {
                     continuation.resume(returning: .success($0))

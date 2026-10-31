@@ -16,18 +16,18 @@ private func samples(for scenario: Scenario, atFraction fraction: Double) throws
     switch scenario {
     case .columnKeys:
         record.columnDown = try at("B6", 500)
-        record.columnRight = try at("B6", 100)
-        record.columnLeft = try at("B6", 100)
+        record.columnRight = try at("B6", UIBenchOptions.rowCommandPresses / 2)
+        record.columnLeft = try at("B6", UIBenchOptions.rowCommandPresses / 2)
     case .cold:
-        record.coldOpen = try at("B3", 20)
+        record.coldOpen = try at("B3", ColdChildren.count)
     case .revisit:
-        record.revisit = try at("B4", 20)
+        record.revisit = try at("B4", ColdChildren.count)
     case .columnWalk:
         record.columnWalkKey = try at("B6", 120)
     case .splits:
         record.splitDown = try at("B6", 500)
         record.gridDown = try at("B6", 500)
-        record.tenPaneOpen = try at("B2.W2", 20)
+        record.tenPaneOpen = try at("B2.W2", UIBenchOptions.tenPaneOpens)
     case .restoredSession:
         record.launch = try at("B1", UIBenchReport.launches)
     case .restoredNetworkPane:

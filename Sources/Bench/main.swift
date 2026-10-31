@@ -130,7 +130,7 @@ func runUI(
         folders = try ColdChildren.children(of: folder, lister: DirectoryLister())
     }
     // One prefix per run, so a launch that had to be stopped can be cleaned up after.
-    let tempPrefix = "searcher-bench-ui-\(ProcessInfo.processInfo.processIdentifier)"
+    let tempPrefix = "\(UIBenchOptions.benchPrefix)-ui-\(ProcessInfo.processInfo.processIdentifier)"
     var number = 0
     /// Runs one launch of `launchScenario` and returns the samples it wrote.
     func launch(_ launchScenario: UIBenchOptions.Scenario?, keyPresses: Int) throws

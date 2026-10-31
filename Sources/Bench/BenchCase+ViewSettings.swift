@@ -60,7 +60,7 @@ extension BenchCase {
     private static let w2Path = Fixture(.w2).path.path
 
     private static func time(_ change: ViewChange, in path: String) async throws -> Double {
-        let root = try TempRoot(prefix: "searcher-bench-view")
+        let root = try TempRoot(prefix: "\(UIBenchOptions.benchPrefix)-view")
         defer {
             do {
                 try root.remove()

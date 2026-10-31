@@ -38,15 +38,10 @@ extension UIBench {
                             "only the revisit scenario's listing service has a cache")
                     }
                     listing = rows
-                case .offline:
-                    continuation.resume(returning: .failure(Failure("\(path) went offline")))
-                    return true
-                case .denied(let error), .failed(let error):
+                case .offline, .denied, .failed, .notConnected, .serverListed:
                     continuation.resume(
-                        returning: .failure(Failure("\(path) could not be listed: \(error)")))
+                        returning: .failure(Self.failure(of: pane.state, at: path)))
                     return true
-                case .notConnected, .serverListed:
-                    preconditionFailure("the bench lists folders, never a server")
                 }
                 guard listing.count > 0 else {
                     continuation.resume(
@@ -115,49 +110,36 @@ extension UIBench {
     /// Waits for `target`, else the window's pane, to hold its complete listing.
     func waitUntilLoaded(_ target: Pane? = nil) async throws {
         let pane = try target ?? requirePane()
-        let deadline = ContinuousClock.now + .seconds(30)
-        while true {
+        try await poll(
+            timeout: .seconds(30), every: .milliseconds(5),
+            failure: "\(pane.location.folderPath) did not finish loading in 30 s"
+        ) {
             switch pane.state {
-            case .loaded: return
-            case .denied(let error), .failed(let error):
-                throw Failure("\(pane.location.folderPath) could not be listed: \(error)")
-            case .offline:
-                throw Failure("\(pane.location.folderPath) went offline")
-            case .notConnected, .serverListed:
-                preconditionFailure("the bench lists folders, never a server")
-            case .loading, .partial, .cachedRefreshing, .slow: break
+            case .loaded: return true
+            case .denied, .failed, .offline, .notConnected, .serverListed:
+                throw Self.failure(of: pane.state, at: pane.location.folderPath)
+            case .loading, .partial, .cachedRefreshing, .slow: return false
             }
-            guard ContinuousClock.now < deadline else {
-                throw Failure("\(pane.location.folderPath) did not finish loading in 30 s")
-            }
-            try await Task.sleep(for: .milliseconds(5))
         }
     }
 
     /// Waits for `trail` to show `count` columns, as it does once the keys pause for
     /// `ColumnTrail.openDelay`.
     func waitForColumns(_ count: Int, in trail: ColumnTrail) async throws {
-        let deadline = ContinuousClock.now + .seconds(30)
-        while trail.columns.count != count {
-            guard ContinuousClock.now < deadline else {
-                throw Failure(
-                    "column view did not reach \(count) columns in 30 s: "
-                        + "\(trail.columns.map(\.pane.location.folderPath))")
-            }
-            try await Task.sleep(for: .milliseconds(5))
-        }
+        try await poll(
+            timeout: .seconds(30), every: .milliseconds(5),
+            failure: "column view did not reach \(count) columns in 30 s: "
+                + "\(trail.columns.map(\.pane.location.folderPath))"
+        ) { trail.columns.count == count }
     }
 
     /// Waits for `target`, else the window's pane, to finish naming or resolving a selection off
     /// the main thread.
     func waitUntilSettled(_ target: Pane? = nil) async throws {
         let pane = try target ?? requirePane()
-        let deadline = ContinuousClock.now + .seconds(30)
-        while !pane.selection.isSettled {
-            guard ContinuousClock.now < deadline else {
-                throw Failure("the selection did not settle in 30 s: \(pane.selection)")
-            }
-            try await Task.sleep(for: .milliseconds(5))
-        }
+        try await poll(
+            timeout: .seconds(30), every: .milliseconds(5),
+            failure: "the selection did not settle in 30 s: \(pane.selection)"
+        ) { pane.selection.isSettled }
     }
 }

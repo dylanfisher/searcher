@@ -115,6 +115,8 @@ detach() {
   return 1
 }
 
+# The searcher-bench prefix is UIBenchOptions.benchPrefix, spelled again here
+# because a shell script can't import it.
 # Images earlier runs left behind, such as one killed with SIGKILL. A folder
 # whose image is detached and that has nothing mounted under it is removed;
 # one still attached is named, for the user to detach.

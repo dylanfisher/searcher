@@ -19,7 +19,7 @@ extension BenchCase {
     private static let filterQueryLength = 5
 
     private static func timeFilter(_ length: Int, in path: String) async throws -> Double {
-        let root = try TempRoot(prefix: "searcher-bench-filter")
+        let root = try TempRoot(prefix: "\(UIBenchOptions.benchPrefix)-filter")
         defer {
             do {
                 try root.remove()

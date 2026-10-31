@@ -23,9 +23,9 @@ extension BenchCase {
         device: "//bench@nas.invalid/Music", mountPoint: "/bench/Music", kind: .network)
     private static let cachedPath = "/bench/Music/Artist/Album"
 
-    /// 3,200 file names with track numbers, words and extensions, from a fixed seed.
+    /// 3,200 file names with track numbers, words and extensions, from the fixtures' seed.
     private static let cachedEntries: [DirectoryEntry] = {
-        var generator = SeededGenerator(seed: 42)
+        var generator = SeededGenerator(seed: Fixture.seed)
         let words = ["Intro", "Song", "Live", "Remix", "Ünïcødé", "日本語", "Demo", "Outro"]
         let extensions = ["flac", "m4a", "mp3", "jpg", "cue", "log"]
         return (0..<3_200).map { index in
@@ -66,7 +66,7 @@ extension BenchCase {
     /// resolved. The share's read is held until then, as a share that answers late holds it, and
     /// lets the full listing land before the next run.
     private static func timeCachedRows(entries: [DirectoryEntry]) async throws -> Double {
-        let root = try TempRoot(prefix: "searcher-bench-cached")
+        let root = try TempRoot(prefix: "\(UIBenchOptions.benchPrefix)-cached")
         defer {
             do {
                 try root.remove()

@@ -180,15 +180,14 @@ extension UIBench {
         }
         guard try requireWindow().firstResponder === requireController().paneViewController.keyView
         else { throw Failure("the focused pane's table doesn't have the keys") }
-        let deadline = ContinuousClock.now + .seconds(30)
-        while focused.contains(where: { pane, version in
-            guard pane.stateVersion != version, case .loaded = pane.state else { return true }
-            return false
-        }) {
-            guard ContinuousClock.now < deadline else {
-                throw Failure("the panes the focus keys passed did not list again in 30 s")
-            }
-            try await Task.sleep(for: .milliseconds(5))
+        try await poll(
+            timeout: .seconds(30), every: .milliseconds(5),
+            failure: "the panes the focus keys passed did not list again in 30 s"
+        ) {
+            !focused.contains(where: { pane, version in
+                guard pane.stateVersion != version, case .loaded = pane.state else { return true }
+                return false
+            })
         }
     }
 

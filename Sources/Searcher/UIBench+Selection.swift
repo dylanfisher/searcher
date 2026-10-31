@@ -347,11 +347,11 @@ extension UIBench {
         return samples
     }
 
-    /// Types the first `typeSelectLength` characters of the last row with an ASCII name `count`
-    /// times, each after a pause of `TypeSelect.resetInterval` so it starts a new query, and times
-    /// each key from its timestamp to the frame. W2 is sorted by name here, and its last ASCII
-    /// name sorts after most rows, so each key scans most of the listing before it matches.
-    /// Checks the cursor ends on the first row that starts with the typed text.
+    /// Types the first `UIBenchOptions.typeSelectLength` characters of the last row with an ASCII
+    /// name `count` times, each after a pause of `TypeSelect.resetInterval` so it starts a new
+    /// query, and times each key from its timestamp to the frame. W2 is sorted by name here, and
+    /// its last ASCII name sorts after most rows, so each key scans most of the listing before it
+    /// matches. Checks the cursor ends on the first row that starts with the typed text.
     func typeSelect(_ count: Int) async throws -> [Double] {
         let pane = try requirePane()
         guard let listing = pane.state.listing,
@@ -359,7 +359,7 @@ extension UIBench {
                 listing[$0].name.utf8.allSatisfy { $0 < 0x80 }
             })
         else { throw Failure("\(pane.location.folderPath) has no row with an ASCII name to type") }
-        let typed = String(listing[target].name.prefix(Self.typeSelectLength))
+        let typed = String(listing[target].name.prefix(UIBenchOptions.typeSelectLength))
         let keys = typed.map {
             Key(characters: String($0), keyCode: 0, flags: $0.isUppercase ? .shift : [])
         }
