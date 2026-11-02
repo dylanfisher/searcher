@@ -31,9 +31,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             clipboard: PasteboardFileClipboard(pasteboard: .general), store: workspaceStore,
             cache: cache)
     }()
+    /// Runs the dialog palette while its setting is on and Searcher has Accessibility access,
+    /// made at launch, after the config file is read, so a bench launch never makes it
+    /// (docs/decisions/0142-dialog-palette.md).
+    private lazy var dialogPalette = DialogPaletteSetting(settings: settings) { [unowned self] in
+        windows.dialogPalette
+    }
     /// The one Settings window, made the first time App ▸ Settings… asks for it.
     private lazy var settingsWindow = SettingsWindowController(
-        settings: settings, systemActions: systemActions)
+        settings: settings, dialogPalette: dialogPalette, systemActions: systemActions)
     /// Runs the menu items that reach the delegate, made on first use so a bench launch, whose
     /// items are off, never makes it.
     private lazy var appMenu = AppMenuResponder(
@@ -217,6 +223,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
                     file: file, createsFolder: isDefault, reserved: MainMenuBuilder.reservedChords,
                     fixed: MainMenuBuilder.fixedChords, log: { configLogger.error("\($0)") })
             }
+            // With the config file's value of the setting: starts the hotkey if it is on and
+            // Searcher has access, and follows the setting from now on.
+            dialogPalette.refresh()
             // The store reads on its own actor, so the main thread waits on no file. A reveal
             // that came meanwhile opens in front of the restored windows, and in place of the
             // home window when there were none.

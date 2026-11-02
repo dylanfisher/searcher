@@ -1378,7 +1378,7 @@ private func configuredSettings(
 
     let settingsWindow = SettingsWindowController(
         settings: settings, loginItem: StubLoginItem(), fileViewer: StubFileViewerSetting(),
-        systemActions: StubSystemActions())
+        dialogPalette: idleDialogPalette(settings), systemActions: StubSystemActions())
     settingsWindow.shortcuts.postAccessibility = { _, _, _ in }
     let row = try #require(
         settingsWindow.shortcuts.sections.flatMap(\.rows).first {

@@ -36,6 +36,7 @@ private func settingsLogging(_ defaults: UserDefaults, home: String = NSHomeDire
     #expect(settings.showsWorkspacesInSidebar)
     #expect(settings.showsToolbar)
     #expect(settings.showsStatusBar)
+    #expect(!settings.dialogPalette)
 }
 
 /// A favorites list of any other shape, or with any one item of another shape or a path twice,
@@ -410,6 +411,7 @@ private func bindings(_ settings: Settings) throws -> KeyBindings {
     first.showsWorkspacesInSidebar = false
     first.showsToolbar = false
     first.showsStatusBar = false
+    first.dialogPalette = true
     let shortcuts = [
         showPalette: ShortcutOverride(
             primary: .removed, alternate: .chord(KeyChord("o", modifiers: [.command, .shift]))),
@@ -1073,6 +1075,6 @@ private final class WriteSwitch: @unchecked Sendable {
             .showHidden, .hideDSStore, .columnsStartAtHome, .foldersFirst, .folderSizes,
             .terminalBundleID, .commanderFKeys, .hideEmptyOperationsPanel, .columnWidth,
             .appearance, .showsFavoritesInSidebar, .showsLocationsInSidebar,
-            .showsWorkspacesInSidebar, .showsToolbar, .showsStatusBar,
+            .showsWorkspacesInSidebar, .showsToolbar, .showsStatusBar, .dialogPalette,
         ])
 }

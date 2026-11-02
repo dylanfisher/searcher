@@ -21,11 +21,12 @@ private let goToItem = WindowCommands.goToItem
 private func controller(
     _ settings: Settings = untouchedSettings(), loginItem: StubLoginItem = StubLoginItem(),
     fileViewer: StubFileViewerSetting = StubFileViewerSetting(),
+    dialogPalette: DialogPaletteSetting? = nil,
     systemActions: any SystemActions = StubSystemActions()
 ) -> (SettingsWindowController, () -> [NSWindow]) {
     let controller = SettingsWindowController(
         settings: settings, loginItem: loginItem, fileViewer: fileViewer,
-        systemActions: systemActions)
+        dialogPalette: dialogPalette ?? idleDialogPalette(settings), systemActions: systemActions)
     var shown: [NSWindow] = []
     controller.bringForward = { shown.append($0) }
     controller.shortcuts.postAccessibility = { _, _, _ in }
@@ -181,8 +182,26 @@ private func controller(
     let loginItem = StubLoginItem()
     loginItem.statusAfterRegister = .requiresApproval
     let fileViewer = StubFileViewerSetting("com.example.gone")
+    // On, with a hotkey that failed to start while Searcher had access, then without access:
+    // the failure and the message about access show together.
+    let trust = StubAccessibilityTrust(isTrusted: true)
+    let hotkey = StubHotkey()
+    hotkey.fails = true
+    let windows = WorkspaceWindows(
+        service: ListingService(lister: StubLister([:])) { "Test Disk" },
+        mountTable: MountTable(), systemActions: StubSystemActions(), settings: config.settings,
+        folderSizes: nil, clipboard: MemoryClipboard(), store: nil)
+    let dialogPalette = DialogPaletteSetting(settings: config.settings, trust: trust) {
+        windows.makeDialogPalette(hotkey: hotkey, driver: StubDriver())
+    }
+    dialogPalette.postAccessibility = { _, _, _ in }
+    dialogPalette.log = { _ in }
     let (controller, _) = controller(
-        config.settings, loginItem: loginItem, fileViewer: fileViewer)
+        config.settings, loginItem: loginItem, fileViewer: fileViewer,
+        dialogPalette: dialogPalette)
+    controller.general.setUsesDialogPalette(true)
+    trust.isTrusted = false
+    controller.general.refreshDialogPalette()
     controller.general.setOpensAtLogin(true)
     loginItem.failure = CocoaError(.featureUnsupported)
     controller.general.setOpensAtLogin(true)
@@ -196,6 +215,8 @@ private func controller(
     #expect(controller.general.fileViewerNote != nil)
     #expect(controller.general.fileViewerProblem != nil)
     #expect(controller.general.configProblem != nil)
+    #expect(dialogPalette.problem != nil)
+    #expect(dialogPalette.needsTrust)
     let pane = NSHostingController(rootView: GeneralSettingsView(model: controller.general))
     let size = SettingsWindowController.generalSize
 

@@ -58,26 +58,31 @@ public final class SettingsWindowController: NSWindowController, NSToolbarDelega
     /// The General pane's size, as wide as the Shortcuts pane: room for the config file's five
     /// buttons in one row; tall enough for every note and problem its checkboxes and config file
     /// can show at once.
-    nonisolated static let generalSize = NSSize(width: size.width, height: 420)
+    nonisolated static let generalSize = NSSize(width: size.width, height: 540)
 
-    /// A window over `settings`, which the panes read and write, with Searcher's own login item
-    /// and the global file viewer key. The General pane opens the config file through
-    /// `systemActions`.
-    public convenience init(settings: Browser.Settings, systemActions: any SystemActions) {
-        self.init(
-            settings: settings, loginItem: MainAppLoginItem(),
-            fileViewer: GlobalFileViewerSetting(), systemActions: systemActions)
-    }
-
-    /// A window over `settings`, `loginItem` and `fileViewer`; tests pass stubs for them and the
-    /// system actions.
-    init(
-        settings: Browser.Settings, loginItem: any LoginItem, fileViewer: any FileViewerSetting,
+    /// A window over `settings`, which the panes read and write, with Searcher's own login item,
+    /// the global file viewer key and the app's `dialogPalette` setting. The General pane opens
+    /// the config file through `systemActions`.
+    public convenience init(
+        settings: Browser.Settings, dialogPalette: DialogPaletteSetting,
         systemActions: any SystemActions
     ) {
-        general = GeneralSettings(
-            loginItem: loginItem, fileViewer: fileViewer, settings: settings,
+        self.init(
+            settings: settings, loginItem: MainAppLoginItem(),
+            fileViewer: GlobalFileViewerSetting(), dialogPalette: dialogPalette,
             systemActions: systemActions)
+    }
+
+    /// A window over `settings`, `loginItem`, `fileViewer` and `dialogPalette`; tests pass stubs
+    /// for the login item, the file viewer and the system actions, and a dialog palette setting
+    /// over a stub trust and hotkey.
+    init(
+        settings: Browser.Settings, loginItem: any LoginItem, fileViewer: any FileViewerSetting,
+        dialogPalette: DialogPaletteSetting, systemActions: any SystemActions
+    ) {
+        general = GeneralSettings(
+            loginItem: loginItem, fileViewer: fileViewer, dialogPalette: dialogPalette,
+            settings: settings, systemActions: systemActions)
         shortcuts = ShortcutsSettings(settings: settings)
         let window = SettingsWindow(
             contentRect: NSRect(origin: .zero, size: Pane.general.size),
@@ -131,6 +136,7 @@ public final class SettingsWindowController: NSWindowController, NSToolbarDelega
         let window = requiredWindow
         general.refreshLoginItem()
         general.refreshFileViewer()
+        general.refreshDialogPalette()
         if !hasShown {
             window.center()
             hasShown = true
