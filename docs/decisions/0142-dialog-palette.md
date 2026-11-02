@@ -98,11 +98,13 @@ from a process with Accessibility and Input Monitoring:
     it and stops the run loop. `stop` marks the tap stopped under a lock before it invalidates
     the port, and the thread makes the port's run loop source under the same lock, only if the
     tap isn't stopped: a source made from an invalidated port is NULL, and adding it crashes,
-    which a setting turned on and off at once would do. A port that gives no source anyway is
-    logged as an error and the thread ends. The thread runs its run loop in 0.5 s slices and
-    looks at whether the tap was stopped before each, so a `stop` that lands before the loop
-    first runs, when `CFRunLoopStop` has nothing to stop, still ends the thread; a slice that
-    finds no source left ends it too.
+    which a setting turned on and off at once would do. Nothing under the lock waits:
+    `CFMachPortInvalidate`, `CGEvent.tapEnable` and `CFRunLoopStop` run after it is released, so
+    the lock can't deadlock with the thread. A port that gives no source anyway is logged as an
+    error and the thread ends. The thread runs its run loop in 0.5 s slices and looks at whether
+    the tap was stopped before each, so a `stop` that lands before the loop first runs, when
+    `CFRunLoopStop` has nothing to stop, still ends the thread; a slice that finds no source left
+    ends it too.
   - **Staying on.** `tapDisabledByTimeout` and `tapDisabledByUserInput` turn the tap back on,
     unless it was stopped.
 - **Going there.** `DialogDriver.go(to:isFolder:pid:)` runs the steps of `DialogGoTo` on a
@@ -124,10 +126,10 @@ from a process with Accessibility and Input Monitoring:
 
   Each key is posted only while the dialog's app is still frontmost. A frontmost check that
   fails with an Accessibility error stops the press with that error rather than posting the key
-  or counting the app as gone. A press that stops part way
-  posts the key ups for the keys it put down, so no modifier stays held. A read that fails while
-  a step waits counts as not yet, since the dialog changes under it; a step that runs out of time
-  fails with the last read's error, if it had one. Any failure throws `DialogGoFailed`, naming
+  or counting the app as gone. A press that stops part way posts the key ups for the keys it put
+  down, so no modifier stays held. A read that fails while a step waits counts as not yet, since
+  the dialog changes under it; a step that runs out of time fails with the last read's error, if
+  it had one. Any failure throws `DialogGoFailed`, naming
   the step and the reason; nothing is tried again. The caller beeps and logs it. The user presses
   Open or Save.
 - **The dialog palette.** The ⌘K panel ([0087](0087-palette-window.md)) with a dialog's sources,
