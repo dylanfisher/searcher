@@ -287,3 +287,120 @@ private final class Fixture {
     #expect(await fixture.driver.calls.wait { !$0.isEmpty })
     #expect(fixture.windows.folderVisits.history == before)
 }
+
+/// Records the menu items that ran.
+@MainActor
+private final class MenuSpy: NSObject {
+    var ran: [String] = []
+
+    @objc func run(_ sender: NSMenuItem) {
+        ran.append(sender.title)
+    }
+}
+
+/// A view that takes the keys and records Paste, so the test reads no real pasteboard.
+@MainActor
+private final class PasteSpy: NSView {
+    var pastes = 0
+
+    override var acceptsFirstResponder: Bool { true }
+
+    @objc func paste(_ sender: Any?) {
+        pastes += 1
+    }
+}
+
+/// While the panel is over another app's dialog, a Command key the window doesn't take would go
+/// to Searcher's main menu, whose app items run though Searcher isn't active. The panel takes
+/// them all: the editing keys edit the field, and the rest do nothing.
+@MainActor @Test func theDialogPanelKeepsCommandKeysFromSearchersMenu() async throws {
+    let fixture = try await Fixture()
+    try fixture.hotkey.press(pid: dialogPID)
+    let panel = try #require(try fixture.panel.window)
+    let spy = MenuSpy()
+    let menu = NSMenu()
+    for (title, key) in [("Quit", "q"), ("Settings", ","), ("New Window", "n"), ("Hide", "h")] {
+        let item = NSMenuItem(title: title, action: #selector(MenuSpy.run(_:)), keyEquivalent: key)
+        item.target = spy
+        menu.addItem(item)
+    }
+    // As AppKit routes a key down: the key window, then the main menu, then the keys.
+    func press(_ event: NSEvent) {
+        if panel.performKeyEquivalent(with: event) || menu.performKeyEquivalent(with: event) {
+            return
+        }
+        panel.firstResponder?.keyDown(with: event)
+    }
+
+    for key in ["q", ",", "n", "h", "t"] {
+        press(try keyEvent(key, modifiers: .command))
+    }
+
+    #expect(spy.ran == [])
+    #expect(fixture.palette.panel != nil)
+    let editor = try fixture.editor
+    editor.insertText("abc", replacementRange: NSRange(location: 0, length: 0))
+    press(
+        try keyEvent(
+            functionKey(NSLeftArrowFunctionKey), modifiers: arrowFlags.union(.command),
+            keyCode: 123))
+    #expect(editor.selectedRange() == NSRange(location: 0, length: 0))
+    press(try keyEvent("a", modifiers: .command))
+    #expect(editor.selectedRange() == NSRange(location: 0, length: 3))
+    let pasteSpy = PasteSpy()
+    try #require(panel.contentView).addSubview(pasteSpy)
+    #expect(panel.makeFirstResponder(pasteSpy))
+    press(try keyEvent("v", modifiers: .command))
+    #expect(pasteSpy.pastes == 1)
+    #expect(spy.ran == [])
+}
+
+/// The panel shows on the screen the palette picks for the dialog's app.
+@MainActor @Test func thePanelShowsOnTheDialogsScreen() async throws {
+    let fixture = try await Fixture()
+    let screen = try #require(NSScreen.screens.last)
+    var asked: [pid_t] = []
+    fixture.palette.screen = { pid in
+        asked.append(pid)
+        return screen
+    }
+
+    try fixture.hotkey.press(pid: dialogPID)
+
+    #expect(asked == [dialogPID])
+    let frame = try #require(try fixture.panel.window).frame
+    #expect(screen.visibleFrame.contains(frame))
+}
+
+private let primaryScreen = CGRect(x: 0, y: 0, width: 1000, height: 800)
+private let rightScreen = CGRect(x: 1000, y: 200, width: 800, height: 600)
+
+@MainActor @Test func aDialogIsOnTheScreenItOverlapsMost() {
+    let screens = [primaryScreen, rightScreen]
+    // The window server's y runs down from the primary screen's top: this window is on the right
+    // screen's top part, and mostly there though it reaches into the primary one.
+    let straddling = CGRect(x: 900, y: 0, width: 400, height: 300)
+    #expect(
+        DialogScreen.index(ofWindowAt: straddling, on: screens, pointer: CGPoint(x: 10, y: 10))
+            == 1)
+    let onPrimary = CGRect(x: 100, y: 500, width: 300, height: 200)
+    #expect(
+        DialogScreen.index(ofWindowAt: onPrimary, on: screens, pointer: CGPoint(x: 1500, y: 500))
+            == 0)
+}
+
+/// With no window, or one the window server places on no screen, the screen with the pointer is
+/// taken; a pointer on none leaves no screen.
+@MainActor @Test func withNoDialogWindowTheScreenWithThePointerIsTaken() {
+    let screens = [primaryScreen, rightScreen]
+    // In AppKit's coordinates this is below the right screen, at y -400.
+    let offScreen = CGRect(x: 1100, y: 1000, width: 200, height: 200)
+    for bounds in [nil, offScreen] {
+        #expect(
+            DialogScreen.index(ofWindowAt: bounds, on: screens, pointer: CGPoint(x: 1500, y: 500))
+                == 1)
+    }
+    #expect(
+        DialogScreen.index(ofWindowAt: nil, on: [primaryScreen], pointer: CGPoint(x: -50, y: 0))
+            == nil)
+}

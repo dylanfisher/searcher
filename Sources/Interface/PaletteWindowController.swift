@@ -83,6 +83,7 @@ public final class PaletteWindowController: NSWindowController, NSWindowDelegate
         // modal panel level.
         panel.hidesOnDeactivate = !nonactivating
         if nonactivating { panel.level = .modalPanel }
+        panel.keepsCommandKeys = nonactivating
         panel.becomesKeyOnlyIfNeeded = false
         panel.setAccessibilityLabel(label)
         super.init(window: panel)
@@ -229,6 +230,12 @@ private final class PalettePanel: NSPanel {
     var onClosingChord: @MainActor () -> Void = {}
     var switchingChords: @MainActor () -> Set<KeyChord> = { [] }
     var onSwitchingChord: @MainActor () -> Void = {}
+    /// Whether the panel takes every Command key itself, for a panel over another app's dialog.
+    /// A key the window doesn't take goes on to Searcher's main menu, whose app items, such as
+    /// Quit, New Window and Settings, run though Searcher isn't the active app. The editing keys
+    /// go to the field's editor; every other Command key does nothing, without a beep, as one the
+    /// field doesn't use does in ⌘K's panel (docs/decisions/0142-dialog-palette.md).
+    var keepsCommandKeys = false
 
     /// A borderless window refuses the keys unless told otherwise; the field needs them.
     override var canBecomeKey: Bool { true }
@@ -243,6 +250,19 @@ private final class PalettePanel: NSPanel {
             onSwitchingChord()
             return true
         }
-        return super.performKeyEquivalent(with: event)
+        guard keepsCommandKeys, event.modifierFlags.contains(.command) else {
+            return super.performKeyEquivalent(with: event)
+        }
+        if let editing = MainMenuBuilder.actionsRunningCommands.first(where: { action in
+            action.chord.map(candidates.contains) == true
+        }) {
+            // The Edit menu's own actions, sent up from the keys as its items would send them.
+            _ = firstResponder?.tryToPerform(editing.action, with: self)
+        } else if let editor = firstResponder as? NSTextView {
+            // What the field's editor does with the key once the menu has declined it: ⌘← and
+            // the other Command keys bound to a move or a deletion, and nothing for the rest.
+            editor.keyDown(with: event)
+        }
+        return true
     }
 }

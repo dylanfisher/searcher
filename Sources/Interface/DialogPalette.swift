@@ -30,8 +30,8 @@ public final class DialogPalette {
     /// Whether the panel is put on screen. Tests turn it off: on screen it would take the keys
     /// the user types, wherever they are.
     var showsPanel = true
-    /// The screen the panel shows on: the one whose window has the keys, the dialog's.
-    var screen: @MainActor () -> NSScreen? = { NSScreen.main }
+    /// The screen the panel shows on over the dialog of the app with a pid: the dialog's.
+    var screen: @MainActor (pid_t) -> NSScreen? = DialogScreen.screen(of:)
     /// Signals a move that failed. Tests replace it.
     var beep: @MainActor () -> Void = { NSSound.beep() }
     /// Says why a move failed. The message names no path.
@@ -102,7 +102,7 @@ public final class DialogPalette {
             panel = nil
         }
         panel = controller
-        guard let screen = screen() ?? NSScreen.screens.first else {
+        guard let screen = screen(pid) ?? NSScreen.screens.first else {
             preconditionFailure("there is no screen to show the dialog palette on")
         }
         controller.show(on: screen, ordersIn: showsPanel)

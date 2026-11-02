@@ -171,10 +171,27 @@ straight to `go`:
     isn't the active app while it shows, and the modal panel level, the level of a modal Open
     panel, which it shows over. It is ordered in with `orderFrontRegardless` and made key, not
     `makeKeyAndOrderFront`. It has no opener window: closing it gives no window of Searcher's
-    the keys, so they stay with the active app, the dialog's. It shows on `NSScreen.main`, the
-    screen of the window with the keys, at `Settings.palettePlace` as 0087 places it. Reading
-    the dialog's frame through Accessibility would wait on the other app on the main actor,
-    which `NSScreen.main` doesn't.
+    the keys, so they stay with the active app, the dialog's.
+  - **The dialog's screen.** The panel shows at `Settings.palettePlace`, as 0087 places it, on
+    the screen of the dialog's app's front window: the first on-screen window of its pid below
+    the menu bar's level in `CGWindowListCopyWindowInfo`, front to back, which is the dialog or
+    the document window a Save sheet hangs from (`DialogScreen`). The window server answers
+    without asking the app, so the main actor doesn't wait on it, and a window's bounds need no
+    Screen Recording access (only its title does). With no such window, the screen with the
+    pointer. Rejected: `NSScreen.main`, which follows Searcher's own key window or the menu
+    bar's screen, not another app's dialog; and the dialog's Accessibility frame, read on the
+    tap's thread within the chord's deadline and handed over with the pid, which would add a
+    read to the 0.1 s every matching chord may cost and change `DialogHotkey`'s handler.
+  - **Command keys stay in the panel.** A key the key window doesn't take goes on to the main
+    menu, and Searcher's app items, Quit, Hide, Settings and New Window among them, run though
+    Searcher isn't the active app: ⌘Q over a dialog would quit Searcher, and ⌘N would activate
+    it and take the user out of the dialog. So the nonactivating panel takes every Command key
+    itself. Its closing chords close it. The Edit menu's keys (`actionsRunningCommands`: undo,
+    redo, cut, copy, paste, select all) are sent up from the keys as their items would send
+    them. Any other goes to the field's editor, as AppKit would hand it on once the menu
+    declined it, so ⌘← and the other bound moves and deletions work and the rest do nothing,
+    without a beep, as 0087 has it for ⌘K's panel. ⌘K's own panel still offers its keys to
+    the menu.
   - **Folder or file.** A row of `FolderSource` or `PathSource` is a folder: one lists folders
     the panes visited or show, the other only the folders in a typed path. A favorite can be a
     file. Choosing one finds it with `Favorite.resolve`, the sidebar's own read, on a
@@ -240,7 +257,3 @@ straight to `go`:
 - The key codes are read when the hotkey starts. A change of keyboard layout while it runs keeps
   the old ones until it is started again.
 - `EventTapDialogHotkey` keeps running until `stop`; its owner stops it before letting it go.
-- While the dialog palette has the keys, a Command key its field doesn't use is offered to
-  Searcher's main menu, as in ⌘K's panel. The items that need a browser window are off there,
-  but the app's own may run though Searcher isn't active: ⌘, would open Settings and ⌘Q quit.
-  The DP.3 hand check looks at whether they do.
