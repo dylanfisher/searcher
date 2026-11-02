@@ -4,16 +4,16 @@ import Foundation
 /// For a query that starts with `/` or `~` and holds a `/`, the folders in the typed parent: the
 /// text up to the last `/`, expanded by `PathInput`. They are listed through `ListingService`,
 /// off the main actor, and matched by the name typed after that `/`. Each title is the typed
-/// parent followed by the folder's name, and choosing one shows it in the focused pane, its first
-/// row selected once listed. A folder whose name starts with a dot is listed only once the typed
-/// name does too; one hidden by its flag, such as `~/Library`, is always listed, as Finder's Go
-/// to Folder completes it. A streaming source: the parent is listed once while the typed name
-/// changes, and the folders found so far are handed over on every key.
+/// parent followed by the folder's name, and choosing one hands its location to `open`. A folder
+/// whose name starts with a dot is listed only once the typed name does too; one hidden by its
+/// flag, such as `~/Library`, is always listed, as Finder's Go to Folder completes it. A
+/// streaming source: the parent is listed once while the typed name changes, and the folders
+/// found so far are handed over on every key.
 @MainActor
 public final class PathSource: PaletteSource {
     private let service: ListingService
     private let history: @MainActor () -> FolderHistory
-    private let focusedPane: @MainActor @Sendable () -> Pane
+    private let open: @MainActor @Sendable (Location) -> Void
     private let home: String
     private let now: @Sendable () -> Date
     /// The parent being listed, as typed, with its load and the items found so far.
@@ -49,7 +49,7 @@ public final class PathSource: PaletteSource {
         private let typed: String
         private let history: FolderHistory
         private let now: Date
-        private let focusedPane: @MainActor @Sendable () -> Pane
+        private let open: @MainActor @Sendable (Location) -> Void
         // `lock` guards `made` and `storedMadeCount`.
         private let lock = NSLock()
         private var made: [String: PaletteItem] = [:]
@@ -57,13 +57,13 @@ public final class PathSource: PaletteSource {
 
         init(
             location: Location, typed: String, history: FolderHistory, now: Date,
-            focusedPane: @escaping @MainActor @Sendable () -> Pane
+            open: @escaping @MainActor @Sendable (Location) -> Void
         ) {
             self.location = location
             self.typed = typed
             self.history = history
             self.now = now
-            self.focusedPane = focusedPane
+            self.open = open
         }
 
         /// How many items were prepared so far.
@@ -93,27 +93,27 @@ public final class PathSource: PaletteSource {
 
         private func makeItem(named name: String) -> PaletteItem {
             let folder = location.folderChild(named: name)
-            let focusedPane = focusedPane
+            let open = open
             let item = PaletteItem(
                 id: .folder(path: folder.folderPath), title: typed + name,
                 frecency: history.frecency(of: folder.folderPath, at: now),
                 matchOffset: typed.utf8.count
-            ) { focusedPane().navigateSelectingFirstRow(to: folder) }
+            ) { open(folder) }
             made[name] = item
             storedMadeCount += 1
             return item
         }
     }
 
-    /// `focusedPane` is the pane a chosen folder is shown in.
+    /// `open` is what choosing a folder does, as `FolderSource`'s.
     public init(
         service: ListingService, history: @escaping @MainActor () -> FolderHistory,
-        focusedPane: @escaping @MainActor @Sendable () -> Pane, home: String,
+        open: @escaping @MainActor @Sendable (Location) -> Void, home: String,
         now: @escaping @Sendable () -> Date = Date.init
     ) {
         self.service = service
         self.history = history
-        self.focusedPane = focusedPane
+        self.open = open
         self.home = home
         self.now = now
     }
@@ -155,7 +155,7 @@ public final class PathSource: PaletteSource {
         }
         let maker = ItemMaker(
             location: location, typed: typed, history: history(), now: now(),
-            focusedPane: focusedPane)
+            open: open)
         let load = service.load(
             location, priority: .focused, prepare: { maker.items(for: $0) },
             onUpdate: { [weak self] items in

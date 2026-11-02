@@ -55,16 +55,14 @@ private final class PaletteFixture {
                 open: { id in
                     list.open(id) { _ in preconditionFailure("only open workspaces here") }
                 }))
-        let focusedPane: @MainActor @Sendable () -> Pane = { workspace.selectedTab.focusedPane }
+        let open: @MainActor @Sendable (Location) -> Void = { location in
+            workspace.selectedTab.focusedPane.navigateSelectingFirstRow(to: location)
+        }
         let history: @MainActor @Sendable () -> FolderHistory = { state.history }
         sources.append(
-            FolderSource(
-                history: history, workspaces: list, focusedPane: focusedPane, home: home,
-                now: { now }))
+            FolderSource(history: history, workspaces: list, open: open, home: home, now: { now }))
         sources.append(
-            PathSource(
-                service: service, history: history, focusedPane: focusedPane, home: home,
-                now: { now }))
+            PathSource(service: service, history: history, open: open, home: home, now: { now }))
         let ran = ran
         sources.append(
             CommandSource(registry: { state.registry }, run: { ran.append($0) }))
@@ -143,12 +141,27 @@ private final class PaletteFixture {
     fixture.list.add(Workspace(tab: server.tab))
     let source = FolderSource(
         history: { FolderHistory() }, workspaces: fixture.list,
-        focusedPane: { preconditionFailure("nothing is chosen") }, home: home, now: { now })
+        open: { _ in preconditionFailure("nothing is chosen") }, home: home, now: { now })
 
     let items = EventLog<[String]>()
     source.gather("") { items.append($0.map(\.title)) }
 
     #expect(items.all == [["/root"]])
+}
+
+@MainActor @Test func choosingAFolderHandsItsLocationToOpen() throws {
+    var history = FolderHistory()
+    history.visit("\(home)/projects", at: now)
+    let opened = EventLog<Location>()
+    let source = FolderSource(
+        history: { history }, workspaces: WorkspaceList(), open: { opened.append($0) },
+        home: home, now: { now })
+
+    let items = EventLog<[PaletteItem]>()
+    source.gather("") { items.append($0) }
+    try #require(items.all.first?.first).action()
+
+    #expect(opened.all == [Location(path: "\(home)/projects")])
 }
 
 @MainActor @Test func aTypedPathListsItsParentsMatchingFolders() async throws {
@@ -343,16 +356,29 @@ private final class HeldSource: PaletteSource {
 @Test func aSlowOrGivenUpLoadKeepsThePathsFolders() {
     let maker = PathSource.ItemMaker(
         location: Location(path: home), typed: "~/", history: FolderHistory(), now: now,
-        focusedPane: { preconditionFailure("nothing is chosen") })
+        open: { _ in preconditionFailure("nothing is chosen") })
 
     #expect(maker.items(for: .slow(rootVolumeName: "Mac", volumeName: "Mac")) == nil)
     #expect(maker.items(for: .gaveUp(rootVolumeName: "Mac", volumeName: "Mac")) == nil)
 }
 
+@Test func choosingATypedPathsFolderHandsItsLocationToOpen() async throws {
+    let opened = EventLog<Location>()
+    let maker = PathSource.ItemMaker(
+        location: Location(path: home), typed: "~/", history: FolderHistory(), now: now,
+        open: { opened.append($0) })
+    let listing = await Task.detached { Listing([folder("projects")]) }.value
+
+    let item = try #require(maker.items(for: .full(listing, rootVolumeName: "Mac"))?.shown.first)
+    await item.action()
+
+    #expect(opened.all == [Location(path: "\(home)/projects")])
+}
+
 @Test func aFullListingReusesTheItemsOfItsFirstBatch() async {
     let maker = PathSource.ItemMaker(
         location: Location(path: home), typed: "~/", history: FolderHistory(), now: now,
-        focusedPane: { preconditionFailure("nothing is chosen") })
+        open: { _ in preconditionFailure("nothing is chosen") })
     let listing = { (names: [String]) in
         await Task.detached { Listing(names.map(folder) + [file("x.txt")]) }.value
     }

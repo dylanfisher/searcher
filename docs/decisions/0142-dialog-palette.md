@@ -1,0 +1,197 @@
+# 0142. Dialog palette: ⌘K in other apps' Open and Save dialogs, through Accessibility
+
+- **Date:** 2026-11-02
+- **Status:** proposed
+
+## Context
+
+Dylan, 2026-11-02: "is it possible to change the default finder view in windows like when
+opening or selecting a file from within an app (e.g. press cmd+O to open a item, and show searcher
+window instead)", then "i mostly just want cmd+k style features in the dialogs, is that
+possible?". The rows he wants: visited folders, Searcher's open folders and the sidebar favorites,
+not Searcher's selection. Choosing one moves the dialog there, and he presses Open or Save.
+
+No API replaces the system Open and Save panel. In a sandboxed app the panel is drawn out of
+process, by `com.apple.appkit.xpc.openAndSavePanelService`. `NSFileViewer`
+([0137](0137-default-file-viewer.md)) covers reveals only. Steering the real panel through
+Accessibility is what Default Folder X does.
+
+A probe on macOS 26, 2026-11-02, drove TextEdit (sandboxed) and Script Editor (not sandboxed)
+from a process with Accessibility and Input Monitoring:
+
+- **The dialog is the app's focused window, with AXIdentifier `open-panel`** and AXSubrole
+  AXStandardWindow, in both apps. In TextEdit its contents belong to the panel service's pid, and
+  Accessibility still reads them through TextEdit's app element.
+- **The dialog has no path for its folder.** `AXDocument` is nil, and the `where popup`
+  (AXPopUpButton) value is a display name ("Downloads", "⁨TextEdit⁩ — iCloud", with Unicode
+  directional isolates around the app's name). Go to Item over the dialog's folder is therefore
+  out.
+- **⌘⇧G** opens an AXSheet `GoToWindow` holding an AXTextField `PathTextField`, which takes the
+  focus. A posted ⌘⇧G works only with ⌘ and ⇧ posted as key downs of their own (key codes 55 and
+  56) around G (5); flags on the G alone do nothing. The field opens holding the last path,
+  selected.
+- **Setting `AXValue` on `PathTextField`** to an absolute path, then Return (36), moves the
+  dialog, and `where popup` then names the folder. From ⌘K to a moved dialog took 750–1,340 ms,
+  almost all of it the probe waiting up to 1 s for the user's ⌘ to come up.
+- **A `.defaultTap` CGEventTap** on key down at `.cgSessionEventTap` swallowed ⌘K only while the
+  front app's focused window was a panel, and passed it in Searcher and Chrome. The check (the
+  app's focused window and its identifier) took 0–24 ms inside the callback.
+- **Not checked by the probe:** a Save dialog (identifier presumably `save-panel`); a dialog shown
+  as a sheet on a document window (TextEdit's Save: the focused window is the document, the panel
+  an AXSheet child of it); whether the active tap needs Input Monitoring besides Accessibility;
+  and a non-activating panel taking the keys over another app's dialog. The hand checks of DP.2
+  and DP.3 answer these and amend this record.
+
+## Decision
+
+- **An opt-in setting.** One config key, `"dialogPalette": false`, declared beside
+  `Settings.preferences` ([0123](0123-config-is-the-settings.md)) and commented
+  ([0126](0126-config-comments.md)). In the General pane, under "Use Searcher instead of Finder to
+  show files": a checkbox "Use ⌘K in Open and Save dialogs", with the note "Jump other apps' Open
+  and Save dialogs to your folders. Searcher must be running." The chord shown is Open Quickly's
+  primary ([0106](0106-primary-and-alternate-shortcuts.md)). Built in DP.4.
+- **Accessibility.** Checking the box calls `AXIsProcessTrustedWithOptions` with the prompt.
+  While the setting is on and the app isn't trusted, the pane shows "Searcher needs Accessibility
+  access to use ⌘K in dialogs." with an Open Privacy Settings button
+  (`x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility`). Trust sends no
+  notification, so it is read again when the app becomes active and when Settings shows, as
+  0137's key is, and the hotkey starts as soon as it reads true. Outside an app bundle the
+  checkbox is off and disabled, as 0137's is. The grant follows the code signature, so an ad hoc
+  build loses it at each rebuild.
+- **The hotkey.** `DialogHotkey` starts with a list of chords and a handler that gets an app's
+  pid, and stops. The chords are Open Quickly's, primary and alternate as the user's shortcuts
+  give them (⌘K and ⇧⌘P by default), read from the registry when the setting turns on and when
+  shortcuts change, and handed in; the callback never reads the registry. The real one,
+  `EventTapDialogHotkey`, is an active (`.defaultTap`) key-down tap at `.cgSessionEventTap`:
+  - **Matching.** Each chord becomes a key code and modifier flags once, at start, in
+    `KeyChord.keyCodeChord` (`KeyChord+KeyCode.swift`). A named key has a fixed key code; a
+    character takes the key that types it on the layout macOS matches Command shortcuts on, as
+    the app's own menus do, so ⌘K is the same key in a dialog as in Searcher, on any layout. That
+    layout is the current keyboard layout when it is ASCII-capable, and otherwise, as under
+    Russian, where no key types "k", the current ASCII-capable layout
+    (`TISCopyCurrentASCIICapableKeyboardLayoutInputSource`) alone (`KeyChord.commandLayout`). The
+    layout is read with `UCKeyTranslate`, from Carbon's HIToolbox, a system framework. A key
+    event matches when its key code is a chord's and its Control,
+    Option, Command and Shift are exactly the chord's; Caps Lock, Fn and the numeric pad flag
+    don't count. A chord that no key on the layout types is left out.
+  - **Deciding.** A matching key down that isn't an autorepeat, in a front app other than
+    Searcher, whose focused window is a dialog (`DialogDriver.isDialogFocused`), is swallowed and
+    its app's pid goes to the handler on the main actor. Every other key goes on untouched. Only a
+    matching key asks Accessibility anything. The front app is the system-wide element's
+    `AXFocusedApplication`, read when the key comes, not `NSWorkspace.frontmostApplication`: that
+    one is refreshed on the main run loop, so the tap's thread could read the app from before a
+    fast ⌘Tab. Searcher's own windows are never asked about, so its own ⌘K stays its own.
+  - **One deadline per chord.** Every read for one chord, the front app and then its focused
+    window and sheets, ends 0.1 s after the key came (`DialogHotkeyDecision.checkTime`): each
+    read's messaging timeout is what is left of the 0.1 s, and a read with nothing left fails
+    without asking the app. A chord whose answer isn't in by then goes on to the app.
+  - **Failures.** An Accessibility error or timeout passes the key and logs at debug level under
+    `keys`. Refused access (`.apiDisabled`, trust revoked) logs an error when it starts and a
+    notice when it ends, not at every chord; DP.4 shows trust in Settings.
+  - **Thread.** The tap's run loop runs on a `Thread` of its own at user-interactive QoS, never
+    the main run loop: the callback calls Accessibility, which waits up to 0.1 s on the other app,
+    and a main thread busy with a listing would hold every key the user types. It is a plain
+    `Thread` rather than `BlockingCallThread.start`: `BlockingCallThread` is for one call that can
+    block on the file system and ends with it ([0038](0038-slow-volumes.md)), while this thread
+    lives as long as the setting is on and runs a run loop. The tap is made on the main actor, so
+    a tap macOS refuses throws `DialogHotkeyFailed` from `start`; `stop` disables and invalidates
+    it and stops the run loop. `stop` marks the tap stopped under a lock before it invalidates
+    the port, and the thread makes the port's run loop source under the same lock, only if the
+    tap isn't stopped: a source made from an invalidated port is NULL, and adding it crashes,
+    which a setting turned on and off at once would do. Nothing under the lock waits:
+    `CFMachPortInvalidate`, `CGEvent.tapEnable` and `CFRunLoopStop` run after it is released, so
+    the lock can't deadlock with the thread. A port that gives no source anyway is logged as an
+    error and the thread ends. The thread runs its run loop in 0.5 s slices and looks at whether
+    the tap was stopped before each, so a `stop` that lands before the loop first runs, when
+    `CFRunLoopStop` has nothing to stop, still ends the thread; a slice that finds no source left
+    ends it too.
+  - **Staying on.** `tapDisabledByTimeout` and `tapDisabledByUserInput` turn the tap back on,
+    unless it was stopped.
+- **Going there.** `DialogDriver.go(to:isFolder:pid:)` runs the steps of `DialogGoTo` on a
+  `BlockingCallThread` (`BlockingCallThread.run`), never on the main actor, after reading ⌘⇧G's
+  key code from the current layout on the main actor. The real driver is
+  `AccessibilityDialogDriver`, which sets `AXUIElementSetMessagingTimeout` to 0.1 s on every
+  element before it reads it. "Frontmost" is the same `AXFocusedApplication` read as the
+  hotkey's. The steps:
+  1. Wait up to 1 s for ⌘, ⇧, ⌥ and ⌃ to be up, then, within the same second, for the app to be
+     frontmost and its focused window a dialog: AXIdentifier `open-panel` or `save-panel` on the
+     focused window, or on an AXSheet child of it.
+  2. Unless the focused element is the `PathTextField`, post ⌘↓ ⇧↓ G↓ G↑ ⇧↑ ⌘↑ and wait up to 2 s
+     for `PathTextField` to have the focus.
+  3. Set its `AXValue` to the absolute path, and post Return.
+  4. Wait up to 3 s for the AXPopUpButton identified `where popup`, its directional isolates
+     left out, to show the folder's name (`Location.name`; for a file, its parent folder's). The
+     search for it reads at most 400 elements and skips scroll areas, which hold the file list
+     and the sidebar.
+
+  Each key is posted only while the dialog's app is still frontmost. A frontmost check that
+  fails with an Accessibility error stops the press with that error rather than posting the key
+  or counting the app as gone. A press that stops part way posts the key ups for the keys it put
+  down, so no modifier stays held. A read that fails while a step waits counts as not yet, since
+  the dialog changes under it; a step that runs out of time fails with the last read's error, if
+  it had one. Any failure throws `DialogGoFailed`, naming
+  the step and the reason; nothing is tried again. The caller beeps and logs it. The user presses
+  Open or Save.
+- **The dialog palette.** The ⌘K panel ([0087](0087-palette-window.md)) with a dialog's sources,
+  in Searcher's palette place: `FolderSource` (visited, then open panes' folders), `PathSource` (a
+  typed path) and a new `FavoriteSource` (sidebar favorites by `Favorite.path`, no bookmark
+  resolved, in sidebar order, frecency 0). Duplicates collapse to the first source's item
+  (`Palette.unique`). No commands, no saved workspaces. Label "Go to in Dialog", placeholder "Go
+  to a folder in the dialog". The panel is non-activating (`.nonactivatingPanel`): it takes the
+  keys while the dialog's app stays active, as Spotlight does, so closing it leaves the keys in
+  the dialog. It closes on Esc, a chosen row, the chord again, or losing the keys, as 0087's
+  does, and doesn't count a visit. Built in DP.3.
+- **Sources take what choosing does.** `FolderSource` and `PathSource` take an
+  `open: @MainActor (Location) -> Void` in place of `focusedPane`; the browser window passes
+  `{ focusedPane().navigateSelectingFirstRow(to: $0) }`, so ⌘K in Searcher doesn't change.
+  `FavoriteSource` takes the same. Built in DP.1.
+- **Behind protocols.** Tests pass stubs for `DialogDriver` and `DialogHotkey`, so no test sends
+  keys to another app, watches the user's keys or needs Accessibility. `DialogGoTo` reads and
+  acts through `DialogUI`, so its steps run in tests against a scripted dialog with a clock that
+  moves only when a step waits. The real Accessibility and event tap paths are checked by hand, as
+  0137's global key is.
+- **Tier.** All of it in Interface except `FavoriteSource` (Browser). Accessibility and event
+  taps are ApplicationServices and CoreGraphics, UI automation, not Base material, and
+  `scripts/arch` has no rule against them: they make no file-system call.
+- **Budget.** Opening the dialog palette and typing in it fall under B11 (keystroke to list,
+  50 ms) like ⌘K. The hotkey's check costs the other app's key latency only for a matching chord,
+  and at most 0.1 s in all, by the one deadline. No new budget.
+
+## Alternatives considered
+
+- **Replace the system dialog with a Searcher window** — not possible: no API swaps the panel,
+  and in a sandboxed app it is drawn by another process.
+- **Go to Item over the dialog's folder** — rejected: the dialog exposes no path for its folder,
+  only a display name.
+- **Set the path flags on the posted G alone** — rejected by the probe: the panel ignores it.
+- **Run the tap on the main run loop** — rejected: the callback waits on another app, and the
+  main thread may be busy, so every key typed anywhere would wait for it.
+- **Match key events by a fixed US key code table** — rejected: on another layout ⌘K would be a
+  different key in a dialog than in Searcher.
+- **Turn the event into an `NSEvent` in the callback and match it with
+  `KeyChord.candidates(for:)`** — rejected: reading a key's characters asks the keyboard layout,
+  which AppKit reads on the main thread, and the callback runs on the tap's thread.
+- **A 0.1 s messaging timeout on each read of the check** — rejected: the check makes three reads
+  and one per child of the focused window, so a slow app could hold a chord for several tenths of
+  a second.
+- **`NSWorkspace.frontmostApplication` for the front app** — rejected: see Deciding.
+- **Retry a step that fails** — rejected: the dialog may be in any state after a failed step, and
+  more keys could land somewhere the user didn't mean. Fail loudly instead.
+- **Press Open or Save for the user** — rejected: Dylan confirms himself, and Save may ask to
+  replace a file.
+- **Searcher's selection as a row** — Dylan said no.
+
+## Consequences
+
+- The feature needs Accessibility access, and stops at each ad hoc rebuild until it is granted
+  again.
+- A dialog that moves to a folder whose Where pop-up name differs from the folder's last path
+  component still moves, but fails to confirm and beeps: `/`, which the pop-up names by its
+  volume, and folders with localized display names on a non-English system.
+- The panel's identifiers, `PathTextField` and `where popup` are AppKit internals. A macOS update
+  can rename them; going there then fails at the step that looks for one, and the hotkey passes
+  ⌘K through.
+- A hung app costs a matching chord up to 0.1 s before the key goes on to it.
+- The key codes are read when the hotkey starts. A change of keyboard layout while it runs keeps
+  the old ones until it is started again.
+- `EventTapDialogHotkey` keeps running until `stop`; its owner stops it before letting it go.

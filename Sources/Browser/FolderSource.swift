@@ -3,29 +3,29 @@ import Foundation
 
 /// Visited folders as palette items, the most frecent first, then the folders open panes show
 /// that were never visited, in window, tab and layout order. Each title is the folder's path
-/// with the home folder written `~`. Choosing one shows it in the focused pane, its first row
-/// selected once listed (`Pane.navigateSelectingFirstRow(to:)`). A sync source: it reads the
-/// history and the panes on every key, and makes items again only when they changed.
+/// with the home folder written `~`. Choosing one hands its location to `open`. A sync source:
+/// it reads the history and the panes on every key, and makes items again only when they
+/// changed.
 @MainActor
 public final class FolderSource: PaletteSource {
     private let history: @MainActor () -> FolderHistory
     private let workspaces: WorkspaceList
-    private let focusedPane: @MainActor @Sendable () -> Pane
+    private let open: @MainActor @Sendable (Location) -> Void
     private let home: String
     private let now: @Sendable () -> Date
     /// The items last made, and what they were made from.
     private var made: (history: FolderHistory, panes: [String], items: [PaletteItem])?
 
-    /// `focusedPane` is the pane a chosen folder is shown in: the key window's selected tab's
-    /// focused pane.
+    /// `open` is what choosing a folder does: in a browser window, show it in the focused pane,
+    /// its first row selected once listed (`Pane.navigateSelectingFirstRow(to:)`).
     public init(
         history: @escaping @MainActor () -> FolderHistory, workspaces: WorkspaceList,
-        focusedPane: @escaping @MainActor @Sendable () -> Pane, home: String,
+        open: @escaping @MainActor @Sendable (Location) -> Void, home: String,
         now: @escaping @Sendable () -> Date = Date.init
     ) {
         self.history = history
         self.workspaces = workspaces
-        self.focusedPane = focusedPane
+        self.open = open
         self.home = home
         self.now = now
     }
@@ -57,12 +57,12 @@ public final class FolderSource: PaletteSource {
         for path in panes where !visitedPaths.contains(path) && seen.insert(path).inserted {
             unvisited.append(Location(path: path))
         }
-        let focusedPane = focusedPane
+        let open = open
         let items = (visited + unvisited).map { location in
             PaletteItem(
                 id: .folder(path: location.folderPath), title: Self.title(of: location, home: home),
                 frecency: history.frecency(of: location.folderPath, at: now)
-            ) { focusedPane().navigateSelectingFirstRow(to: location) }
+            ) { open(location) }
         }
         made = (history, panes, items)
         deliver(items)

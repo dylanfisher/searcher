@@ -329,9 +329,11 @@ public final class BrowserWindowController: NSWindowController, NSWindowDelegate
         // and panes there and then, which a restored session pays for every window.
         split.view.setFrameSize(window.contentRect(forFrameRect: window.frame).size)
         window.contentViewController = split
-        // Collapsed only now: a sidebar collapsed when the window takes the split view gets a
-        // hard scroll edge effect over its part of the toolbar, which stays once it shows and
-        // covers the top of its glass (docs/decisions/0136-sidebar-glass-to-the-top.md).
+        // Collapsed only now, and after the split view has been laid out once: a sidebar
+        // collapsed before that gets a hard scroll edge effect over its part of the toolbar,
+        // which stays once it shows and covers the top of its glass
+        // (docs/decisions/0136-sidebar-glass-to-the-top.md).
+        window.contentView?.layoutSubtreeIfNeeded()
         sidebarItem.isCollapsed = !workspace.showsSidebar
         if centered {
             window.center()
