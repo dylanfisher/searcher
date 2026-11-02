@@ -1186,8 +1186,11 @@ private struct FailsAfterABatchLister: Lister {
                 (_: CheckedContinuation<[String: ListingCache.Folder], Never>) in
             }
         }, save: { _, _ in }, flush: {})
+    // The clock never moves, so the load never reports slow, however long a loaded machine leaves
+    // this test unscheduled: a real clock's 3 s would hand `slow` before the cancel.
     let service = ListingService(
-        lister: GatedLister(["/a/x": .blockForever]), volumeOf: { _ in shareA },
+        lister: GatedLister(["/a/x": .blockForever]), clock: ManualClock(),
+        volumeOf: { _ in shareA },
         mountedVolumes: { [disk, shareA] }, cache: cache)
     let log = UpdateLog()
     let load = load(service, "/a/x", into: log)
