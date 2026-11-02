@@ -2,9 +2,10 @@ import AppKit
 import Browser
 
 /// The palette's window: a borderless panel over a rounded blur, as Spotlight's is, on the screen
-/// of the browser window it opened over, centered near the top or where the last one was dragged.
-/// It takes the keys while it shows and closes when it loses them, as Spotlight does, and when
-/// its view controller closes it (docs/decisions/0087-palette-window.md).
+/// of the browser window it opened over, or of another app's dialog, centered near the top or
+/// where the last one was dragged. It takes the keys while it shows and closes when it loses
+/// them, as Spotlight does, and when its view controller closes it
+/// (docs/decisions/0087-palette-window.md).
 @MainActor
 public final class PaletteWindowController: NSWindowController, NSWindowDelegate {
     public let viewController: PaletteViewController
@@ -47,11 +48,15 @@ public final class PaletteWindowController: NSWindowController, NSWindowDelegate
     static let topShare: CGFloat = 0.2
 
     /// A panel over `palette`, called `label` and with `placeholder` in its empty field: Open
-    /// Quickly's unless given. It opens where `settings` says the last one was dragged.
+    /// Quickly's unless given. It opens where `settings` says the last one was dragged. A
+    /// `nonactivating` panel takes the keys without making Searcher the active app, so it can
+    /// show over another app's dialog, which has the keys again once it closes, as Spotlight's
+    /// panel does (docs/decisions/0142-dialog-palette.md).
     init(
         palette: Palette, settings: Settings,
         label: String = PaletteViewController.openQuicklyLabel,
-        placeholder: String = PaletteViewController.openQuicklyPlaceholder
+        placeholder: String = PaletteViewController.openQuicklyPlaceholder,
+        nonactivating: Bool = false
     ) {
         self.settings = settings
         viewController = PaletteViewController(
@@ -60,7 +65,8 @@ public final class PaletteWindowController: NSWindowController, NSWindowDelegate
             contentRect: NSRect(
                 x: 0, y: 0, width: PaletteViewController.width,
                 height: PaletteViewController.height),
-            styleMask: [.borderless], backing: .buffered, defer: true)
+            styleMask: nonactivating ? [.borderless, .nonactivatingPanel] : [.borderless],
+            backing: .buffered, defer: true)
         panel.isOpaque = false
         panel.backgroundColor = .clear
         // The content clips itself to the rounded shape, so the shadow is rounded too.
@@ -72,7 +78,11 @@ public final class PaletteWindowController: NSWindowController, NSWindowDelegate
         // window's included.
         panel.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
         panel.isReleasedWhenClosed = false
-        panel.hidesOnDeactivate = true
+        // A nonactivating panel shows while another app is active, so hiding it then would hide
+        // it as it shows. It goes over that app's dialog, which a modal Open panel puts at the
+        // modal panel level.
+        panel.hidesOnDeactivate = !nonactivating
+        if nonactivating { panel.level = .modalPanel }
         panel.becomesKeyOnlyIfNeeded = false
         panel.setAccessibilityLabel(label)
         super.init(window: panel)
@@ -96,20 +106,41 @@ public final class PaletteWindowController: NSWindowController, NSWindowDelegate
     /// isn't on screen, as in tests, gets no panel on screen either; the panel still takes its
     /// keys in code.
     func show(over opener: NSWindow) {
-        let panel = requiredWindow
         guard let screen = opener.screen ?? NSScreen.main else {
             preconditionFailure("there is no screen to show the palette on")
         }
         self.opener = opener
+        place(on: screen)
+        guard opener.isVisible else { return }
+        requiredWindow.makeKeyAndOrderFront(nil)
+        requiredWindow.invalidateShadow()
+    }
+
+    /// Shows the panel on `screen` with the keys in its field, over another app's window, placed
+    /// as `show(over:)` places it. No window of Searcher's gets the keys back as it closes: a
+    /// nonactivating panel leaves them with the active app. With `ordersIn` false, as in tests,
+    /// the panel stays off screen and takes its keys in code, as one over a window that isn't on
+    /// screen does.
+    func show(on screen: NSScreen, ordersIn: Bool) {
+        place(on: screen)
+        guard ordersIn else { return }
+        let panel = requiredWindow
+        // Not `makeKeyAndOrderFront`: another app is active, and the panel goes over its windows.
+        panel.orderFrontRegardless()
+        panel.makeKey()
+        panel.invalidateShadow()
+    }
+
+    /// Puts the panel on `screen`, where the last panel was dragged to or centered near the top,
+    /// with the keys in its field.
+    private func place(on screen: NSScreen) {
+        let panel = requiredWindow
         let frame = Self.frame(
             size: NSSize(width: PaletteViewController.width, height: PaletteViewController.height),
             on: screen.visibleFrame, at: settings.palettePlace)
         panel.setFrame(frame, display: false)
         shownFrame = panel.frame
         panel.makeFirstResponder(viewController.field)
-        guard opener.isVisible else { return }
-        panel.makeKeyAndOrderFront(nil)
-        panel.invalidateShadow()
     }
 
     /// Where a panel of `size` goes on a screen whose visible area is `visible`: at `place`, or

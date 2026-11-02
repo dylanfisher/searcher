@@ -42,6 +42,22 @@ from a process with Accessibility and Input Monitoring:
   and a non-activating panel taking the keys over another app's dialog. The hand checks of DP.2
   and DP.3 answer these and amend this record.
 
+Dylan's hand check of DP.2, 2026-11-02, with TextEdit's Open dialog and Chrome, the chord wired
+straight to `go`:
+
+- **Accessibility alone is enough.** With Searcher off under Input Monitoring the active tap
+  started, and `CGPreflightListenEventAccess()` read true.
+- ⌘K moved TextEdit's Open dialog to Downloads in 206–1,119 ms, and ⇧⌘P selected a file in it.
+  ⌘K in Chrome and in Searcher went on to the app.
+- With `go` run at the moment of the chord, the 1 s wait for the modifiers to come up timed out
+  about half the time. The palette runs `go` after its panel closes on Return, when the
+  modifiers are up, so the wait stays as it is.
+- Twice `go` failed at pressing Return with "the dialog's app is no longer in front", once with
+  an Accessibility error -25204 (`cannotComplete`) logged on the hotkey's thread just after. The
+  cause isn't known; a read of the front app that ran out of time would give it. Nothing was
+  changed for it.
+- Not checked yet: TextEdit's Save sheet, Script Editor, and a non-Latin input source.
+
 ## Decision
 
 - **An opt-in setting.** One config key, `"dialogPalette": false`, declared beside
@@ -140,7 +156,36 @@ from a process with Accessibility and Input Monitoring:
   to a folder in the dialog". The panel is non-activating (`.nonactivatingPanel`): it takes the
   keys while the dialog's app stays active, as Spotlight does, so closing it leaves the keys in
   the dialog. It closes on Esc, a chosen row, the chord again, or losing the keys, as 0087's
-  does, and doesn't count a visit. Built in DP.3.
+  does, and doesn't count a visit. Built in DP.3:
+  - **`DialogPalette`**, one per app, is `WorkspaceWindows.dialogPalette`, made on first use
+    beside the favorites and the folder visits it lists, with the real hotkey and driver. It
+    watches for chords between `start(chords:)`, which throws `DialogHotkeyFailed` when macOS
+    makes no tap, and `stop()`, which also closes the panel. DP.4 calls them from the setting
+    with Open Quickly's chords.
+  - **The chord toggles.** While the panel shows, the dialog's app is still the active app and
+    its dialog its focused window, so the hotkey's tap sees the chord before the panel does and
+    hands it over again: a chord closes a panel that shows and opens one that doesn't. The
+    panel also closes on the started chords as key equivalents, for a chord the tap passed on.
+  - **The panel.** The same `PaletteWindowController` and `PaletteViewController` as ⌘K's,
+    made `nonactivating`: style `.nonactivatingPanel`, `hidesOnDeactivate` off, since Searcher
+    isn't the active app while it shows, and the modal panel level, the level of a modal Open
+    panel, which it shows over. It is ordered in with `orderFrontRegardless` and made key, not
+    `makeKeyAndOrderFront`. It has no opener window: closing it gives no window of Searcher's
+    the keys, so they stay with the active app, the dialog's. It shows on `NSScreen.main`, the
+    screen of the window with the keys, at `Settings.palettePlace` as 0087 places it. Reading
+    the dialog's frame through Accessibility would wait on the other app on the main actor,
+    which `NSScreen.main` doesn't.
+  - **Folder or file.** A row of `FolderSource` or `PathSource` is a folder: one lists folders
+    the panes visited or show, the other only the folders in a typed path. A favorite can be a
+    file. Choosing one finds it with `Favorite.resolve`, the sidebar's own read, on a
+    `BlockingCallThread` ([0038](0038-slow-volumes.md)), so the main thread makes no
+    file-system call: a folder moves the dialog into it, and a file or a package, which the
+    sidebar opens as a file ([0093](0093-packages-are-files.md)), moves it to the file's folder
+    with the file selected. The read follows the favorite's bookmark, so a favorite moved since
+    the sidebar last looked goes to where it is now. A favorite not found beeps and logs, as a
+    failed move does. A typed path to a file has no row, since `PathSource` lists folders.
+  - **Failures.** `DialogGoFailed.description` is logged as an error under `keys`, with the
+    beep. It names the step and the reason, and no path.
 - **Sources take what choosing does.** `FolderSource` and `PathSource` take an
   `open: @MainActor (Location) -> Void` in place of `focusedPane`; the browser window passes
   `{ focusedPane().navigateSelectingFirstRow(to: $0) }`, so ⌘K in Searcher doesn't change.
@@ -195,3 +240,7 @@ from a process with Accessibility and Input Monitoring:
 - The key codes are read when the hotkey starts. A change of keyboard layout while it runs keeps
   the old ones until it is started again.
 - `EventTapDialogHotkey` keeps running until `stop`; its owner stops it before letting it go.
+- While the dialog palette has the keys, a Command key its field doesn't use is offered to
+  Searcher's main menu, as in ⌘K's panel. The items that need a browser window are off there,
+  but the app's own may run though Searcher isn't active: ⌘, would open Settings and ⌘Q quit.
+  The DP.3 hand check looks at whether they do.

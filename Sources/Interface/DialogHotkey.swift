@@ -18,8 +18,8 @@ protocol DialogHotkey: AnyObject {
 
 /// The key watch couldn't start: macOS made no event tap, as when the app lacks Accessibility
 /// access.
-struct DialogHotkeyFailed: Error, Equatable, CustomStringConvertible {
-    var description: String {
+public struct DialogHotkeyFailed: Error, Equatable, CustomStringConvertible {
+    public var description: String {
         "The dialog hotkey couldn't start: macOS made no event tap for it."
     }
 }
