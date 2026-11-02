@@ -65,17 +65,29 @@ from a process with Accessibility and Input Monitoring:
   `EventTapDialogHotkey`, is an active (`.defaultTap`) key-down tap at `.cgSessionEventTap`:
   - **Matching.** Each chord becomes a key code and modifier flags once, at start, in
     `KeyChord.keyCodeChord` (`KeyChord+KeyCode.swift`). A named key has a fixed key code; a
-    character takes the key that types it on the current layout, the same layout the app's own
-    menus match a chord on (`KeyChord.candidates(for:)`), so ⌘K is the same key in a dialog as in
-    Searcher, on any layout. A key event matches when its key code is a chord's and its Control,
+    character takes the key that types it on the current keyboard layout, the same layout the
+    app's own menus match a chord on (`KeyChord.candidates(for:)`), so ⌘K is the same key in a
+    dialog as in Searcher, on any layout. Under an input source whose keys type no Latin letters,
+    such as Russian, no key types "k", so the character comes from the current ASCII-capable
+    layout (`TISCopyCurrentASCIICapableKeyboardLayoutInputSource`), the one macOS matches Command
+    shortcuts on. Both layouts are read with `UCKeyTranslate`, from Carbon's HIToolbox, a system
+    framework. A key event matches when its key code is a chord's and its Control,
     Option, Command and Shift are exactly the chord's; Caps Lock, Fn and the numeric pad flag
     don't count. A chord that no key on the layout types is left out.
   - **Deciding.** A matching key down that isn't an autorepeat, in a front app other than
     Searcher, whose focused window is a dialog (`DialogDriver.isDialogFocused`), is swallowed and
     its app's pid goes to the handler on the main actor. Every other key goes on untouched. Only a
-    matching key asks Accessibility anything. An Accessibility error or timeout passes the key and
-    logs at debug level under `keys`. Searcher's own windows are never asked about, so its own ⌘K
-    stays its own.
+    matching key asks Accessibility anything. The front app is the system-wide element's
+    `AXFocusedApplication`, read when the key comes, not `NSWorkspace.frontmostApplication`: that
+    one is refreshed on the main run loop, so the tap's thread could read the app from before a
+    fast ⌘Tab. Searcher's own windows are never asked about, so its own ⌘K stays its own.
+  - **One deadline per chord.** Every read for one chord, the front app and then its focused
+    window and sheets, ends 0.1 s after the key came (`DialogHotkeyDecision.checkTime`): each
+    read's messaging timeout is what is left of the 0.1 s, and a read with nothing left fails
+    without asking the app. A chord whose answer isn't in by then goes on to the app.
+  - **Failures.** An Accessibility error or timeout passes the key and logs at debug level under
+    `keys`. Refused access (`.apiDisabled`, trust revoked) logs an error when it starts and a
+    notice when it ends, not at every chord; DP.4 shows trust in Settings.
   - **Thread.** The tap's run loop runs on a `Thread` of its own at user-interactive QoS, never
     the main run loop: the callback calls Accessibility, which waits up to 0.1 s on the other app,
     and a main thread busy with a listing would hold every key the user types. It is a plain
@@ -83,14 +95,17 @@ from a process with Accessibility and Input Monitoring:
     block on the file system and ends with it ([0038](0038-slow-volumes.md)), while this thread
     lives as long as the setting is on and runs a run loop. The tap is made on the main actor, so
     a tap macOS refuses throws `DialogHotkeyFailed` from `start`; `stop` disables and invalidates
-    it and stops the run loop.
+    it and stops the run loop. The thread runs its run loop in 0.5 s slices and looks at whether
+    the tap was stopped before each, so a `stop` that lands before the loop first runs, when
+    `CFRunLoopStop` has nothing to stop, still ends the thread.
   - **Staying on.** `tapDisabledByTimeout` and `tapDisabledByUserInput` turn the tap back on,
     unless it was stopped.
 - **Going there.** `DialogDriver.go(to:isFolder:pid:)` runs the steps of `DialogGoTo` on a
   `BlockingCallThread` (`BlockingCallThread.run`), never on the main actor, after reading ⌘⇧G's
   key code from the current layout on the main actor. The real driver is
-  `AccessibilityDialogDriver`, which sets `AXUIElementSetMessagingTimeout` to 0.1 s on the app's
-  element and on every element read through it. The steps:
+  `AccessibilityDialogDriver`, which sets `AXUIElementSetMessagingTimeout` to 0.1 s on every
+  element before it reads it. "Frontmost" is the same `AXFocusedApplication` read as the
+  hotkey's. The steps:
   1. Wait up to 1 s for ⌘, ⇧, ⌥ and ⌃ to be up, then, within the same second, for the app to be
      frontmost and its focused window a dialog: AXIdentifier `open-panel` or `save-panel` on the
      focused window, or on an AXSheet child of it.
@@ -131,7 +146,7 @@ from a process with Accessibility and Input Monitoring:
   `scripts/arch` has no rule against them: they make no file-system call.
 - **Budget.** Opening the dialog palette and typing in it fall under B11 (keystroke to list,
   50 ms) like ⌘K. The hotkey's check costs the other app's key latency only for a matching chord,
-  and stays under the 0.1 s messaging timeout by design. No new budget.
+  and at most 0.1 s in all, by the one deadline. No new budget.
 
 ## Alternatives considered
 
@@ -147,6 +162,10 @@ from a process with Accessibility and Input Monitoring:
 - **Turn the event into an `NSEvent` in the callback and match it with
   `KeyChord.candidates(for:)`** — rejected: reading a key's characters asks the keyboard layout,
   which AppKit reads on the main thread, and the callback runs on the tap's thread.
+- **A 0.1 s messaging timeout on each read of the check** — rejected: the check makes three reads
+  and one per child of the focused window, so a slow app could hold a chord for several tenths of
+  a second.
+- **`NSWorkspace.frontmostApplication` for the front app** — rejected: see Deciding.
 - **Retry a step that fails** — rejected: the dialog may be in any state after a failed step, and
   more keys could land somewhere the user didn't mean. Fail loudly instead.
 - **Press Open or Save for the user** — rejected: Dylan confirms himself, and Save may ask to
@@ -164,4 +183,6 @@ from a process with Accessibility and Input Monitoring:
   can rename them; going there then fails at the step that looks for one, and the hotkey passes
   ⌘K through.
 - A hung app costs a matching chord up to 0.1 s before the key goes on to it.
+- The key codes are read when the hotkey starts. A change of keyboard layout while it runs keeps
+  the old ones until it is started again.
 - `EventTapDialogHotkey` keeps running until `stop`; its owner stops it before letting it go.

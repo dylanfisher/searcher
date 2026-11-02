@@ -26,18 +26,41 @@ struct DialogHotkeyFailed: Error, Equatable, CustomStringConvertible {
 
 /// Whether a key goes to the dialog palette or on to the app it was typed in.
 enum DialogHotkeyDecision {
+    /// How long deciding a chord may hold it, from the key event to the answer: every read of the
+    /// front app and its focused window ends by then, and a chord whose answer comes later goes
+    /// on to the app.
+    static let checkTime = 0.1
+
     /// The pid of the app whose dialog the key opens the palette over, or nil to pass the key on.
     /// Only a chord pressed, not repeated, in another app whose focused window is a dialog opens
-    /// it. Searcher's own windows keep their chords, which open its own palette.
-    /// `isDialogFocused` answers false for an app that doesn't answer or any other failure, so
-    /// that app keeps its key.
+    /// it. Searcher's own windows keep their chords, which open its own palette. `frontPID` and
+    /// `isDialogFocused` are asked only about a chord, and answer nil and false for an app that
+    /// doesn't answer in time or any other failure, so that app keeps its key.
     static func dialogPID(
-        for key: KeyCodeChord, isRepeat: Bool, chords: [KeyCodeChord], frontPID: pid_t?,
-        ownPID: pid_t, isDialogFocused: (pid_t) -> Bool
+        for key: KeyCodeChord, isRepeat: Bool, chords: [KeyCodeChord], ownPID: pid_t,
+        frontPID: () -> pid_t?, isDialogFocused: (pid_t) -> Bool
     ) -> pid_t? {
-        guard !isRepeat, chords.contains(key), let frontPID, frontPID != ownPID,
-            isDialogFocused(frontPID)
+        guard !isRepeat, chords.contains(key), let front = frontPID(), front != ownPID,
+            isDialogFocused(front)
         else { return nil }
-        return frontPID
+        return front
+    }
+}
+
+/// Follows whether Accessibility access is refused, from the hotkey's reads, so that a refusal
+/// is logged once when it starts and once when it ends, not at every chord.
+struct AccessibilityRefusal {
+    enum Change: Equatable {
+        case refused, granted
+    }
+
+    private(set) var isRefused = false
+
+    /// Notes one read's outcome, its error or nil for none, and returns the change it makes.
+    mutating func note(_ error: AccessibilityError?) -> Change? {
+        let refused = error?.code == .apiDisabled
+        defer { isRefused = refused }
+        guard refused != isRefused else { return nil }
+        return refused ? .refused : .granted
     }
 }

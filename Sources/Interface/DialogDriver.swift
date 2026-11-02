@@ -6,10 +6,14 @@ import CoreGraphics
 /// Searcher reaches through Accessibility (docs/decisions/0142-dialog-palette.md). Tests use a
 /// stub, so no test sends keys to another app or needs Accessibility.
 protocol DialogDriver: Sendable {
+    /// The pid of the app in front, nil when there is none. `deadline`, on `systemUptime`'s
+    /// clock, bounds the wait for the answer; past it the call fails with `.cannotComplete`.
+    func frontAppPID(by deadline: Double) throws(AccessibilityError) -> pid_t?
+
     /// Whether the focused window of the app with `pid` is an Open or Save dialog, or a window
-    /// with one as a sheet. It waits on the other app, up to 0.1 s, so it never runs on the main
-    /// thread.
-    func isDialogFocused(pid: pid_t) throws(AccessibilityError) -> Bool
+    /// with one as a sheet. It waits on the other app, until `deadline` at most, so it never runs
+    /// on the main thread.
+    func isDialogFocused(pid: pid_t, by deadline: Double) throws(AccessibilityError) -> Bool
 
     /// Moves the dialog in the app with `pid` to the folder at `path`, or for a file to its folder
     /// with the file selected, as Go to Folder in the dialog does. Leaves Open or Save to the user.
@@ -71,7 +75,7 @@ protocol DialogUI {
     /// Waits before the next look at the dialog.
     func pause()
     var modifiersHeld: Bool { get }
-    var isFrontmost: Bool { get }
+    func isFrontmost() throws(AccessibilityError) -> Bool
     func isDialogFocused() throws(AccessibilityError) -> Bool
     func isPathFieldFocused() throws(AccessibilityError) -> Bool
     /// Sets the focused path field's text; false when the path field doesn't have the focus.
@@ -106,7 +110,7 @@ struct DialogGoTo<UI: DialogUI> {
             !ui.modifiersHeld
         }
         try wait(.waitForDialog, until: deadline) { () throws(AccessibilityError) in
-            guard ui.isFrontmost else { return false }
+            guard try ui.isFrontmost() else { return false }
             return try ui.isDialogFocused()
         }
         if try !read(.openGoTo, ui.isPathFieldFocused) {
@@ -177,10 +181,14 @@ struct DialogGoTo<UI: DialogUI> {
         var down: [KeyCodeChord.Stroke] = []
         for stroke in chord.press {
             var reason: DialogGoFailed.Reason?
-            if !ui.isFrontmost {
-                reason = .notFrontmost
-            } else if !ui.post(stroke) {
-                reason = .keyNotPosted
+            do {
+                if try !ui.isFrontmost() {
+                    reason = .notFrontmost
+                } else if !ui.post(stroke) {
+                    reason = .keyNotPosted
+                }
+            } catch {
+                reason = .accessibility(error.code)
             }
             if let reason {
                 // The press already fails with `reason`; a key up that can't be made adds nothing.

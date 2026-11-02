@@ -30,7 +30,10 @@ private final class ScriptedDialog: DialogUI {
     func now() -> Double { time }
     func pause() { time += 0.02 }
     var modifiersHeld: Bool { time < modifiersHeldUntil }
-    var isFrontmost: Bool { frontmost }
+    func isFrontmost() throws(AccessibilityError) -> Bool {
+        if let failure { throw failure }
+        return frontmost
+    }
 
     func isDialogFocused() throws(AccessibilityError) -> Bool {
         if let failure { throw failure }

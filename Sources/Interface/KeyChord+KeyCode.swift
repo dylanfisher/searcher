@@ -1,6 +1,7 @@
-import AppKit
 import Browser
+import Carbon.HIToolbox
 import CoreGraphics
+import Foundation
 
 /// A chord as a key event carries it: the virtual key code and the modifier flags. The dialog
 /// hotkey matches key events against these and the dialog driver posts them
@@ -60,17 +61,23 @@ struct KeyCodeChord: Equatable, Sendable {
     }
 }
 
+/// The key code that types a character on one keyboard layout, without Shift or with it; nil
+/// when no key does.
+typealias KeyLayout = (_ character: Character, _ shifted: Bool) -> CGKeyCode?
+
 extension KeyChord {
     /// The chord as a key event carries it, or nil when no key types it. A named key has the same
-    /// key code on every layout; a character is looked up with `keyCode(typing:shifted:)`, which
-    /// gives the key that types it without Shift, or with Shift when the chord holds Shift.
-    func keyCodeChord(keyCode typing: (Character, _ shifted: Bool) -> CGKeyCode?) -> KeyCodeChord? {
+    /// key code on every layout. A character takes the key that types it on the first of
+    /// `layouts` that has one: without Shift, or with Shift when the chord holds Shift.
+    func keyCodeChord(layouts: [KeyLayout]) -> KeyCodeChord? {
         let code: CGKeyCode?
         switch key {
         case .character(let character):
             code =
-                typing(character, false)
-                ?? (modifiers.contains(.shift) ? typing(character, true) : nil)
+                layouts.lazy.compactMap { typing in
+                    typing(character, false)
+                        ?? (modifiers.contains(.shift) ? typing(character, true) : nil)
+                }.first
         case .function(let number): code = Self.functionKeyCodes[number]
         default: code = Self.namedKeyCodes[key]
         }
@@ -84,26 +91,59 @@ extension KeyChord {
     }
 
     /// The chord on the keyboard layout in use now, so a chord matches the key the app's own
-    /// menus match for it (`candidates(for:)` reads characters from the layout too).
+    /// menus match for it (`candidates(for:)` reads characters from the layout too). Under an
+    /// input source whose keys type no Latin letters, such as Russian or Greek, a character comes
+    /// from the current ASCII-capable layout instead, the one macOS matches Command shortcuts on.
     @MainActor func keyCodeChordOnCurrentLayout() -> KeyCodeChord? {
-        keyCodeChord { character, shifted in
-            (0..<128).lazy.map(CGKeyCode.init).first { code in
-                Self.character(typedBy: code, shifted: shifted) == character
-            }
-        }
+        let sources = [
+            TISCopyCurrentKeyboardLayoutInputSource(),
+            TISCopyCurrentASCIICapableKeyboardLayoutInputSource(),
+        ]
+        return keyCodeChord(
+            layouts: sources.compactMap { $0.flatMap { Self.keyLayout($0.takeRetainedValue()) } })
     }
 
-    /// The character key `code` types on the current layout.
-    @MainActor private static func character(typedBy code: CGKeyCode, shifted: Bool) -> Character? {
-        guard
-            let event = NSEvent.keyEvent(
-                with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0,
-                context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false,
-                keyCode: code),
-            let typed = event.characters(byApplyingModifiers: shifted ? .shift : []),
-            typed.count == 1
+    /// The keys of `source`'s layout, read once into a table; nil for an input source with no
+    /// key layout.
+    @MainActor private static func keyLayout(_ source: TISInputSource) -> KeyLayout? {
+        guard let property = TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData)
         else { return nil }
-        return typed.first
+        let data = Unmanaged<CFData>.fromOpaque(property).takeUnretainedValue() as Data
+        let keyboardType = UInt32(LMGetKbdType())
+        // UCKeyTranslate takes the modifiers shifted right by 8, as EventRecord's were.
+        let shift = UInt32(shiftKey >> 8) & 0xFF
+        var unshifted: [Character: CGKeyCode] = [:]
+        var shifted: [Character: CGKeyCode] = [:]
+        data.withUnsafeBytes { bytes in
+            guard let layout = bytes.baseAddress?.assumingMemoryBound(to: UCKeyboardLayout.self)
+            else { return }
+            for code in CGKeyCode(0)..<128 {
+                if let typed = character(layout, code, modifiers: 0, keyboardType: keyboardType) {
+                    unshifted[typed] = unshifted[typed] ?? code
+                }
+                if let typed = character(layout, code, modifiers: shift, keyboardType: keyboardType)
+                {
+                    shifted[typed] = shifted[typed] ?? code
+                }
+            }
+        }
+        return { character, isShifted in (isShifted ? shifted : unshifted)[character] }
+    }
+
+    /// The one character key `code` types on `layout` with `modifiers` held, ignoring dead keys.
+    private static func character(
+        _ layout: UnsafePointer<UCKeyboardLayout>, _ code: CGKeyCode, modifiers: UInt32,
+        keyboardType: UInt32
+    ) -> Character? {
+        var deadKeyState: UInt32 = 0
+        var units = [UniChar](repeating: 0, count: 4)
+        var length = 0
+        let status = UCKeyTranslate(
+            layout, code, UInt16(kUCKeyActionDown), modifiers, keyboardType,
+            OptionBits(kUCKeyTranslateNoDeadKeysMask), &deadKeyState, units.count, &length, &units)
+        guard status == noErr, length > 0 else { return nil }
+        let typed = String(utf16CodeUnits: units, count: length)
+        return typed.count == 1 ? typed.first : nil
     }
 
     /// The virtual key codes of the keys that aren't characters, the same on every layout.

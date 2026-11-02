@@ -1,7 +1,7 @@
-import AppKit
 import Base
 import Browser
 import CoreGraphics
+import Foundation
 import os
 
 /// The dialog hotkey as an active event tap on every key down in the login session. The tap runs
@@ -52,6 +52,11 @@ public final class EventTapDialogHotkey: DialogHotkey {
         let handler: @MainActor (pid_t) -> Void
         /// Set once by `run`, before the thread starts, and read by the callback after.
         private(set) var port: CFMachPort?
+        /// Read and written only by the callback, on the tap's thread.
+        private var refusal = AccessibilityRefusal()
+        /// How long the run loop runs before it looks at `isStopped` again, so a `stop` whose
+        /// `CFRunLoopStop` came before the loop ran still ends it.
+        static let runSlice: CFTimeInterval = 0.5
         /// The tap thread's run loop, once it runs, and whether `stop` has been called.
         private let state = OSAllocatedUnfairLock(
             uncheckedState: (runLoop: CFRunLoop?.none, isStopped: false))
@@ -76,16 +81,20 @@ public final class EventTapDialogHotkey: DialogHotkey {
             let thread = Thread { [self] in
                 let source = CFMachPortCreateRunLoopSource(nil, self.port, 0)
                 CFRunLoopAddSource(CFRunLoopGetCurrent(), source, .commonModes)
-                let stopped = state.withLockUnchecked {
-                    $0.runLoop = CFRunLoopGetCurrent()
-                    return $0.isStopped
-                }
-                if !stopped { CFRunLoopRun() }
+                state.withLockUnchecked { $0.runLoop = CFRunLoopGetCurrent() }
+                Self.runUntilStopped(
+                    isStopped: { isStopped },
+                    slice: { _ = CFRunLoopRunInMode(.defaultMode, Self.runSlice, false) })
             }
             thread.name = "DialogHotkey"
             // Every key the user types waits for this thread.
             thread.qualityOfService = .userInteractive
             thread.start()
+        }
+
+        /// Runs `slice` until `isStopped`, which is looked at before each slice.
+        static func runUntilStopped(isStopped: () -> Bool, slice: () -> Void) {
+            while !isStopped() { slice() }
         }
 
         func stop() {
@@ -109,12 +118,21 @@ public final class EventTapDialogHotkey: DialogHotkey {
                 if let port, !isStopped { CGEvent.tapEnable(tap: port, enable: true) }
                 return event
             case .keyDown:
+                let deadline = AccessibilityReads.now() + DialogHotkeyDecision.checkTime
                 let pid = DialogHotkeyDecision.dialogPID(
                     for: KeyCodeChord(event: event),
                     isRepeat: event.getIntegerValueField(.keyboardEventAutorepeat) != 0,
-                    chords: chords,
-                    frontPID: NSWorkspace.shared.frontmostApplication?.processIdentifier,
-                    ownPID: ownPID, isDialogFocused: isDialogFocused)
+                    chords: chords, ownPID: ownPID,
+                    frontPID: {
+                        read { () throws(AccessibilityError) in
+                            try driver.frontAppPID(by: deadline)
+                        }.flatMap { $0 }
+                    },
+                    isDialogFocused: { pid in
+                        read { () throws(AccessibilityError) in
+                            try driver.isDialogFocused(pid: pid, by: deadline)
+                        } ?? false
+                    })
                 guard let pid else { return event }
                 Task { @MainActor [handler] in handler(pid) }
                 return nil
@@ -123,15 +141,29 @@ public final class EventTapDialogHotkey: DialogHotkey {
             }
         }
 
-        private func isDialogFocused(_ pid: pid_t) -> Bool {
+        /// `call`'s answer, or nil when it fails: the chord then goes on to the app. Refused
+        /// Accessibility access is logged as an error when it starts and as a notice when it
+        /// ends; other failures, such as an app that doesn't answer in time, at debug level.
+        private func read<Value>(_ call: () throws(AccessibilityError) -> Value) -> Value? {
+            let log = Logger(category: .keys)
+            var failure: AccessibilityError?
+            var value: Value?
             do {
-                return try driver.isDialogFocused(pid: pid)
+                value = try call()
             } catch {
-                Logger(category: .keys).debug(
-                    "A key went on to app \(pid): its focused window couldn't be read: \(error.code.rawValue)"
-                )
-                return false
+                failure = error
+                log.debug(
+                    "A chord went on to the front app: Accessibility error \(error.code.rawValue)")
             }
+            switch refusal.note(failure) {
+            case .refused:
+                log.error("Accessibility access is off, so the dialog hotkey passes every chord")
+            case .granted:
+                log.notice("Accessibility access is back, so the dialog hotkey works again")
+            case nil:
+                break
+            }
+            return value
         }
     }
 }

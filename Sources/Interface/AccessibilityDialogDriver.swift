@@ -8,8 +8,12 @@ import CoreGraphics
 public final class AccessibilityDialogDriver: DialogDriver {
     public init() {}
 
-    func isDialogFocused(pid: pid_t) throws(AccessibilityError) -> Bool {
-        try AccessibilityDialogUI(pid: pid).isDialogFocused()
+    func frontAppPID(by deadline: Double) throws(AccessibilityError) -> pid_t? {
+        try AccessibilityReads(deadline: deadline).frontAppPID()
+    }
+
+    func isDialogFocused(pid: pid_t, by deadline: Double) throws(AccessibilityError) -> Bool {
+        try AccessibilityDialogUI(pid: pid, deadline: deadline).isDialogFocused()
     }
 
     @MainActor func go(to path: String, isFolder: Bool, pid: pid_t) async throws(DialogGoFailed) {
@@ -22,14 +26,94 @@ public final class AccessibilityDialogDriver: DialogDriver {
         else { preconditionFailure("Return has a key code on every layout") }
         try await BlockingCallThread.run { () throws(DialogGoFailed) in
             try DialogGoTo(
-                ui: AccessibilityDialogUI(pid: pid), goToFolder: goToFolder, returnKey: returnKey
+                ui: AccessibilityDialogUI(pid: pid, deadline: .infinity), goToFolder: goToFolder,
+                returnKey: returnKey
             ).run(path: path, isFolder: isFolder)
         }
     }
 }
 
-/// One app's dialog as Accessibility shows it. Every element waits at most
-/// `messagingTimeout` for the app to answer, so an app that hangs costs a key that much.
+/// Accessibility reads that all end by one deadline, on `systemUptime`'s clock. Each call waits
+/// at most `messagingTimeout` for the other app, or less when the deadline is nearer; once the
+/// deadline has passed, a read fails with `.cannotComplete`, the error of a call that timed out.
+struct AccessibilityReads {
+    static let messagingTimeout = 0.1
+
+    let deadline: Double
+
+    static func now() -> Double {
+        ProcessInfo.processInfo.systemUptime
+    }
+
+    /// The app Accessibility says is in front: the one the window server sends keys to, read when
+    /// asked, not from the main run loop's last look as `NSWorkspace.frontmostApplication` is.
+    func frontAppPID() throws(AccessibilityError) -> pid_t? {
+        guard
+            let app = try element(
+                AXUIElementCreateSystemWide(), kAXFocusedApplicationAttribute)
+        else { return nil }
+        var pid: pid_t = 0
+        let result = AXUIElementGetPid(app, &pid)
+        guard result == .success else { throw AccessibilityError(code: result) }
+        return pid
+    }
+
+    /// The attribute's value; nil when the element has no such attribute or no value for it.
+    func value(_ element: AXUIElement, _ attribute: String) throws(AccessibilityError)
+        -> CFTypeRef?
+    {
+        try bound(element)
+        var value: CFTypeRef?
+        let result = AXUIElementCopyAttributeValue(element, attribute as CFString, &value)
+        switch result {
+        case .success: return value
+        case .noValue, .attributeUnsupported: return nil
+        default: throw AccessibilityError(code: result)
+        }
+    }
+
+    func setValue(_ element: AXUIElement, _ attribute: String, to value: CFTypeRef)
+        throws(AccessibilityError)
+    {
+        try bound(element)
+        let result = AXUIElementSetAttributeValue(element, attribute as CFString, value)
+        guard result == .success else { throw AccessibilityError(code: result) }
+    }
+
+    func string(_ element: AXUIElement, _ attribute: String) throws(AccessibilityError)
+        -> String?
+    {
+        try value(element, attribute) as? String
+    }
+
+    func element(_ element: AXUIElement, _ attribute: String) throws(AccessibilityError)
+        -> AXUIElement?
+    {
+        guard let value = try value(element, attribute),
+            CFGetTypeID(value) == AXUIElementGetTypeID()
+        else { return nil }
+        return unsafeDowncast(value, to: AXUIElement.self)
+    }
+
+    func elements(_ element: AXUIElement, _ attribute: String) throws(AccessibilityError)
+        -> [AXUIElement]
+    {
+        guard let values = try value(element, attribute) as? [CFTypeRef] else { return [] }
+        return values.filter { CFGetTypeID($0) == AXUIElementGetTypeID() }.map {
+            unsafeDowncast($0, to: AXUIElement.self)
+        }
+    }
+
+    /// Gives `element` the time left for its next call. A timeout of 0 would mean the system's
+    /// default of seconds, so a deadline already passed fails instead.
+    private func bound(_ element: AXUIElement) throws(AccessibilityError) {
+        let left = min(Self.messagingTimeout, deadline - Self.now())
+        guard left > 0 else { throw AccessibilityError(code: .cannotComplete) }
+        AXUIElementSetMessagingTimeout(element, Float(left))
+    }
+}
+
+/// One app's dialog as Accessibility shows it, read within `reads`' deadline.
 struct AccessibilityDialogUI: DialogUI {
     /// The identifiers AppKit gives an Open and a Save panel.
     static let dialogIdentifiers: Set<String> = ["open-panel", "save-panel"]
@@ -37,7 +121,6 @@ struct AccessibilityDialogUI: DialogUI {
     static let pathFieldIdentifier = "PathTextField"
     /// The pop-up that names the folder the panel shows.
     static let wherePopUpIdentifier = "where popup"
-    static let messagingTimeout: Float = 0.1
     /// How many elements a search for the Where pop-up looks at before it gives up.
     static let searchLimit = 400
     /// How long to wait between looks at the dialog.
@@ -45,15 +128,16 @@ struct AccessibilityDialogUI: DialogUI {
 
     let pid: pid_t
     private let app: AXUIElement
+    private let reads: AccessibilityReads
 
-    init(pid: pid_t) {
+    init(pid: pid_t, deadline: Double) {
         self.pid = pid
         app = AXUIElementCreateApplication(pid)
-        AXUIElementSetMessagingTimeout(app, Self.messagingTimeout)
+        reads = AccessibilityReads(deadline: deadline)
     }
 
     func now() -> Double {
-        ProcessInfo.processInfo.systemUptime
+        AccessibilityReads.now()
     }
 
     func pause() {
@@ -65,8 +149,8 @@ struct AccessibilityDialogUI: DialogUI {
         return KeyCodeChord.chordFlags.contains { held.contains($0.flag) }
     }
 
-    var isFrontmost: Bool {
-        NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
+    func isFrontmost() throws(AccessibilityError) -> Bool {
+        try reads.frontAppPID() == pid
     }
 
     func isDialogFocused() throws(AccessibilityError) -> Bool {
@@ -79,15 +163,13 @@ struct AccessibilityDialogUI: DialogUI {
 
     func setPathField(_ path: String) throws(AccessibilityError) -> Bool {
         guard let field = try pathField() else { return false }
-        let result = AXUIElementSetAttributeValue(
-            field, kAXValueAttribute as CFString, path as CFString)
-        guard result == .success else { throw AccessibilityError(code: result) }
+        try reads.setValue(field, kAXValueAttribute, to: path as CFString)
         return true
     }
 
     func folderShown() throws(AccessibilityError) -> String? {
         guard let dialog = try dialog(), let popUp = try wherePopUp(in: dialog) else { return nil }
-        return try string(popUp, kAXValueAttribute)
+        return try reads.string(popUp, kAXValueAttribute)
     }
 
     func post(_ stroke: KeyCodeChord.Stroke) -> Bool {
@@ -103,10 +185,10 @@ struct AccessibilityDialogUI: DialogUI {
     /// The app's focused window when it is a dialog, or the dialog shown as a sheet on it, as a
     /// Save panel is on a document window.
     private func dialog() throws(AccessibilityError) -> AXUIElement? {
-        guard let window = try element(app, kAXFocusedWindowAttribute) else { return nil }
+        guard let window = try reads.element(app, kAXFocusedWindowAttribute) else { return nil }
         if try isDialog(window) { return window }
-        for child in try elements(window, kAXChildrenAttribute) {
-            if try string(child, kAXRoleAttribute) == kAXSheetRole, try isDialog(child) {
+        for child in try reads.elements(window, kAXChildrenAttribute) {
+            if try reads.string(child, kAXRoleAttribute) == kAXSheetRole, try isDialog(child) {
                 return child
             }
         }
@@ -114,13 +196,14 @@ struct AccessibilityDialogUI: DialogUI {
     }
 
     private func isDialog(_ element: AXUIElement) throws(AccessibilityError) -> Bool {
-        try string(element, kAXIdentifierAttribute).map(Self.dialogIdentifiers.contains) == true
+        try reads.string(element, kAXIdentifierAttribute).map(Self.dialogIdentifiers.contains)
+            == true
     }
 
     /// The Go to Folder sheet's text field, when it has the app's focus.
     private func pathField() throws(AccessibilityError) -> AXUIElement? {
-        guard let focused = try element(app, kAXFocusedUIElementAttribute),
-            try string(focused, kAXIdentifierAttribute) == Self.pathFieldIdentifier
+        guard let focused = try reads.element(app, kAXFocusedUIElementAttribute),
+            try reads.string(focused, kAXIdentifierAttribute) == Self.pathFieldIdentifier
         else { return nil }
         return focused
     }
@@ -133,59 +216,16 @@ struct AccessibilityDialogUI: DialogUI {
         while !queue.isEmpty, looked < Self.searchLimit {
             let element = queue.removeFirst()
             looked += 1
-            let role = try string(element, kAXRoleAttribute)
+            let role = try reads.string(element, kAXRoleAttribute)
             if role == kAXPopUpButtonRole,
-                try string(element, kAXIdentifierAttribute) == Self.wherePopUpIdentifier
+                try reads.string(element, kAXIdentifierAttribute) == Self.wherePopUpIdentifier
             {
                 return element
             }
             if role != kAXScrollAreaRole {
-                queue += try elements(element, kAXChildrenAttribute)
+                queue += try reads.elements(element, kAXChildrenAttribute)
             }
         }
         return nil
-    }
-
-    /// The attribute's value; nil when the element has no such attribute or no value for it.
-    private func value(_ element: AXUIElement, _ attribute: String) throws(AccessibilityError)
-        -> CFTypeRef?
-    {
-        var value: CFTypeRef?
-        let result = AXUIElementCopyAttributeValue(element, attribute as CFString, &value)
-        switch result {
-        case .success: return value
-        case .noValue, .attributeUnsupported: return nil
-        default: throw AccessibilityError(code: result)
-        }
-    }
-
-    private func string(_ element: AXUIElement, _ attribute: String) throws(AccessibilityError)
-        -> String?
-    {
-        try value(element, attribute) as? String
-    }
-
-    private func element(_ element: AXUIElement, _ attribute: String) throws(AccessibilityError)
-        -> AXUIElement?
-    {
-        guard let value = try value(element, attribute),
-            CFGetTypeID(value) == AXUIElementGetTypeID()
-        else { return nil }
-        return Self.timed(unsafeDowncast(value, to: AXUIElement.self))
-    }
-
-    private func elements(_ element: AXUIElement, _ attribute: String) throws(AccessibilityError)
-        -> [AXUIElement]
-    {
-        guard let values = try value(element, attribute) as? [CFTypeRef] else { return [] }
-        return values.filter { CFGetTypeID($0) == AXUIElementGetTypeID() }.map {
-            Self.timed(unsafeDowncast($0, to: AXUIElement.self))
-        }
-    }
-
-    /// `element` with the messaging timeout, which each element keeps for itself.
-    private static func timed(_ element: AXUIElement) -> AXUIElement {
-        AXUIElementSetMessagingTimeout(element, messagingTimeout)
-        return element
     }
 }
