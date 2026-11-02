@@ -48,6 +48,9 @@ struct AccessibilityReads {
     /// The app Accessibility says is in front: the one the window server sends keys to, read when
     /// asked, not from the main run loop's last look as `NSWorkspace.frontmostApplication` is.
     func frontAppPID() throws(AccessibilityError) -> pid_t? {
+        // `bound` on the system-wide element sets the messaging timeout for the whole process,
+        // the default every element starts with. No other code in Searcher uses Accessibility,
+        // and every read here sets its own element's timeout first, so the default never counts.
         guard
             let app = try element(
                 AXUIElementCreateSystemWide(), kAXFocusedApplicationAttribute)

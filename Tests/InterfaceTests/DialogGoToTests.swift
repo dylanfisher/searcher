@@ -22,6 +22,8 @@ private final class ScriptedDialog: DialogUI {
     var failure: AccessibilityError?
     /// After this many posts, another app comes to the front.
     var leavesFrontAfter: Int?
+    /// After this many posts, reading the front app fails.
+    var frontReadFailsAfter: Int?
     private(set) var posted: [KeyCodeChord.Stroke] = []
     private(set) var firstPostTime: Double?
     private var typed: String?
@@ -32,6 +34,9 @@ private final class ScriptedDialog: DialogUI {
     var modifiersHeld: Bool { time < modifiersHeldUntil }
     func isFrontmost() throws(AccessibilityError) -> Bool {
         if let failure { throw failure }
+        if let frontReadFailsAfter, posted.count >= frontReadFailsAfter {
+            throw AccessibilityError(code: .cannotComplete)
+        }
         return frontmost
     }
 
@@ -151,6 +156,16 @@ private func stroke(_ keyCode: CGKeyCode, down: Bool, _ flags: CGEventFlags = []
             stroke(56, down: true, [.maskCommand, .maskShift]),
             stroke(56, down: false), stroke(55, down: false),
         ])
+}
+
+@Test func aFrontAppThatCantBeReadStopsThePressWithItsError() {
+    let dialog = ScriptedDialog()
+    dialog.frontReadFailsAfter = 1
+
+    #expect(throws: DialogGoFailed(step: .openGoTo, reason: .accessibility(.cannotComplete))) {
+        try go(dialog)
+    }
+    #expect(dialog.posted == [stroke(55, down: true, .maskCommand), stroke(55, down: false)])
 }
 
 @Test func aGoToFolderSheetThatNeverOpensTimesOut() {

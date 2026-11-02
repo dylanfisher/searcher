@@ -65,13 +65,13 @@ from a process with Accessibility and Input Monitoring:
   `EventTapDialogHotkey`, is an active (`.defaultTap`) key-down tap at `.cgSessionEventTap`:
   - **Matching.** Each chord becomes a key code and modifier flags once, at start, in
     `KeyChord.keyCodeChord` (`KeyChord+KeyCode.swift`). A named key has a fixed key code; a
-    character takes the key that types it on the current keyboard layout, the same layout the
-    app's own menus match a chord on (`KeyChord.candidates(for:)`), so ⌘K is the same key in a
-    dialog as in Searcher, on any layout. Under an input source whose keys type no Latin letters,
-    such as Russian, no key types "k", so the character comes from the current ASCII-capable
-    layout (`TISCopyCurrentASCIICapableKeyboardLayoutInputSource`), the one macOS matches Command
-    shortcuts on. Both layouts are read with `UCKeyTranslate`, from Carbon's HIToolbox, a system
-    framework. A key event matches when its key code is a chord's and its Control,
+    character takes the key that types it on the layout macOS matches Command shortcuts on, as
+    the app's own menus do, so ⌘K is the same key in a dialog as in Searcher, on any layout. That
+    layout is the current keyboard layout when it is ASCII-capable, and otherwise, as under
+    Russian, where no key types "k", the current ASCII-capable layout
+    (`TISCopyCurrentASCIICapableKeyboardLayoutInputSource`) alone (`KeyChord.commandLayout`). The
+    layout is read with `UCKeyTranslate`, from Carbon's HIToolbox, a system framework. A key
+    event matches when its key code is a chord's and its Control,
     Option, Command and Shift are exactly the chord's; Caps Lock, Fn and the numeric pad flag
     don't count. A chord that no key on the layout types is left out.
   - **Deciding.** A matching key down that isn't an autorepeat, in a front app other than
@@ -95,9 +95,14 @@ from a process with Accessibility and Input Monitoring:
     block on the file system and ends with it ([0038](0038-slow-volumes.md)), while this thread
     lives as long as the setting is on and runs a run loop. The tap is made on the main actor, so
     a tap macOS refuses throws `DialogHotkeyFailed` from `start`; `stop` disables and invalidates
-    it and stops the run loop. The thread runs its run loop in 0.5 s slices and looks at whether
-    the tap was stopped before each, so a `stop` that lands before the loop first runs, when
-    `CFRunLoopStop` has nothing to stop, still ends the thread.
+    it and stops the run loop. `stop` marks the tap stopped under a lock before it invalidates
+    the port, and the thread makes the port's run loop source under the same lock, only if the
+    tap isn't stopped: a source made from an invalidated port is NULL, and adding it crashes,
+    which a setting turned on and off at once would do. A port that gives no source anyway is
+    logged as an error and the thread ends. The thread runs its run loop in 0.5 s slices and
+    looks at whether the tap was stopped before each, so a `stop` that lands before the loop
+    first runs, when `CFRunLoopStop` has nothing to stop, still ends the thread; a slice that
+    finds no source left ends it too.
   - **Staying on.** `tapDisabledByTimeout` and `tapDisabledByUserInput` turn the tap back on,
     unless it was stopped.
 - **Going there.** `DialogDriver.go(to:isFolder:pid:)` runs the steps of `DialogGoTo` on a
@@ -117,7 +122,9 @@ from a process with Accessibility and Input Monitoring:
      search for it reads at most 400 elements and skips scroll areas, which hold the file list
      and the sidebar.
 
-  Each key is posted only while the dialog's app is still frontmost. A press that stops part way
+  Each key is posted only while the dialog's app is still frontmost. A frontmost check that
+  fails with an Accessibility error stops the press with that error rather than posting the key
+  or counting the app as gone. A press that stops part way
   posts the key ups for the keys it put down, so no modifier stays held. A read that fails while
   a step waits counts as not yet, since the dialog changes under it; a step that runs out of time
   fails with the last read's error, if it had one. Any failure throws `DialogGoFailed`, naming

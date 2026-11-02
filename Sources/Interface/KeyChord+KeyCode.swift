@@ -67,17 +67,17 @@ typealias KeyLayout = (_ character: Character, _ shifted: Bool) -> CGKeyCode?
 
 extension KeyChord {
     /// The chord as a key event carries it, or nil when no key types it. A named key has the same
-    /// key code on every layout. A character takes the key that types it on the first of
-    /// `layouts` that has one: without Shift, or with Shift when the chord holds Shift.
-    func keyCodeChord(layouts: [KeyLayout]) -> KeyCodeChord? {
+    /// key code on every layout. A character takes the key that types it on `layout`, without
+    /// Shift, or with Shift when the chord holds Shift; with no layout, no key types it.
+    func keyCodeChord(layout: KeyLayout?) -> KeyCodeChord? {
         let code: CGKeyCode?
         switch key {
         case .character(let character):
             code =
-                layouts.lazy.compactMap { typing in
+                layout.flatMap { typing in
                     typing(character, false)
                         ?? (modifiers.contains(.shift) ? typing(character, true) : nil)
-                }.first
+                }
         case .function(let number): code = Self.functionKeyCodes[number]
         default: code = Self.namedKeyCodes[key]
         }
@@ -90,17 +90,32 @@ extension KeyChord {
         return KeyCodeChord(keyCode: code, modifiers: flags)
     }
 
-    /// The chord on the keyboard layout in use now, so a chord matches the key the app's own
-    /// menus match for it (`candidates(for:)` reads characters from the layout too). Under an
-    /// input source whose keys type no Latin letters, such as Russian or Greek, a character comes
-    /// from the current ASCII-capable layout instead, the one macOS matches Command shortcuts on.
+    /// The chord on the layout macOS matches Command shortcuts on now (`commandLayout`), so a
+    /// chord is the key the app's own menus match for it.
     @MainActor func keyCodeChordOnCurrentLayout() -> KeyCodeChord? {
-        let sources = [
-            TISCopyCurrentKeyboardLayoutInputSource(),
-            TISCopyCurrentASCIICapableKeyboardLayoutInputSource(),
-        ]
-        return keyCodeChord(
-            layouts: sources.compactMap { $0.flatMap { Self.keyLayout($0.takeRetainedValue()) } })
+        let current = TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue()
+        let source = Self.commandLayout(
+            current: current,
+            currentIsASCIICapable: current.map(Self.isASCIICapable) ?? false,
+            asciiCapable: {
+                TISCopyCurrentASCIICapableKeyboardLayoutInputSource()?.takeRetainedValue()
+            })
+        return keyCodeChord(layout: source.flatMap(Self.keyLayout))
+    }
+
+    /// The layout macOS matches Command shortcuts on: the current one when it types ASCII, and
+    /// otherwise, as under Russian or Greek, the current ASCII-capable one alone.
+    static func commandLayout<Layout>(
+        current: Layout?, currentIsASCIICapable: Bool, asciiCapable: () -> Layout?
+    ) -> Layout? {
+        currentIsASCIICapable ? current : asciiCapable()
+    }
+
+    @MainActor private static func isASCIICapable(_ source: TISInputSource) -> Bool {
+        guard
+            let property = TISGetInputSourceProperty(source, kTISPropertyInputSourceIsASCIICapable)
+        else { return false }
+        return CFBooleanGetValue(Unmanaged<CFBoolean>.fromOpaque(property).takeUnretainedValue())
     }
 
     /// The keys of `source`'s layout, read once into a table; nil for an input source with no
