@@ -127,6 +127,11 @@ public final class WorkspaceWindows {
     /// The runs of the user's commands, each listed in the operations panel of the window that
     /// started it (docs/decisions/0141-config-commands.md). The app stops them as it quits.
     public let commandRuns: CommandRuns
+    /// The ⌘K panel over other apps' Open and Save dialogs, listing the windows' folders and the
+    /// favorites. Made on first use; it watches for its chords only once started
+    /// (docs/decisions/0142-dialog-palette.md).
+    public private(set) lazy var dialogPalette = makeDialogPalette(
+        hotkey: EventTapDialogHotkey(), driver: AccessibilityDialogDriver())
     /// The unfinished operations in the queue's latest snapshots, for a window that takes over
     /// another's operations as it closes.
     private var unfinished: [FileOperationQueue.Snapshot] = []
@@ -209,6 +214,14 @@ public final class WorkspaceWindows {
         list.onForget = { [weak self] id in self?.forgetSnapshot(id) }
         list.onSnapshot = { [weak self] snapshot in self?.snapshotChanged(snapshot) }
         commandRuns.observe(for: self) { [weak self] in self?.commandRunsChanged() }
+    }
+
+    /// A dialog palette over the windows' folders and favorites that watches for its chords with
+    /// `hotkey` and moves dialogs through `driver`. Tests pass stubs for both.
+    func makeDialogPalette(hotkey: any DialogHotkey, driver: any DialogDriver) -> DialogPalette {
+        DialogPalette(
+            settings: settings, folderVisits: folderVisits, workspaces: list, service: service,
+            hotkey: hotkey, driver: driver)
     }
 
     /// Cancels every file operation as the app quits, so a copy removes what it was writing and
