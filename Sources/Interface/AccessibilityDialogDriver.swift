@@ -152,8 +152,8 @@ struct AccessibilityDialogUI: DialogUI {
         return KeyCodeChord.chordFlags.contains { held.contains($0.flag) }
     }
 
-    func isFrontmost() throws(AccessibilityError) -> Bool {
-        try reads.frontAppPID() == pid
+    func isFrontmost() throws(AccessibilityError) -> Bool? {
+        try reads.frontAppPID().map { $0 == pid }
     }
 
     func isDialogFocused() throws(AccessibilityError) -> Bool {
@@ -167,7 +167,20 @@ struct AccessibilityDialogUI: DialogUI {
     func setPathField(_ path: String) throws(AccessibilityError) -> Bool {
         guard let field = try pathField() else { return false }
         try reads.setValue(field, kAXValueAttribute, to: path as CFString)
+        // The insertion point goes to the end, so a typed character comes after the path. The
+        // field opens with its last path selected, and a set value can leave a selection that a
+        // typed character would replace.
+        var end = CFRange(location: path.utf16.count, length: 0)
+        guard let range = AXValueCreate(.cfRange, &end) else {
+            throw AccessibilityError(code: .failure)
+        }
+        try reads.setValue(field, kAXSelectedTextRangeAttribute, to: range)
         return true
+    }
+
+    func pathFieldValue() throws(AccessibilityError) -> String? {
+        guard let field = try pathField() else { return nil }
+        return try reads.string(field, kAXValueAttribute) ?? ""
     }
 
     func folderShown() throws(AccessibilityError) -> String? {
@@ -181,6 +194,10 @@ struct AccessibilityDialogUI: DialogUI {
                 keyboardEventSource: nil, virtualKey: stroke.keyCode, keyDown: stroke.isDown)
         else { return false }
         event.flags = stroke.flags
+        if let text = stroke.text {
+            let units = Array(text.utf16)
+            event.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
+        }
         event.post(tap: .cghidEventTap)
         return true
     }
