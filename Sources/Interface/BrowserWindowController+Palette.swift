@@ -14,14 +14,14 @@ extension BrowserWindowController {
         let focusedPane: @MainActor @Sendable () -> Pane = { workspace.selectedTab.focusedPane }
         let visits = folderVisits
         let history: @MainActor () -> FolderHistory = { visits?.history ?? FolderHistory() }
+        let open: @MainActor @Sendable (Location) -> Void = {
+            focusedPane().navigateSelectingFirstRow(to: $0)
+        }
         let home = settings.home
         let sources: [any PaletteSource] = [
             WorkspaceSource(list: workspaces) { [weak self] id in self?.sidebar.open(id) },
-            FolderSource(
-                history: history, workspaces: workspaces, focusedPane: focusedPane, home: home),
-            PathSource(
-                service: focusedPane().service, history: history, focusedPane: focusedPane,
-                home: home),
+            FolderSource(history: history, workspaces: workspaces, open: open, home: home),
+            PathSource(service: focusedPane().service, history: history, open: open, home: home),
             CommandSource(
                 registry: { [weak self] in
                     // The window closes its palette as it closes.
