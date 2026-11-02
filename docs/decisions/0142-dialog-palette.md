@@ -86,18 +86,20 @@ straight to `go`:
 - **Running it.** `DialogPaletteSetting`, one per app, made by the app delegate once the config
   file is read, starts `WorkspaceWindows.dialogPalette` while the setting is on and the app is
   trusted, and stops it when either goes; a launch with the setting off makes no palette. It
-  watches `Settings` for the setting and the shortcuts, and starts the hotkey again when Open
+  watches `Settings` for the setting and Open Quickly's chords, and starts the hotkey again when Open
   Quickly's chords change. The chords are those `MainMenuBuilder.menuChords` gives Open Quickly
   in `PaneViewController.registry(for:)`, the registry the menus use: a chord with no ⌘, ⌃ or ⌥
-  that the user gave it, which a menu can't show, would take a plain key from every dialog. It
-  also starts the running hotkey again when the keyboard input source changes, which
+  that the user gave it, which a menu can't show, would take a plain key from every dialog. With
+  both of Open Quickly's chords removed there are none, and the hotkey stays stopped, as with
+  the setting off: a tap would watch every key and match none. It also starts the running hotkey again when the keyboard input source changes, which
   `kTISNotifySelectedKeyboardInputSourceChanged` tells through `DistributedNotificationCenter`
   with `.deliverImmediately`: AppKit holds distributed notifications while the app is inactive,
   and the user changes the input source in other apps, the ones whose dialogs the hotkey is for.
   A `start` that throws shows `DialogHotkeyFailed.description` in red under the checkbox, is
   announced to VoiceOver and logged as an error under `keys`, and stays until OK or a start that
-  works, as 0137's failures do; each activation tries again, and the same failure is not
-  announced twice.
+  works, as 0137's failures do, or until the setting goes off. A failed start is tried again
+  when the app becomes active, and when the setting or Open Quickly's chords change, not at a
+  change of any other setting; the same failure is not announced twice.
 - **The hotkey.** `DialogHotkey` starts with a list of chords and a handler that gets an app's
   pid, and stops. The chords are Open Quickly's, primary and alternate as the user's shortcuts
   give them (⌘K and ⇧⌘P by default), read from the registry when the setting turns on and when

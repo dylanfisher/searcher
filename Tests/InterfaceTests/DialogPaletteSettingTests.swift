@@ -249,6 +249,48 @@ private final class Fixture {
     #expect(fixture.hotkey.chords == [cmdK, cmdShiftP])
 }
 
+/// A start that failed isn't tried again, or logged again, at another setting's change; a change
+/// of Open Quickly's chords tries it again, and turning the setting off clears the failure.
+@MainActor @Test func aFailedStartWaitsForItsOwnSettingsAndClearsWhenOff() {
+    let fixture = Fixture(trust: StubAccessibilityTrust(isTrusted: true))
+    fixture.hotkey.fails = true
+    fixture.model.setUsesDialogPalette(true)
+    #expect(fixture.hotkey.starts == 1)
+
+    fixture.settings.showHidden = true
+    #expect(fixture.hotkey.starts == 1)
+    #expect(fixture.logs.count == 1)
+
+    fixture.settings.shortcuts = [
+        WindowCommands.showPalette.id: ShortcutOverride(primary: .chord(ctrlOptCmdJ))
+    ]
+    #expect(fixture.hotkey.starts == 2)
+
+    fixture.model.setUsesDialogPalette(false)
+    #expect(fixture.setting.problem == nil)
+    #expect(fixture.hotkey.starts == 2)
+}
+
+/// With both of Open Quickly's chords removed there's nothing to watch for: the hotkey stops,
+/// and starts again when a chord comes back.
+@MainActor @Test func noChordForOpenQuicklyStopsTheHotkey() {
+    let fixture = Fixture(trust: StubAccessibilityTrust(isTrusted: true), isOn: true)
+    #expect(fixture.hotkey.chords == [cmdK, cmdShiftP])
+
+    fixture.settings.shortcuts = [
+        WindowCommands.showPalette.id: ShortcutOverride(primary: .removed, alternate: .removed)
+    ]
+
+    #expect(fixture.hotkey.chords == nil)
+    #expect(fixture.hotkey.starts == 1)
+    #expect(fixture.model.dialogPaletteTitle == "Use Open Quickly in Open and Save dialogs")
+    fixture.becomeActive()
+    #expect(fixture.hotkey.starts == 1)
+
+    fixture.settings.shortcuts = [:]
+    #expect(fixture.hotkey.chords == [cmdK, cmdShiftP])
+}
+
 /// Run outside its app bundle, Searcher can't be granted access: the checkbox is off and
 /// disabled and says why, even with the setting on in the config file, and nothing starts.
 @MainActor @Test func outsideTheAppBundleTheDialogPaletteIsOff() {

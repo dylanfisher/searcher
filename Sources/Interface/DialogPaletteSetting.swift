@@ -121,18 +121,25 @@ public final class DialogPaletteSetting {
         start(chords)
     }
 
+    /// Follows the setting and Open Quickly's chords. Any other setting's change leaves the
+    /// hotkey as it is, so a start that failed isn't tried again and logged at each one; the
+    /// app becoming active tries it again.
     private func settingsChanged() {
         let on = settings.dialogPalette
-        if on != isOn { isOn = on }
         let chords = Self.chords(in: settings)
+        guard on != isOn || chords != self.chords else { return }
+        if on != isOn { isOn = on }
         if chords != self.chords { self.chords = chords }
         apply()
     }
 
-    /// Starts the hotkey on `chords` while the setting is on and Searcher is trusted, unless it
-    /// already runs on them, and stops it otherwise.
+    /// Starts the hotkey on `chords` while the setting is on, Searcher is trusted and Open
+    /// Quickly has a chord, unless it already runs on them, and stops it otherwise. With no
+    /// chord a tap would watch every key in every app and match none. Turning the setting off
+    /// also clears the last failure, which no longer applies.
     private func apply() {
-        guard isOn, isTrusted else {
+        if !isOn, problem != nil { problem = nil }
+        guard isOn, isTrusted, !chords.isEmpty else {
             if startedChords != nil { stop() }
             return
         }

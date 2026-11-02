@@ -392,7 +392,7 @@ final class GeneralSettings {
 
     /// Open Quickly's primary chord, or its name when the user took its chords away.
     private var dialogPaletteChord: String {
-        dialogPalette.chords.first?.symbols ?? WindowCommands.showPalette.title
+        dialogPalette.chords.first?.symbols ?? PaletteViewController.openQuicklyLabel
     }
 
     /// Whether the checkbox is on: the setting is on and the app can use it.
