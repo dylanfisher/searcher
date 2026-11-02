@@ -232,9 +232,9 @@ private final class PalettePanel: NSPanel {
     var onSwitchingChord: @MainActor () -> Void = {}
     /// Whether the panel takes every Command key itself, for a panel over another app's dialog.
     /// A key the window doesn't take goes on to Searcher's main menu, whose app items, such as
-    /// Quit, New Window and Settings, run though Searcher isn't the active app. The editing keys
-    /// go to the field's editor; every other Command key does nothing, without a beep, as one the
-    /// field doesn't use does in ⌘K's panel (docs/decisions/0142-dialog-palette.md).
+    /// Quit, New Window and Settings, run even though Searcher isn't the active app. The editing
+    /// keys go to the field's editor; every other Command key does nothing, without a beep, as one
+    /// the field doesn't use does in ⌘K's panel (docs/decisions/0142-dialog-palette.md).
     var keepsCommandKeys = false
 
     /// A borderless window refuses the keys unless told otherwise; the field needs them.

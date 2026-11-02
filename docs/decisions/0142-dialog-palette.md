@@ -183,15 +183,15 @@ straight to `go`:
     tap's thread within the chord's deadline and handed over with the pid, which would add a
     read to the 0.1 s every matching chord may cost and change `DialogHotkey`'s handler.
   - **Command keys stay in the panel.** A key the key window doesn't take goes on to the main
-    menu, and Searcher's app items, Quit, Hide, Settings and New Window among them, run though
-    Searcher isn't the active app: ⌘Q over a dialog would quit Searcher, and ⌘N would activate
-    it and take the user out of the dialog. So the nonactivating panel takes every Command key
-    itself. Its closing chords close it. The Edit menu's keys (`actionsRunningCommands`: undo,
-    redo, cut, copy, paste, select all) are sent up from the keys as their items would send
-    them. Any other goes to the field's editor, as AppKit would hand it on once the menu
-    declined it, so ⌘← and the other bound moves and deletions work and the rest do nothing,
-    without a beep, as 0087 has it for ⌘K's panel. ⌘K's own panel still offers its keys to
-    the menu.
+    menu, and Searcher's app items, Quit, Hide, Settings and New Window among them, run even
+    though Searcher isn't the active app: ⌘Q over a dialog would quit Searcher, and ⌘N would
+    activate it and take the user out of the dialog. So the nonactivating panel takes every
+    Command key itself. Its closing chords close it and its switching chords switch palettes.
+    The Edit menu's keys (`actionsRunningCommands`: undo, redo, cut, copy, paste, select all)
+    are sent up from the keys as their items would send them. Any other goes to the field's
+    editor, as AppKit would hand it on once the menu declined it, so ⌘← and the other bound
+    moves and deletions work and the rest do nothing, without a beep, as 0087 has it for ⌘K's
+    panel. ⌘K's own panel still offers its keys to the menu.
   - **Folder or file.** A row of `FolderSource` or `PathSource` is a folder: one lists folders
     the panes visited or show, the other only the folders in a typed path. A favorite can be a
     file. Choosing one finds it with `Favorite.resolve`, the sidebar's own read, on a
