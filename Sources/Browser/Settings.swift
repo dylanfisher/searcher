@@ -35,6 +35,7 @@ public final class Settings {
         case showsWorkspacesInSidebar
         case showsToolbar
         case showsStatusBar
+        case dialogPalette
         case configFile
     }
 
@@ -125,6 +126,9 @@ public final class Settings {
         Preference(
             .showsStatusBar, "show-status-bar", .bool, default: .bool(true),
             "Show the status bar at the bottom of each window: the item count and the free space."),
+        Preference(
+            .dialogPalette, "dialog-palette", .bool, default: .bool(false),
+            "Open Quickly's shortcut jumps other apps' Open and Save dialogs to your folders."),
     ]
 
     /// `preferences` by key.
@@ -301,6 +305,14 @@ public final class Settings {
     public var showsStatusBar: Bool {
         get { bool(.showsStatusBar) }
         set { set(.bool(newValue), for: .showsStatusBar) }
+    }
+
+    /// Whether Open Quickly's chords open the dialog palette over other apps' Open and Save
+    /// dialogs, while Searcher has Accessibility access (docs/decisions/0142-dialog-palette.md).
+    /// Off by default.
+    public var dialogPalette: Bool {
+        get { bool(.dialogPalette) }
+        set { set(.bool(newValue), for: .dialogPalette) }
     }
 
     /// The user's changes to the commands' chords, by command; empty by default. Each override

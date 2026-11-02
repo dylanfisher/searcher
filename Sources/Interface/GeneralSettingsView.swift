@@ -14,6 +14,10 @@ import UniformTypeIdentifiers
 /// Under it, whether other apps' Show in Finder opens Searcher, which the global `NSFileViewer`
 /// key holds, read the same way (docs/decisions/0137-default-file-viewer.md).
 ///
+/// Under that, whether Open Quickly's shortcut opens the dialog palette over other apps' Open
+/// and Save dialogs, which the config file holds, with whether Searcher has the Accessibility
+/// access it needs (docs/decisions/0142-dialog-palette.md).
+///
 /// Under that, the config file, which holds the settings: where it is, and buttons that choose
 /// another place for it, open it in an editor, show it in Finder and put it back at the default
 /// place (docs/decisions/0123-config-is-the-settings.md), and one that copies a new file's text,
@@ -75,11 +79,16 @@ final class GeneralSettings {
     /// Why the last change to the file viewer failed, until OK dismisses it.
     private(set) var fileViewerProblem: String?
 
+    /// The dialog palette's setting, which runs it. Observable, so the pane follows it.
+    let dialogPalette: DialogPaletteSetting
+
     init(
-        loginItem: any LoginItem, fileViewer: any FileViewerSetting, settings: Browser.Settings,
+        loginItem: any LoginItem, fileViewer: any FileViewerSetting,
+        dialogPalette: DialogPaletteSetting, settings: Browser.Settings,
         systemActions: any SystemActions
     ) {
         self.loginItem = loginItem
+        self.dialogPalette = dialogPalette
         loginItemStatus = loginItem.status
         self.fileViewer = fileViewer
         (fileViewerID, fileViewerNote) = Self.read(fileViewer)
@@ -360,6 +369,51 @@ final class GeneralSettings {
         }
     }
 
+    // MARK: Dialog palette
+
+    /// What the pane says under the dialog palette's checkbox, always.
+    static let dialogPaletteDescription =
+        "Jump other apps' Open and Save dialogs to your folders. Searcher must be running."
+    /// What the pane says when the running app can't use Accessibility.
+    static let dialogPaletteUnavailableNote =
+        "Searcher can use your shortcuts in other apps' dialogs only when it runs from its app"
+        + " bundle."
+    static let privacySettingsTitle = "Open Privacy Settings"
+
+    /// The dialog palette's checkbox: "Use ⌘K in Open and Save dialogs", with Open Quickly's
+    /// primary chord as the user's shortcuts give it.
+    var dialogPaletteTitle: String { "Use \(dialogPaletteChord) in Open and Save dialogs" }
+
+    /// What the pane says while the setting is on and Searcher doesn't have Accessibility
+    /// access.
+    var dialogPaletteTrustNote: String {
+        "Searcher needs Accessibility access to use \(dialogPaletteChord) in dialogs."
+    }
+
+    /// Open Quickly's primary chord, or its name when the user took its chords away.
+    private var dialogPaletteChord: String {
+        dialogPalette.chords.first?.symbols ?? WindowCommands.showPalette.title
+    }
+
+    /// Whether the checkbox is on: the setting is on and the app can use it.
+    var usesDialogPalette: Bool { dialogPalette.isOn && dialogPalette.isAvailable }
+
+    var canChangeDialogPalette: Bool { dialogPalette.isAvailable }
+
+    /// What the pane says under the checkbox when the app can't use it.
+    var dialogPaletteNote: String? {
+        dialogPalette.isAvailable ? nil : Self.dialogPaletteUnavailableNote
+    }
+
+    func setUsesDialogPalette(_ uses: Bool) {
+        dialogPalette.setOn(uses)
+    }
+
+    /// Reads Searcher's Accessibility access again.
+    func refreshDialogPalette() {
+        dialogPalette.refresh()
+    }
+
     /// The ID `fileViewer`'s key names, and the note under the checkbox for it: why it can't
     /// change outside the app bundle, or which other app the key names, if any.
     private static func read(_ fileViewer: any FileViewerSetting) -> (String?, String?) {
@@ -408,6 +462,7 @@ struct GeneralSettingsView: View {
                 }
             }
             fileViewer.padding(.top, 8)
+            dialogPalette.padding(.top, 8)
             if let path = model.configFilePath {
                 Divider().padding(.vertical, 8)
                 configFile(path)
@@ -445,6 +500,40 @@ struct GeneralSettingsView: View {
                     Text(problem).font(.caption).foregroundStyle(Color.red)
                     Spacer()
                     Button(Dialog.ok) { model.dismissFileViewerProblem() }.controlSize(.small)
+                }
+            }
+        }
+    }
+
+    /// The dialog palette's checkbox and its notes, with the button to System Settings while
+    /// Searcher lacks Accessibility access. The checkbox and the bordered push buttons get their
+    /// hover, pressed, focused and disabled states from AppKit
+    /// (docs/decisions/0110-interaction-states.md).
+    private var dialogPalette: some View {
+        let setting = model.dialogPalette
+        return VStack(alignment: .leading, spacing: 8) {
+            Toggle(
+                model.dialogPaletteTitle,
+                isOn: Binding(
+                    get: { model.usesDialogPalette }, set: { model.setUsesDialogPalette($0) })
+            )
+            .toggleStyle(.checkbox)
+            .disabled(!model.canChangeDialogPalette)
+            Text(GeneralSettings.dialogPaletteDescription).font(.caption)
+                .foregroundStyle(.secondary)
+            if let note = model.dialogPaletteNote {
+                Text(note).font(.caption).foregroundStyle(.secondary)
+            }
+            if setting.needsTrust {
+                Text(model.dialogPaletteTrustNote).font(.caption).foregroundStyle(.secondary)
+                Button(GeneralSettings.privacySettingsTitle) { setting.openPrivacySettings() }
+                    .controlSize(.small)
+            }
+            if let problem = setting.problem {
+                HStack {
+                    Text(problem).font(.caption).foregroundStyle(Color.red)
+                    Spacer()
+                    Button(Dialog.ok) { setting.dismissProblem() }.controlSize(.small)
                 }
             }
         }

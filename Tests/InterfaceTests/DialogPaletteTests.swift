@@ -11,13 +11,21 @@ import Testing
 /// Stands in for the event tap, which watches the user's keys in every app: a test presses a
 /// chord with `press`, as the tap would hand one typed over another app's dialog.
 @MainActor
-private final class StubHotkey: DialogHotkey {
+final class StubHotkey: DialogHotkey {
     private(set) var chords: [KeyChord]?
     private var handler: (@MainActor (pid_t) -> Void)?
+    /// How many times it was started, those that failed among them.
+    private(set) var starts = 0
+    /// Whether each start fails, as when macOS makes no event tap.
+    var fails = false
 
     func start(chords: [KeyChord], handler: @escaping @MainActor (pid_t) -> Void)
         throws(DialogHotkeyFailed)
     {
+        starts += 1
+        // The real one stops the tap it had before it makes another.
+        stop()
+        if fails { throw DialogHotkeyFailed() }
         self.chords = chords
         self.handler = handler
     }
@@ -36,7 +44,7 @@ private final class StubHotkey: DialogHotkey {
 
 /// Stands in for Accessibility, which steers another app's dialog: it records each move and
 /// fails with `failure` when given one.
-private struct StubDriver: DialogDriver {
+struct StubDriver: DialogDriver {
     struct Call: Equatable, Sendable {
         let path: String
         let isFolder: Bool

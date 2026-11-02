@@ -60,20 +60,44 @@ straight to `go`:
 
 ## Decision
 
-- **An opt-in setting.** One config key, `"dialogPalette": false`, declared beside
-  `Settings.preferences` ([0123](0123-config-is-the-settings.md)) and commented
-  ([0126](0126-config-comments.md)). In the General pane, under "Use Searcher instead of Finder to
-  show files": a checkbox "Use ⌘K in Open and Save dialogs", with the note "Jump other apps' Open
-  and Save dialogs to your folders. Searcher must be running." The chord shown is Open Quickly's
-  primary ([0106](0106-primary-and-alternate-shortcuts.md)). Built in DP.4.
+- **An opt-in setting.** One config key, `"dialog-palette": false`, declared in
+  `Settings.preferences` ([0123](0123-config-is-the-settings.md)) with its comment
+  ([0126](0126-config-comments.md)) and read as `Settings.dialogPalette`. The plan named it
+  `dialogPalette`; every other key in the file is lower case with hyphens, so this one is too.
+  In the General pane, under "Use Searcher instead of Finder to show files": a checkbox "Use ⌘K
+  in Open and Save dialogs", with the note "Jump other apps' Open and Save dialogs to your
+  folders. Searcher must be running." The chord shown is Open Quickly's primary
+  ([0106](0106-primary-and-alternate-shortcuts.md)), so it follows the user's shortcuts; with
+  both of its chords removed the checkbox names Open Quickly instead. The General pane grows to
+  540 points tall, room for every note and problem it can show at once. Built in DP.4.
 - **Accessibility.** Checking the box calls `AXIsProcessTrustedWithOptions` with the prompt.
   While the setting is on and the app isn't trusted, the pane shows "Searcher needs Accessibility
   access to use ⌘K in dialogs." with an Open Privacy Settings button
   (`x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility`). Trust sends no
   notification, so it is read again when the app becomes active and when Settings shows, as
   0137's key is, and the hotkey starts as soon as it reads true. Outside an app bundle the
-  checkbox is off and disabled, as 0137's is. The grant follows the code signature, so an ad hoc
-  build loses it at each rebuild.
+  checkbox is off and disabled, with the note "Searcher can use your shortcuts in other apps'
+  dialogs only when it runs from its app bundle.", as 0137's is; the test is the one
+  `MainAppLoginItem.isAvailable` makes, and a config file that turns the setting on there starts
+  nothing. The grant follows the code signature, so an ad hoc build loses it at each rebuild.
+  `AccessibilityTrust` is what the setting asks (available, trusted, prompt, open System
+  Settings); `SystemAccessibilityTrust` asks macOS, and tests pass a stub, so no test shows the
+  prompt.
+- **Running it.** `DialogPaletteSetting`, one per app, made by the app delegate once the config
+  file is read, starts `WorkspaceWindows.dialogPalette` while the setting is on and the app is
+  trusted, and stops it when either goes; a launch with the setting off makes no palette. It
+  watches `Settings` for the setting and the shortcuts, and starts the hotkey again when Open
+  Quickly's chords change. The chords are those `MainMenuBuilder.menuChords` gives Open Quickly
+  in `PaneViewController.registry(for:)`, the registry the menus use: a chord with no ⌘, ⌃ or ⌥
+  that the user gave it, which a menu can't show, would take a plain key from every dialog. It
+  also starts the running hotkey again when the keyboard input source changes, which
+  `kTISNotifySelectedKeyboardInputSourceChanged` tells through `DistributedNotificationCenter`
+  with `.deliverImmediately`: AppKit holds distributed notifications while the app is inactive,
+  and the user changes the input source in other apps, the ones whose dialogs the hotkey is for.
+  A `start` that throws shows `DialogHotkeyFailed.description` in red under the checkbox, is
+  announced to VoiceOver and logged as an error under `keys`, and stays until OK or a start that
+  works, as 0137's failures do; each activation tries again, and the same failure is not
+  announced twice.
 - **The hotkey.** `DialogHotkey` starts with a list of chords and a handler that gets an app's
   pid, and stops. The chords are Open Quickly's, primary and alternate as the user's shortcuts
   give them (⌘K and ⇧⌘P by default), read from the registry when the setting turns on and when
@@ -247,6 +271,8 @@ straight to `go`:
 
 - The feature needs Accessibility access, and stops at each ad hoc rebuild until it is granted
   again.
+- `AXIsProcessTrusted` asks `tccd` on the main thread each time the app becomes active and each
+  time Settings shows; it reads no file, as 0137's reads of the global key don't.
 - A dialog that moves to a folder whose Where pop-up name differs from the folder's last path
   component still moves, but fails to confirm and beeps: `/`, which the pop-up names by its
   volume, and folders with localized display names on a non-English system.
@@ -254,6 +280,6 @@ straight to `go`:
   can rename them; going there then fails at the step that looks for one, and the hotkey passes
   ⌘K through.
 - A hung app costs a matching chord up to 0.1 s before the key goes on to it.
-- The key codes are read when the hotkey starts. A change of keyboard layout while it runs keeps
-  the old ones until it is started again.
+- The key codes are read when the hotkey starts, so `DialogPaletteSetting` starts it again on
+  each change of input source.
 - `EventTapDialogHotkey` keeps running until `stop`; its owner stops it before letting it go.

@@ -84,8 +84,10 @@ private func general(
     _ loginItem: StubLoginItem = StubLoginItem(),
     fileViewer: StubFileViewerSetting = StubFileViewerSetting()
 ) -> (GeneralSettings, () -> [String]) {
+    let settings = untouchedSettings()
     let model = GeneralSettings(
-        loginItem: loginItem, fileViewer: fileViewer, settings: untouchedSettings(),
+        loginItem: loginItem, fileViewer: fileViewer,
+        dialogPalette: idleDialogPalette(settings), settings: settings,
         systemActions: StubSystemActions())
     var announced: [String] = []
     model.postAccessibility = { _, notification, userInfo in
