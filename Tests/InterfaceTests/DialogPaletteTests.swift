@@ -60,7 +60,10 @@ struct StubDriver: DialogDriver {
         false
     }
 
-    @MainActor func go(to path: String, isFolder: Bool, pid: pid_t) async throws(DialogGoFailed) {
+    @MainActor func go(to path: String, isFolder: Bool, home: String, pid: pid_t)
+        async
+        throws(DialogGoFailed)
+    {
         calls.append(Call(path: path, isFolder: isFolder, pid: pid))
         if let failure { throw failure }
     }

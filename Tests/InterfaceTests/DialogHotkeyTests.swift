@@ -201,7 +201,10 @@ private struct UnusedDriver: DialogDriver {
     func isDialogFocused(pid: pid_t, by deadline: Double) throws(AccessibilityError) -> Bool {
         false
     }
-    @MainActor func go(to path: String, isFolder: Bool, pid: pid_t) async throws(DialogGoFailed) {}
+    @MainActor func go(to path: String, isFolder: Bool, home: String, pid: pid_t)
+        async
+        throws(DialogGoFailed)
+    {}
 }
 
 private func machPort() throws -> CFMachPort {

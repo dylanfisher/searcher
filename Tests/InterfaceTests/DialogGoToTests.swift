@@ -7,7 +7,8 @@ import Testing
 
 /// A dialog that answers as the system's Open panel does: ⌘⇧G gives the path field the focus, a
 /// typed character lands in the field, and Return moves the Where pop-up to the field's folder.
-/// Time moves only when the steps pause.
+/// Selecting a sidebar row moves the Where pop-up to the row's name. Time moves only when the
+/// steps pause.
 private final class ScriptedDialog: DialogUI {
     var time = 0.0
     var modifiersHeldUntil = 0.0
@@ -18,6 +19,11 @@ private final class ScriptedDialog: DialogUI {
     /// What the Where pop-up shows after Return with a path in the field; nil leaves it as it is.
     var showsOnReturn: ((String) -> String)? = { "\u{2068}\(Location(path: $0).name)\u{2069}" }
     var shown: String? = "Desktop"
+    /// The names of the sidebar's rows.
+    var sidebarRows: [String] = []
+    /// Whether selecting a sidebar row moves the Where pop-up.
+    var sidebarMoves = true
+    private(set) var selectedRow: String?
     /// Every read fails with this while set.
     var failure: AccessibilityError?
     /// After this many posts, another app comes to the front.
@@ -97,6 +103,14 @@ private final class ScriptedDialog: DialogUI {
         return shown
     }
 
+    func selectSidebarRow(named name: String) throws(AccessibilityError) -> Bool {
+        if let failure { throw failure }
+        guard sidebarRows.count(where: { $0 == name }) == 1 else { return false }
+        selectedRow = name
+        if sidebarMoves { shown = name }
+        return true
+    }
+
     func post(_ stroke: KeyCodeChord.Stroke) -> Bool {
         if posted.count == postFailsAt {
             postFailsAt = nil
@@ -131,7 +145,7 @@ private func go(
     goToFolder: KeyCodeChord? = goToFolder
 ) throws(DialogGoFailed) {
     try DialogGoTo(ui: dialog, goToFolder: goToFolder, returnKey: returnKey)
-        .run(path: path, isFolder: isFolder)
+        .run(path: path, isFolder: isFolder, home: "/Users/dylan")
 }
 
 private func stroke(_ keyCode: CGKeyCode, down: Bool, _ flags: CGEventFlags = [])
@@ -355,6 +369,61 @@ private let returnStrokes = [stroke(36, down: true), stroke(36, down: false)]
     dialog.showsOnReturn = { _ in "Projects" }
 
     try go(dialog, to: "/Users/dylan/Projects/notes.txt", isFolder: false)
+}
+
+@Test func aFolderInTheSidebarIsChosenThereWithoutAKey() throws {
+    let dialog = ScriptedDialog()
+    dialog.sidebarRows = ["Desktop", "Projects", "Downloads"]
+
+    try go(dialog)
+
+    #expect(dialog.selectedRow == "Projects")
+    #expect(dialog.posted.isEmpty)
+    #expect(dialog.shown == "Projects")
+}
+
+@Test func theHomeFolderAVolumeAndAFolderAtTheRootAreChosenInTheSidebar() {
+    let sidebarName = DialogGoTo<ScriptedDialog>.sidebarName
+    #expect(sidebarName("/Users/dylan", true, "/Users/dylan") == "dylan")
+    #expect(sidebarName("/Volumes/Backup", true, "/Users/dylan") == "Backup")
+    #expect(sidebarName("/Applications", true, "/Users/dylan") == "Applications")
+}
+
+@Test func aDeeperFolderNamedAsASidebarRowGoesThroughGoToFolder() throws {
+    let dialog = ScriptedDialog()
+    dialog.sidebarRows = ["Projects"]
+
+    try go(dialog, to: "/Users/dylan/Code/Projects")
+
+    #expect(dialog.selectedRow == nil)
+    #expect(dialog.posted == goToFolderStrokes + typedS + returnStrokes)
+}
+
+@Test func aFileAndTheRootGoThroughGoToFolder() {
+    let sidebarName = DialogGoTo<ScriptedDialog>.sidebarName
+    #expect(sidebarName("/Users/dylan/Projects", false, "/Users/dylan") == nil)
+    #expect(sidebarName("/", true, "/Users/dylan") == nil)
+}
+
+@Test func aFolderWithoutOneSidebarRowOfItsNameGoesThroughGoToFolder() throws {
+    for rows in [[], ["Projects", "Projects"]] {
+        let dialog = ScriptedDialog()
+        dialog.sidebarRows = rows
+
+        try go(dialog)
+
+        #expect(dialog.selectedRow == nil)
+        #expect(dialog.posted == goToFolderStrokes + typedS + returnStrokes)
+    }
+}
+
+@Test func aSidebarRowThatDoesntMoveTheDialogFailsToConfirm() {
+    let dialog = ScriptedDialog()
+    dialog.sidebarRows = ["Projects"]
+    dialog.sidebarMoves = false
+
+    #expect(throws: DialogGoFailed(step: .confirm, reason: .timedOut)) { try go(dialog) }
+    #expect(dialog.posted.isEmpty)
 }
 
 @Test func aFolderIsConfirmedByItsOwnName() {

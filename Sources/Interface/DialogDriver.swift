@@ -17,8 +17,11 @@ protocol DialogDriver: Sendable {
 
     /// Moves the dialog in the app with `pid` to the folder at `path`, or for a file to its folder
     /// with the file selected, as Go to Folder in the dialog does. Leaves Open or Save to the user.
-    /// The waits run on a thread of their own, never on the main actor.
-    @MainActor func go(to path: String, isFolder: Bool, pid: pid_t) async throws(DialogGoFailed)
+    /// `home` is the home folder, whose sidebar rows the dialog can choose instead. The waits run
+    /// on a thread of their own, never on the main actor.
+    @MainActor func go(to path: String, isFolder: Bool, home: String, pid: pid_t)
+        async
+        throws(DialogGoFailed)
 }
 
 /// An Accessibility call that failed, or that the other app didn't answer in time
@@ -32,6 +35,7 @@ struct DialogGoFailed: Error, Equatable, CustomStringConvertible {
     enum Step: String, Sendable {
         case waitForKeysUp = "waiting for the modifier keys to come up"
         case waitForDialog = "waiting for the dialog to be in front"
+        case chooseInSidebar = "choosing the folder in the sidebar"
         case openGoTo = "opening Go to Folder"
         case setPath = "typing the path"
         case pressReturn = "pressing Return"
@@ -88,6 +92,9 @@ protocol DialogUI {
     func setPathField(_ path: String) throws(AccessibilityError) -> Bool
     /// The focused path field's text, nil when the path field doesn't have the focus.
     func pathFieldValue() throws(AccessibilityError) -> String?
+    /// Selects the row of the dialog's sidebar named `name`, which moves the dialog to its folder;
+    /// false, selecting nothing, when no row or more than one has that name.
+    func selectSidebarRow(named name: String) throws(AccessibilityError) -> Bool
     /// The name the dialog's Where pop-up shows, nil when there is none.
     func folderShown() throws(AccessibilityError) -> String?
     /// Posts one key event; false when it couldn't be made.
@@ -115,7 +122,9 @@ struct DialogGoTo<UI: DialogUI> {
     let goToFolder: KeyCodeChord?
     let returnKey: KeyCodeChord
 
-    func run(path: String, isFolder: Bool) throws(DialogGoFailed) {
+    /// Goes to `path` through the dialog's sidebar when a row there is that folder, which shows no
+    /// sheet, and through Go to Folder otherwise. `home` is the home folder.
+    func run(path: String, isFolder: Bool, home: String) throws(DialogGoFailed) {
         let deadline = ui.now() + Self.dialogWait
         try wait(.waitForKeysUp, until: deadline) { () throws(AccessibilityError) in
             !ui.modifiersHeld
@@ -123,6 +132,15 @@ struct DialogGoTo<UI: DialogUI> {
         try wait(.waitForDialog, until: deadline) { () throws(AccessibilityError) in
             guard try ui.isFrontmost() == true else { return false }
             return try ui.isDialogFocused()
+        }
+        if let name = Self.sidebarName(path: path, isFolder: isFolder, home: home),
+            try read(
+                .chooseInSidebar,
+                { () throws(AccessibilityError) in
+                    try ui.selectSidebarRow(named: name)
+                })
+        {
+            return try confirm(path: path, isFolder: isFolder)
         }
         if try !read(.openGoTo, ui.isPathFieldFocused) {
             guard let goToFolder else { throw DialogGoFailed(step: .openGoTo, reason: .noKey) }
@@ -133,10 +151,27 @@ struct DialogGoTo<UI: DialogUI> {
         }
         try fill(path)
         try post(returnKey.press, step: .pressReturn)
+        try confirm(path: path, isFolder: isFolder)
+    }
+
+    /// Waits for the Where pop-up to name the folder the dialog went to.
+    private func confirm(path: String, isFolder: Bool) throws(DialogGoFailed) {
         let name = Self.folderName(path: path, isFolder: isFolder)
         try wait(.confirm, until: ui.now() + Self.folderWait) { () throws(AccessibilityError) in
             try ui.folderShown().map(Self.withoutIsolates) == name
         }
+    }
+
+    /// The name of the sidebar row that would be the folder at `path`: the home folder, a folder
+    /// in it, in `/` or a volume, as the sidebar lists them. Rows show names only, so a deeper
+    /// folder with the same name as a row would be mistaken for it, and a file needs selecting,
+    /// which only Go to Folder does; both get nil.
+    static func sidebarName(path: String, isFolder: Bool, home: String) -> String? {
+        let location = Location(path: path)
+        guard isFolder, path != "/",
+            path == home || [home, "/", "/Volumes"].contains(location.parent?.path)
+        else { return nil }
+        return location.name
     }
 
     /// The name the Where pop-up shows once the dialog is at `path`: the folder's, or for a file
