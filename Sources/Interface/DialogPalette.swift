@@ -128,9 +128,10 @@ public final class DialogPalette {
 
     private func go(to path: String, isFolder: Bool, pid: pid_t) {
         let driver = driver
+        let home = settings.home
         Task { [weak self] in
             do throws(DialogGoFailed) {
-                try await driver.go(to: path, isFolder: isFolder, pid: pid)
+                try await driver.go(to: path, isFolder: isFolder, home: home, pid: pid)
             } catch {
                 self?.failed(error.description)
             }

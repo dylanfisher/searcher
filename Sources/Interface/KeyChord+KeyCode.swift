@@ -37,6 +37,23 @@ struct KeyCodeChord: Equatable, Sendable {
         let keyCode: CGKeyCode
         let isDown: Bool
         let flags: CGEventFlags
+        /// The text the key types in place of its key code's, nil for the key's own.
+        let text: String?
+
+        init(keyCode: CGKeyCode, isDown: Bool, flags: CGEventFlags, text: String? = nil) {
+            self.keyCode = keyCode
+            self.isDown = isDown
+            self.flags = flags
+            self.text = text
+        }
+
+        /// The down and up of a key that types `character` on any layout: the event carries the
+        /// character itself, so its key code, 0, picks nothing.
+        static func typing(_ character: Character) -> [Stroke] {
+            [true, false].map {
+                Stroke(keyCode: 0, isDown: $0, flags: [], text: String(character))
+            }
+        }
     }
 
     /// The strokes that type the chord: each modifier key down, the key down and up, then the

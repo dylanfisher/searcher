@@ -58,6 +58,38 @@ straight to `go`:
   changed for it.
 - Not checked yet: TextEdit's Save sheet, Script Editor, and a non-Latin input source.
 
+Dylan's hand check of the palette, 2026-11-02, in TextEdit's Open dialog with the real ⌘K
+palette, and a probe that drove the same dialog from Terminal on macOS 26 the same day (DP.5):
+
+- **A beep each time, though the dialog moved.** The log had "stopped pressing Return: the
+  dialog's app is no longer in front" six times, once "stopped waiting for the dialog to be in
+  front: Accessibility error -25204", and on the hotkey's thread "A chord went on to the front
+  app: Accessibility error -25204". The driver read the front app before every stroke, Return's
+  key up included. Once Return's key down lands, the app is busy going to the folder, and the
+  system-wide `AXFocusedApplication` read, which the focused app answers, times out
+  (`cannotComplete`) or names no app. That read before the key up stopped a press whose key had
+  already done its work.
+- **Sometimes Return had to be pressed again.** Setting `AXValue` on `PathTextField` doesn't move
+  the dialog by itself: the sheet stayed up for the 1.5 s watched, with TextEdit in front
+  throughout by both `AXFocusedApplication` and `NSWorkspace`. Return moves it (Downloads landed
+  about 2 s after Return in a slow moment). The sheet holds an AXStaticText (the path), a
+  `CloseButton`, `PathTextField` (actions AXShowMenu and AXConfirm) and an AXScrollArea with an
+  AXTable of suggestions: a first row "Go to:", and a second holding an AXList identified by a
+  path, its components AXStaticText with AXOpen. A set `AXValue` doesn't refresh that list: with
+  the field set to ~/Documents the list still showed ~/Downloads. Return acts on the list's
+  selection, so it could go to the stale suggestion, or nowhere.
+- **`AXConfirm` on the field** returns success and does nothing.
+- **The sheet flashes**, showing its suggestion list with a subfolder selected. Dylan would rather
+  see no in-between state. No other way into the panel moves it to a path: the dialog exposes no
+  path to set, and Go to Folder is the panel's only path entry. So the sheet stays for most
+  paths, on screen as briefly as the steps allow: Searcher's steps take about 10 ms of the 0.5 to
+  1 s the sheet shows, the rest being the sheet's own opening and closing.
+- **The sidebar moves the panel without a sheet.** Its outline, AXDescription `sidebar`, has a row
+  per favorite and location, each named by an AXStaticText; section headings carry the identifier
+  `xSidebarHeader`. Setting a row's `AXSelected` moves the panel to it, in about 70 ms. Rows have
+  no URL or path attribute, only the name the sidebar shows.
+- TextEdit sometimes answers Accessibility slowly, single reads taking seconds.
+
 ## Decision
 
 - **An opt-in setting.** One config key, `"dialog-palette": false`, declared in
@@ -149,7 +181,7 @@ straight to `go`:
     ends it too.
   - **Staying on.** `tapDisabledByTimeout` and `tapDisabledByUserInput` turn the tap back on,
     unless it was stopped.
-- **Going there.** `DialogDriver.go(to:isFolder:pid:)` runs the steps of `DialogGoTo` on a
+- **Going there.** `DialogDriver.go(to:isFolder:home:pid:)` runs the steps of `DialogGoTo` on a
   `BlockingCallThread` (`BlockingCallThread.run`), never on the main actor, after reading ⌘⇧G's
   key code from the current layout on the main actor. The real driver is
   `AccessibilityDialogDriver`, which sets `AXUIElementSetMessagingTimeout` to 0.1 s on every
@@ -158,22 +190,60 @@ straight to `go`:
   1. Wait up to 1 s for ⌘, ⇧, ⌥ and ⌃ to be up, then, within the same second, for the app to be
      frontmost and its focused window a dialog: AXIdentifier `open-panel` or `save-panel` on the
      focused window, or on an AXSheet child of it.
+  1a. **Through the sidebar, when it lists the folder.** For a folder that is `home`, or directly
+     in `home`, `/` or `/Volumes` (`DialogGoTo.sidebarName`), find the dialog's sidebar (the
+     AXOutline described `sidebar`, not looking into the file list's outline, list, browser or
+     table) and its rows' names, headings left out. When exactly one row has the folder's name,
+     set its `AXSelected` and go to step 5; no key is posted and no sheet shows. Otherwise, and
+     for a file, which only Go to Folder selects, go on to step 2.
   2. Unless the focused element is the `PathTextField`, post ⌘↓ ⇧↓ G↓ G↑ ⇧↑ ⌘↑ and wait up to 2 s
      for `PathTextField` to have the focus.
-  3. Set its `AXValue` to the absolute path, and post Return.
-  4. Wait up to 3 s for the AXPopUpButton identified `where popup`, its directional isolates
+  3. **Fill the field so the suggestion list follows it.** Set its `AXValue` to all of the
+     absolute path but its last character, and its `AXSelectedTextRange` to an insertion point
+     at the end (the field opens with its last path selected, which a typed character would
+     replace). Then post the last character as a typed key: a key event with key code 0 whose
+     text is the character (`CGEvent.keyboardSetUnicodeString`), so it types the same on every
+     layout. A typed character is what makes the sheet list suggestions for the path, as the
+     user's own typing does, so Return goes to the path rather than to a stale suggestion. Wait
+     up to 0.5 s for the field to read the whole path. A field still reading all but the last
+     character is not yet. Any other text, an inline completion appended or a slash added among
+     them, stops the step with `pathFieldDiffers` before Return: setting the path again can't
+     help, since a set value doesn't refresh the list, and Return would go where the list points.
+     The path is typed as `Location` gives it, with no trailing slash except for `/`, which is
+     set as nothing and typed as its one character; only that exact text counts, so a field that
+     adds a slash fails loudly rather than going to a suggestion inside the folder.
+  4. Post Return.
+  5. Wait up to 3 s for the AXPopUpButton identified `where popup`, its directional isolates
      left out, to show the folder's name (`Location.name`; for a file, its parent folder's). The
      search for it reads at most 400 elements and skips scroll areas, which hold the file list
      and the sidebar.
 
-  Each key is posted only while the dialog's app is still frontmost. A frontmost check that
-  fails with an Accessibility error stops the press with that error rather than posting the key
-  or counting the app as gone. A press that stops part way posts the key ups for the keys it put
-  down, so no modifier stays held. A read that fails while a step waits counts as not yet, since
-  the dialog changes under it; a step that runs out of time fails with the last read's error, if
-  it had one. Any failure throws `DialogGoFailed`, naming
-  the step and the reason; nothing is tried again. The caller beeps and logs it. The user presses
-  Open or Save.
+  **The front check.** Before each press, ⌘⇧G, the typed character and Return, the driver reads
+  the front app once, and never between a key's down and its up: once a key is down the app may
+  be busy acting on it, and the read is answered through that app. A read that times out
+  (`cannotComplete`) or names no app is not an answer: it is made again, at the 5 ms poll, for
+  up to 1 s, and a press whose read has no answer by then fails with the last read's error, or
+  timed out, before any key goes down. Only a read that names another app (`notFrontmost`), or
+  fails with another error, stops the press at once. That keeps keys out of another app while
+  a busy dialog can't stop its own press. A key event that can't be made stops the press and
+  posts the key ups for the keys it put down, so no modifier stays held. The hotkey's check
+  keeps its own 0.1 s deadline: it decides whether a chord goes on to the app, not whether to
+  post one.
+
+  **The sheet on screen.** No step waits on the clock between the sheet coming up and Return:
+  each waits only for a condition, reading at once and pausing 5 ms between reads. In the normal
+  case the sheet shows for the 5 ms poll that sees `PathTextField` take the focus, about ten
+  Accessibility round trips (the field's focus and identifier, two sets, two front reads, one or
+  two reads of the field's text) and one or two more 5 ms polls while the typed character
+  lands, then the app's own handling of Return; tens of milliseconds when the app answers
+  promptly. By the bounds, a slow app can hold it before Return for up to about 1 s for each of
+  the two front reads, 0.5 s for the typed character and 0.1 s for each other read, after which
+  the step fails and the sheet stays up with the path typed.
+
+  A read that fails while a step waits counts as not yet, since the dialog changes under it; a
+  step that runs out of time fails with the last read's error, if it had one. Any failure throws
+  `DialogGoFailed`, naming the step and the reason; nothing is tried again. The caller beeps and
+  logs it. The user presses Open or Save.
 - **The dialog palette.** The ⌘K panel ([0087](0087-palette-window.md)) with a dialog's sources,
   in Searcher's palette place: `FolderSource` (visited, then open panes' folders), `PathSource` (a
   typed path) and a new `FavoriteSource` (sidebar favorites by `Favorite.path`, no bookmark
@@ -252,6 +322,22 @@ straight to `go`:
 - **Go to Item over the dialog's folder** — rejected: the dialog exposes no path for its folder,
   only a display name.
 - **Set the path flags on the posted G alone** — rejected by the probe: the panel ignores it.
+- **Set the whole path and press Return** — rejected by DP.5's probe: a set value leaves the
+  suggestion list on its last path, and Return follows the list.
+- **`AXConfirm` on `PathTextField`** — rejected: it returns success and does nothing.
+- **Type the whole path as key events** — rejected: the sheet would list suggestions at each
+  character, longer on screen, for what one typed character already gives.
+- **Skip the Go to Folder sheet for every folder** — not possible: the panel exposes no path for
+  its folder, and its sidebar only the folders listed there, by name.
+- **Choose any sidebar row whose name matches** — rejected: rows have names, not paths, so
+  `~/projects/app/Documents` would go to the sidebar's Documents. Only the home folder and the
+  folders directly in it, in `/` or in `/Volumes` are chosen there, as the sidebar lists them,
+  and only when one row alone has the name.
+- **Open each folder down the path from a sidebar row** — not tried: each folder on the way
+  would show in the panel, another in-between state.
+- **Read the front app before every stroke** — rejected after Dylan's hand check: the read before
+  Return's key up timed out while the app went to the folder, and the press beeped though it
+  worked.
 - **Run the tap on the main run loop** — rejected: the callback waits on another app, and the
   main thread may be busy, so every key typed anywhere would wait for it.
 - **Match key events by a fixed US key code table** — rejected: on another layout ⌘K would be a
@@ -275,6 +361,10 @@ straight to `go`:
   again.
 - `AXIsProcessTrusted` asks `tccd` on the main thread each time the app becomes active and each
   time Settings shows; it reads no file, as 0137's reads of the global key don't.
+- A sidebar row named as a folder in home, `/` or `/Volumes` but pointing elsewhere, as a favorite
+  for another volume's `Documents` with `~/Documents` not in the sidebar, takes the panel there;
+  the Where pop-up shows the same name, so it confirms. A non-English system's sidebar is
+  described in its language and isn't found, and every go uses the sheet.
 - A dialog that moves to a folder whose Where pop-up name differs from the folder's last path
   component still moves, but fails to confirm and beeps: `/`, which the pop-up names by its
   volume, and folders with localized display names on a non-English system.

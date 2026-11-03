@@ -16,7 +16,10 @@ public final class AccessibilityDialogDriver: DialogDriver {
         try AccessibilityDialogUI(pid: pid, deadline: deadline).isDialogFocused()
     }
 
-    @MainActor func go(to path: String, isFolder: Bool, pid: pid_t) async throws(DialogGoFailed) {
+    @MainActor func go(to path: String, isFolder: Bool, home: String, pid: pid_t)
+        async
+        throws(DialogGoFailed)
+    {
         // The layout is read here, on the main actor, where AppKit reads it.
         let goToFolder = DialogGoTo<AccessibilityDialogUI>.goToFolder
             .keyCodeChordOnCurrentLayout()
@@ -28,7 +31,7 @@ public final class AccessibilityDialogDriver: DialogDriver {
             try DialogGoTo(
                 ui: AccessibilityDialogUI(pid: pid, deadline: .infinity), goToFolder: goToFolder,
                 returnKey: returnKey
-            ).run(path: path, isFolder: isFolder)
+            ).run(path: path, isFolder: isFolder, home: home)
         }
     }
 }
@@ -124,10 +127,15 @@ struct AccessibilityDialogUI: DialogUI {
     static let pathFieldIdentifier = "PathTextField"
     /// The pop-up that names the folder the panel shows.
     static let wherePopUpIdentifier = "where popup"
-    /// How many elements a search for the Where pop-up looks at before it gives up.
+    /// The description of the dialog's sidebar outline.
+    static let sidebarDescription = "sidebar"
+    /// The identifier of a sidebar row's section heading, such as Favorites.
+    static let sidebarHeaderIdentifier = "xSidebarHeader"
+    /// How many elements a search for the Where pop-up or the sidebar looks at before it gives up.
     static let searchLimit = 400
-    /// How long to wait between looks at the dialog.
-    static let pollInterval = 0.02
+    /// How long to wait between looks at the dialog: short, since the Go to Folder sheet shows
+    /// while the steps wait.
+    static let pollInterval = 0.005
 
     let pid: pid_t
     private let app: AXUIElement
@@ -152,8 +160,8 @@ struct AccessibilityDialogUI: DialogUI {
         return KeyCodeChord.chordFlags.contains { held.contains($0.flag) }
     }
 
-    func isFrontmost() throws(AccessibilityError) -> Bool {
-        try reads.frontAppPID() == pid
+    func isFrontmost() throws(AccessibilityError) -> Bool? {
+        try reads.frontAppPID().map { $0 == pid }
     }
 
     func isDialogFocused() throws(AccessibilityError) -> Bool {
@@ -167,12 +175,38 @@ struct AccessibilityDialogUI: DialogUI {
     func setPathField(_ path: String) throws(AccessibilityError) -> Bool {
         guard let field = try pathField() else { return false }
         try reads.setValue(field, kAXValueAttribute, to: path as CFString)
+        // The insertion point goes to the end, so a typed character comes after the path. The
+        // field opens with its last path selected, and a set value can leave a selection that a
+        // typed character would replace.
+        var end = CFRange(location: path.utf16.count, length: 0)
+        guard let range = AXValueCreate(.cfRange, &end) else {
+            throw AccessibilityError(code: .failure)
+        }
+        try reads.setValue(field, kAXSelectedTextRangeAttribute, to: range)
         return true
+    }
+
+    func pathFieldValue() throws(AccessibilityError) -> String? {
+        guard let field = try pathField() else { return nil }
+        return try reads.string(field, kAXValueAttribute) ?? ""
     }
 
     func folderShown() throws(AccessibilityError) -> String? {
         guard let dialog = try dialog(), let popUp = try wherePopUp(in: dialog) else { return nil }
         return try reads.string(popUp, kAXValueAttribute)
+    }
+
+    func selectSidebarRow(named name: String) throws(AccessibilityError) -> Bool {
+        guard let dialog = try dialog(), let sidebar = try find(in: dialog, isSidebar) else {
+            return false
+        }
+        var matches: [AXUIElement] = []
+        for row in try reads.elements(sidebar, kAXRowsAttribute) {
+            if try rowName(row) == name { matches.append(row) }
+        }
+        guard matches.count == 1 else { return false }
+        try reads.setValue(matches[0], kAXSelectedAttribute, to: kCFBooleanTrue)
+        return true
     }
 
     func post(_ stroke: KeyCodeChord.Stroke) -> Bool {
@@ -181,6 +215,10 @@ struct AccessibilityDialogUI: DialogUI {
                 keyboardEventSource: nil, virtualKey: stroke.keyCode, keyDown: stroke.isDown)
         else { return false }
         event.flags = stroke.flags
+        if let text = stroke.text {
+            let units = Array(text.utf16)
+            event.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
+        }
         event.post(tap: .cghidEventTap)
         return true
     }
@@ -211,22 +249,65 @@ struct AccessibilityDialogUI: DialogUI {
         return focused
     }
 
-    /// The Where pop-up, breadth first. Scroll areas hold the file list and the sidebar, never the
-    /// pop-up, and are skipped: a folder of thousands of files would otherwise be read row by row.
+    /// The Where pop-up. Scroll areas hold the file list and the sidebar, never the pop-up, and
+    /// are skipped: a folder of thousands of files would otherwise be read row by row.
     private func wherePopUp(in dialog: AXUIElement) throws(AccessibilityError) -> AXUIElement? {
-        var queue = [dialog]
+        try find(in: dialog) { (element, role) throws(AccessibilityError) in
+            guard role == kAXPopUpButtonRole else { return role == kAXScrollAreaRole ? .skip : .no }
+            return try reads.string(element, kAXIdentifierAttribute) == Self.wherePopUpIdentifier
+                ? .found : .no
+        }
+    }
+
+    /// Whether `element` is the sidebar's outline. The file list's outline, list or browser holds
+    /// one element per file, and isn't looked into.
+    private func isSidebar(_ element: AXUIElement, role: String?) throws(AccessibilityError)
+        -> Look
+    {
+        switch role {
+        case kAXOutlineRole:
+            try reads.string(element, kAXDescriptionAttribute) == Self.sidebarDescription
+                ? .found : .skip
+        case kAXListRole, kAXBrowserRole, kAXTableRole: .skip
+        default: .no
+        }
+    }
+
+    /// The name a sidebar row shows, nil for a section heading.
+    private func rowName(_ row: AXUIElement) throws(AccessibilityError) -> String? {
+        for cell in try reads.elements(row, kAXChildrenAttribute) {
+            for child in try reads.elements(cell, kAXChildrenAttribute)
+            where try reads.string(child, kAXRoleAttribute) == kAXStaticTextRole {
+                guard
+                    try reads.string(child, kAXIdentifierAttribute)
+                        != Self.sidebarHeaderIdentifier
+                else { return nil }
+                return try reads.string(child, kAXValueAttribute)
+            }
+        }
+        return nil
+    }
+
+    private enum Look {
+        case found, no
+        /// Not this element nor anything in it.
+        case skip
+    }
+
+    /// The first element under `root`, breadth first, that `look` finds, within `searchLimit`.
+    private func find(
+        in root: AXUIElement,
+        _ look: (AXUIElement, String?) throws(AccessibilityError) -> Look
+    ) throws(AccessibilityError) -> AXUIElement? {
+        var queue = [root]
         var looked = 0
         while !queue.isEmpty, looked < Self.searchLimit {
             let element = queue.removeFirst()
             looked += 1
-            let role = try reads.string(element, kAXRoleAttribute)
-            if role == kAXPopUpButtonRole,
-                try reads.string(element, kAXIdentifierAttribute) == Self.wherePopUpIdentifier
-            {
-                return element
-            }
-            if role != kAXScrollAreaRole {
-                queue += try reads.elements(element, kAXChildrenAttribute)
+            switch try look(element, reads.string(element, kAXRoleAttribute)) {
+            case .found: return element
+            case .skip: break
+            case .no: queue += try reads.elements(element, kAXChildrenAttribute)
             }
         }
         return nil
