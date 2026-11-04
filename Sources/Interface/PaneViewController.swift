@@ -29,7 +29,7 @@ public final class PaneViewController: NSViewController {
     /// pane, made once (docs/decisions/0144-path-in-the-status-bar.md).
     let statusBadge: NSVisualEffectView
     /// The view in `statusBadge` that holds the status and hands drags on to the list under it.
-    let statusBadgeContent: PathBarGlassContent
+    let statusBadgeContent: StatusBadgeContent
     /// The badge's height, and how far it sits in from the pane's edges.
     static let statusBadgeHeight: CGFloat = 24
     static let statusBadgeInset: CGFloat = 6
@@ -399,9 +399,9 @@ public final class PaneViewController: NSViewController {
     /// which blurs the rows under it, with rounded corners. Hidden until the status shows
     /// something (docs/decisions/0144-path-in-the-status-bar.md).
     private static func makeStatusBadge() -> (
-        badge: NSVisualEffectView, content: PathBarGlassContent
+        badge: NSVisualEffectView, content: StatusBadgeContent
     ) {
-        let content = PathBarGlassContent()
+        let content = StatusBadgeContent()
         let blur = NSVisualEffectView()
         blur.material = .headerView
         blur.blendingMode = .withinWindow

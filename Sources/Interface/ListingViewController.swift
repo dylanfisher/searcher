@@ -365,7 +365,7 @@ public final class ListingViewController: NSViewController, NSTableViewDataSourc
 
     /// Scrolls the list up a row when a drag is held within a row's height below the window's bars
     /// over its top and the header, as a drag held over the pane's status badge scrolls it down
-    /// (`PathBarGlassContent`). AppKit's own autoscroll wants the drag past the clip's top edge,
+    /// (`StatusBadgeContent`). AppKit's own autoscroll wants the drag past the clip's top edge,
     /// which lies under the toolbar, where no list takes the drag
     /// (docs/decisions/0133-flat-translucent-bars.md).
     private func scrollUpUnderTheBars(at location: NSPoint) {

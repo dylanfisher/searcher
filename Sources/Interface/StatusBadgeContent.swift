@@ -7,7 +7,7 @@ import AppKit
 /// edge of Finder's list scrolls it (docs/decisions/0132-glass-path-bar.md). The status inside
 /// it takes no drags, so AppKit hands a drag over it to this view.
 @MainActor
-final class PathBarGlassContent: NSView, NSSpringLoadingDestination {
+final class StatusBadgeContent: NSView, NSSpringLoadingDestination {
     /// The clip view of the list or column at a point in the window's coordinates; nil where
     /// nothing under the badge takes drops, such as the preview.
     var listClip: @MainActor (NSPoint) -> ListingClipView? = { _ in nil }

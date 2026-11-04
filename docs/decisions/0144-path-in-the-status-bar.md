@@ -53,7 +53,8 @@ under the panes, the focused pane's.
   at most 60% of the pane's width, and hidden whenever the status shows neither spinner nor note
   (`PaneStatusView.isReporting`, `onReportChange`). Drags over it go on to the list or column under
   it, with spring loading and the row-at-a-time scroll, through the same content view the row had
-  (`PathBarGlassContent`), as 0132 and 0133 made them pass through the row.
+  (`StatusBadgeContent`, 0132's `PathBarGlassContent` renamed), as 0132 and 0133 made them pass
+  through the row.
 - **No row, no inset.** `pathBarGlass` and `pathBarCover` are gone. The list's, the columns' and
   the preview's last rows scroll to `Margin.standard` above the pane's bottom, their scrollers run
   to it, and Go to Item and the access and error messages center below the header and the bars
