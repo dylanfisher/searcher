@@ -15,13 +15,17 @@ private struct Fixture {
     let controller: BrowserWindowController
     let window: NSWindow
 
+    /// `lister`, when given, lists in place of a `StubLister` of `folders`, on `clock`.
     init(
         settings: Settings = untouchedSettings(),
-        folders: [String: [DirectoryEntry]] = Self.folders, at path: String = "/root"
+        folders: [String: [DirectoryEntry]] = Self.folders, at path: String = "/root",
+        lister: (any Lister)? = nil, clock: ManualClock = ManualClock()
     ) async throws {
         controller = BrowserWindowController(
             location: Location(path: path),
-            service: ListingService(lister: StubLister(folders)) { "Test Disk" },
+            service: lister.map {
+                ListingService(lister: $0, clock: clock, rootVolumeName: { "Test Disk" })
+            } ?? ListingService(lister: StubLister(folders)) { "Test Disk" },
             systemActions: StubSystemActions(), settings: settings,
             favorites: Favorites(settings: settings), volumes: StubSidebarVolumes().list())
         window = try #require(controller.window)
@@ -1730,8 +1734,8 @@ private struct PressFixture {
     let rightPane: Pane
     let table: ListingTableView
 
-    init() async throws {
-        let fixture = try await Fixture()
+    init(lister: (any Lister)? = nil, clock: ManualClock = ManualClock()) async throws {
+        let fixture = try await Fixture(lister: lister, clock: clock)
         let left = fixture.tab.layout.focused
         let right = try fixture.splitRight()
         let leftPane = try #require(fixture.tab.panes[left])
@@ -2578,6 +2582,75 @@ extension PressFixture {
         #expect(press.leftPane.isFocused, "a press on \(name)")
         #expect(press.fixture.window.firstResponder === controller.keyView, "\(name)")
     }
+}
+
+/// A press on an unfocused pane's status badge, shown while its folder is slow, focuses that
+/// pane and gives its table the keys, as a press on the path bar's row did
+/// (docs/decisions/0144-path-in-the-status-bar.md).
+@MainActor @Test func aPressOnAnUnfocusedPanesStatusBadgeFocusesIt() async throws {
+    let lister = GatedLister([
+        "/root": .batches([Fixture.folders["/root"] ?? []]),
+        "/root/docs": .blockForever,
+    ])
+    lister.release("/root")
+    let clock = ManualClock()
+    let press = try await PressFixture(lister: lister, clock: clock)
+    defer { press.fixture.window.orderOut(nil) }
+    let controller = try press.fixture.paneController(press.fixture.tab.layout.panes[0])
+    #expect(controller.pane === press.leftPane)
+    let sleeps = clock.waitingSleeps
+    press.leftPane.navigate(to: Location(path: "/root/docs"))
+    #expect(await lister.waitForCall("/root/docs"))
+    await settle { clock.waitingSleeps > sleeps }
+    clock.advance(by: LoadTimeouts.slow)
+    await settle {
+        if case .slow = press.leftPane.state { true } else { false }
+    }
+    let badge = controller.statusBadge
+    await settle { !badge.isHidden }
+    #expect(!press.leftPane.isFocused)
+    press.show()
+
+    try press.press(at: NSPoint(x: badge.bounds.midX, y: badge.bounds.midY), in: badge)
+
+    #expect(press.leftPane.isFocused && !press.rightPane.isFocused)
+    #expect(press.fixture.window.firstResponder === controller.keyView)
+}
+
+/// While the focused pane has no path yet, as a pane a split just made in column view, whose
+/// columns are still listing, the status bar keeps the path it showed and its clicks still act
+/// on the pane whose path that is: the click navigates that pane and gives it the focus, and the
+/// new pane is left as it was (docs/decisions/0144-path-in-the-status-bar.md).
+@MainActor @Test func aPathClickBeforeTheFocusedPanesFirstRowsActsOnThePaneItShows()
+    async throws
+{
+    let lister = GatedLister(Fixture.folders.mapValues { .batches([$0]) })
+    for path in Fixture.folders.keys { lister.release(path) }
+    let fixture = try await Fixture(lister: lister)
+    let left = fixture.tab.focusedPane
+    try fixture.press(try keyEvent("3", modifiers: .command))
+    let path = fixture.controller.statusBar.pathBar
+    await settle {
+        path.location == Location(path: "/root")
+            && left.columnTrail?.columns.allSatisfy { $0.pane.state.isLoaded } == true
+    }
+    for path in Fixture.folders.keys { lister.hold(path) }
+
+    let right = try fixture.splitRight()
+
+    let rightPane = try #require(fixture.tab.panes[right])
+    #expect(fixture.tab.focusedPane === rightPane)
+    #expect(try fixture.paneController(right).path == nil)
+    #expect(path.location == Location(path: "/root"))
+    #expect(path.segments.map(\.title) == ["Test Disk", "root"])
+
+    // The volume, then `root`.
+    path.segments[0].performClick(nil)
+
+    #expect(left.columnTrail?.focused.pane.location == Location(path: "/"))
+    #expect(fixture.tab.focusedPane === left)
+    #expect(rightPane.location == Location(path: "/root"))
+    for path in Fixture.folders.keys { lister.release(path) }
 }
 
 /// A path bar segment held down with a real press draws the pressed fill behind it, and the

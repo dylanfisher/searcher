@@ -43,6 +43,9 @@ final class StatusBarView: NSView {
             label.leadingAnchor.constraint(
                 equalTo: pathBar.trailingAnchor, constant: Self.pathGap),
             label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Margin.standard),
+            // Narrower than the path's narrowest, the gap and the margin, the line is empty and
+            // the path gives way below its narrowest and clips.
+            label.widthAnchor.constraint(greaterThanOrEqualToConstant: 0),
             label.centerYAnchor.constraint(equalTo: centerYAnchor),
         ])
     }

@@ -31,7 +31,9 @@ under the panes, the focused pane's.
   segments first, as 0026 orders them, and the line keeps its width. Only once the path is at its
   narrowest does the line truncate at its tail. Both priorities stay under the window's own size
   (`dragThatCannotResizeWindow`, 490, for the path; `defaultLow` for the line), so neither sets
-  how narrow the window can go: past the path's narrowest the line is gone and the path clips.
+  how narrow the window can go. A bar narrower than the path's narrowest, the gap and the margin
+  gives the line no width (its width has a required floor of 0) and the path the rest, below its
+  narrowest, where it clips its row at its trailing edge.
 - **The pane keeps the path's timing; the window shows it.** `PaneViewController.path` is the
   pane's place and the root volume's name, moved on as 0026's bar moved: when the place has
   something on screen, never while it loads, and in column view the focused column's folder
@@ -39,9 +41,12 @@ under the panes, the focused pane's.
   (`PaneViewController.showPath(in:)`), which runs from the pane's `onStatusChange` in the same
   `paneDidChange` that shows the rows, so the bar and the rows still change on one frame, and
   after every command and focus move. `showPath(in:)` also points the bar's clicks at that pane.
-  Before a pane's first update lands the bar keeps what it showed, as the line does. A focus move
-  between panes rebuilds the segments once; a move between columns, as before, changes them when
-  the column's folder differs.
+  Before a pane's first update lands the bar keeps what it showed and the clicks it had, as the
+  line keeps its line: a click in it acts on the pane whose path it shows, which then takes the
+  focus, never on the new pane, which has no path to show yet. Clearing the bar instead would
+  blank it on every Cmd-Shift-T and new tab until the first rows land. A focus move between
+  panes rebuilds the segments once; a move between columns, as before, changes them when the
+  column's folder differs.
 - **Emphasis.** The bar is always the focused pane's, so `isEmphasized` no longer tells panes
   apart: the bar's titles are `labelColor` while the window is key or main, by 0026's rule, and
   `secondaryLabelColor` otherwise, as other chrome dims in a window in the background. The line

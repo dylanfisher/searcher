@@ -325,6 +325,21 @@ private var deepFolders: [String: [DirectoryEntry]] {
     #expect(tightPath.maxX + StatusBarView.pathGap <= tightLabel.minX + 0.5)
     #expect(tightLabel.width < line - 10)
     #expect(label.lineBreakMode == .byTruncatingTail)
+
+    // Narrower than the path's narrowest, the gap and the margin: the line has no width, and
+    // the path gives way below its narrowest, still clear of the line.
+    barWidth((around + narrowest) / 2)
+
+    let barFrame = fixture.frame(of: bar)
+    #expect(abs(barFrame.width - (around + narrowest) / 2) <= 0.5)
+    let squeezedPath = fixture.frame(of: path)
+    let squeezedLabel = lineRect()
+    #expect(squeezedLabel.width >= 0)
+    #expect(squeezedLabel.width <= 0.5)
+    #expect(squeezedPath.minX == barFrame.minX)
+    #expect(squeezedPath.width < narrowest)
+    #expect(abs(squeezedPath.maxX + StatusBarView.pathGap - squeezedLabel.minX) <= 0.5)
+    #expect(abs(squeezedLabel.maxX - (barFrame.maxX - Margin.standard)) <= 0.5)
 }
 
 /// Cmd-/ hides the bar and writes the setting to the config file, and the panes take its

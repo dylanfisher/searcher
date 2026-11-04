@@ -760,9 +760,11 @@ public final class PaneViewController: NSViewController {
         path = (pane.ancestors, rootVolumeName)
     }
 
-    /// Shows the pane's path in `bar`, the window's, and has its clicks act on this pane. Leaves
-    /// the bar as it is until the pane's first update lands, as the status line does.
+    /// Shows the pane's path in `bar`, the window's, and has its clicks act on this pane. Until
+    /// the pane's first update lands the bar keeps the path it showed and the clicks it had, as
+    /// the status line keeps its line, so a click always acts on the pane whose path shows.
     func showPath(in bar: PathBarView) {
+        guard let path else { return }
         // The pane, not a column's: it navigates, and in column mode it's in the focused
         // column's folder and makes a column the bar names the focused and last one. The click
         // takes the keys, as a click in the pane's rows does.
@@ -772,7 +774,6 @@ public final class PaneViewController: NSViewController {
             view.window?.makeFirstResponder(keyView)
         }
         bar.onOpenInNewTab = { [weak self] folder in self?.openInNewTab(folder) }
-        guard let path else { return }
         bar.show(path.ancestors, rootVolumeName: path.rootVolumeName)
     }
 
