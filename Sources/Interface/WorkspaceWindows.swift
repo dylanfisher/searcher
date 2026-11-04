@@ -330,10 +330,11 @@ public final class WorkspaceWindows {
     /// Shows each of `urls` selected in its parent folder, a folder too, as another app's Show in
     /// Finder asks once Searcher is the file viewer (docs/decisions/0137-default-file-viewer.md).
     /// Items in one folder are shown together with all of them selected. A window whose focused
-    /// pane shows the folder, the most recently active one first, is brought to the front and
-    /// selects them. Otherwise, while `Settings.revealsInCurrentWindow` is on, the focused pane of
-    /// the most recently active window that isn't minimized goes to the first such folder, and
-    /// each other one opens in a new tab of that window
+    /// pane shows the folder before the reveal, the most recently active one first, is brought to
+    /// the front and selects them. Of the other folders, while `Settings.revealsInCurrentWindow`
+    /// is on, the first goes to the focused pane of the most recently active window that isn't
+    /// minimized, unless that pane shows one of the reveal's folders, and each other one opens in
+    /// a new tab of that window
     /// (docs/decisions/0143-reveal-in-current-window.md); with no such window, or with the
     /// setting off, a window opens at the folder. Before `restore` runs, the reveal waits for
     /// it. Returns the window brought to the front last, nil while the reveal waits.
@@ -346,18 +347,30 @@ public final class WorkspaceWindows {
         // Read once, so every folder of one reveal goes to the same window.
         let usesCurrentWindow = settings.revealsInCurrentWindow
         var current = usesCurrentWindow ? currentWindowForReveal : nil
-        var currentPaneUsed = false
-        var front: BrowserWindowController?
+        // Which window shows each folder, decided before any pane moves, so a folder the current
+        // pane shows keeps it although the reveal names another folder first.
+        var shown: [(Location, [ExactName], Workspace)] = []
+        var unshown: [(Location, [ExactName])] = []
         for (folder, names) in Self.folders(of: urls) {
-            let selection = Selection(Set(names), cursor: names.first)
-            if let shown = list.workspaces.first(where: {
+            if let workspace = list.workspaces.first(where: {
                 $0.selectedTab.focusedPane.location == folder
             }) {
-                // The folder again, as Finder's reveal shows a file that arrived since it was
-                // listed.
-                shown.selectedTab.focusedPane.navigate(to: folder, selection: selection)
-                front = bringToFront(shown)
-            } else if let workspace = current, !currentPaneUsed {
+                shown.append((folder, names, workspace))
+            } else {
+                unshown.append((folder, names))
+            }
+        }
+        var currentPaneUsed = shown.contains { $0.2 === current }
+        var front: BrowserWindowController?
+        for (folder, names, workspace) in shown {
+            // The folder again, as Finder's reveal shows a file that arrived since it was listed.
+            workspace.selectedTab.focusedPane.navigate(
+                to: folder, selection: Self.selection(of: names))
+            front = bringToFront(workspace)
+        }
+        for (folder, names) in unshown {
+            let selection = Self.selection(of: names)
+            if let workspace = current, !currentPaneUsed {
                 workspace.selectedTab.focusedPane.navigate(to: folder, selection: selection)
                 currentPaneUsed = true
                 front = bringToFront(workspace)
@@ -375,6 +388,11 @@ public final class WorkspaceWindows {
             }
         }
         return front
+    }
+
+    /// `names` selected, the cursor on the first.
+    private static func selection(of names: [ExactName]) -> Selection {
+        Selection(Set(names), cursor: names.first)
     }
 
     /// The window a reveal moves: the most recently active one that isn't minimized.

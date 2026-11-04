@@ -116,14 +116,20 @@ private struct RevealFixture {
     let shown = fixture.windows.open(at: Location(path: fixture.root))
     let pane = shown.workspace.selectedTab.focusedPane
     await settle { pane.state.isLoaded }
-    fixture.windows.open(at: Location(path: fixture.root + "/docs"))
+    let current = fixture.windows.open(at: Location(path: fixture.root + "/docs"))
     #expect(fixture.windows.list.workspaces.first !== shown.workspace)
+    #expect(fixture.settings.revealsInCurrentWindow)
 
     fixture.windows.reveal([fixture.url("b.txt"), fixture.url("c.txt")])
 
     #expect(fixture.windows.controllers.count == 2)
     #expect(fixture.windows.list.workspaces.first === shown.workspace)
     #expect(await fixture.selectedNames(in: shown) == ["b.txt", "c.txt"])
+    // With the setting on, the current window isn't moved either.
+    #expect(current.workspace.tabs.count == 1)
+    #expect(
+        current.workspace.selectedTab.focusedPane.location
+            == Location(path: fixture.root + "/docs"))
 }
 
 /// A reveal that comes while the last session is read waits for the restore, then opens in
@@ -246,4 +252,59 @@ private struct RevealFixture {
     #expect(front.workspace.id == key.workspace.id)
     #expect(front.workspace.selectedTab.focusedPane.location == Location(path: fixture.root))
     #expect(await fixture.selectedNames(in: front) == ["b.txt"])
+}
+
+/// A folder the current pane already shows keeps it, though the reveal names another folder
+/// first: that one opens in a new tab.
+@MainActor @Test func aRevealKeepsTheCurrentPaneOnAFolderItShows() async throws {
+    let fixture = try RevealFixture()
+    defer { fixture.stop() }
+    let current = await fixture.open("docs")
+
+    fixture.windows.reveal([fixture.url("a.txt"), fixture.url("docs/inside.txt")])
+
+    #expect(fixture.windows.controllers.count == 1)
+    let tabs = current.workspace.tabs
+    try #require(tabs.count == 2)
+    #expect(tabs[0].focusedPane.location == Location(path: fixture.root + "/docs"))
+    #expect(tabs[1].focusedPane.location == Location(path: fixture.root))
+    #expect(!tabs[0].focusedPane.canGoBack)
+    #expect(await fixture.selectedNames(in: tabs[0].focusedPane) == ["inside.txt"])
+    #expect(await fixture.selectedNames(in: tabs[1].focusedPane) == ["a.txt"])
+}
+
+/// A minimized window that was active more recently is passed over for the window behind it.
+@MainActor @Test func aRevealMovesTheWindowBehindAMinimizedOne() async throws {
+    let fixture = try RevealFixture()
+    defer { fixture.stop() }
+    let eligible = await fixture.open("docs")
+    let minimized = await fixture.open("other")
+    fixture.windows.windowIsMinimized = { $0 === minimized.window }
+
+    let front = fixture.windows.reveal([fixture.url("b.txt")])
+
+    #expect(front === eligible)
+    #expect(fixture.windows.controllers.count == 2)
+    #expect(eligible.workspace.selectedTab.focusedPane.location == Location(path: fixture.root))
+    #expect(await fixture.selectedNames(in: eligible) == ["b.txt"])
+    #expect(
+        minimized.workspace.selectedTab.focusedPane.location
+            == Location(path: fixture.root + "/other"))
+}
+
+/// In column view the reveal starts the trail again at the folder, with the items selected in
+/// its column.
+@MainActor @Test func aRevealRebuildsTheCurrentPanesColumnTrail() async throws {
+    let fixture = try RevealFixture()
+    defer { fixture.stop() }
+    let current = await fixture.open("other")
+    let pane = current.workspace.selectedTab.focusedPane
+    pane.setViewMode(.column)
+
+    fixture.windows.reveal([fixture.url("b.txt")])
+
+    let trail = try #require(pane.columnTrail)
+    #expect(pane.location == Location(path: fixture.root))
+    #expect(trail.columns.last?.pane.location == Location(path: fixture.root))
+    #expect(await fixture.selectedNames(in: current) == ["b.txt"])
 }
