@@ -1,7 +1,8 @@
 # 0026. Path bar: the root volume's name rides each listing update, and the bar moves with the rows
 
 - **Date:** 2026-10-21
-- **Status:** accepted
+- **Status:** accepted; amended by [0144](0144-path-in-the-status-bar.md) (one bar per window, the
+  focused pane's, in the status bar; emphasized while the window is key or main)
 
 ## Context
 

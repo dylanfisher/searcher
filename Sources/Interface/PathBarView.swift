@@ -1,16 +1,17 @@
 import AppKit
 import Browser
 
-/// A pane's folder as a row of buttons: the volume, then each folder down to the pane's; for a
-/// folder in a server's share, the server, then each folder from the share down
-/// (`Pane.ancestors`). Clicking a place above the pane's reports it with the child on the way
-/// down, so the pane can select the place it came from; Cmd-clicking any place, the pane's own
-/// too, asks for it in a new tab.
-/// When the row doesn't fit, the folders between the ends shrink first. A segment under the mouse
-/// gets a rounded grey highlight and, if it was shrunk, its full width while the others give way,
-/// as in Finder's path bar. Which segment is under the mouse is read from the row as it lies with
-/// none expanded, so expanding one never moves the mouse onto another. A segment still shrunk has
-/// its full name as a tooltip.
+/// The focused pane's folder as a row of buttons in the window's status bar: the volume, then each
+/// folder down to the pane's; for a folder in a server's share, the server, then each folder from
+/// the share down (`Pane.ancestors`). Clicking a place above the pane's reports it with the child
+/// on the way down, so the pane can select the place it came from; Cmd-clicking any place, the
+/// pane's own too, asks for it in a new tab.
+/// When the row doesn't fit, the folders between the ends shrink first; the bar's intrinsic width
+/// is the row with every segment as narrow as it goes. A segment under the mouse gets a rounded
+/// grey highlight and, if it was shrunk, its full width while the others give way, as in Finder's
+/// path bar. Which segment is under the mouse is read from the row as it lies with none expanded,
+/// so expanding one never moves the mouse onto another. A segment still shrunk has its full name
+/// as a tooltip.
 ///
 /// It shows only the location and volume name it's given, and no icons, so it makes no
 /// file-system call.
@@ -36,8 +37,8 @@ final class PathBarView: NSView {
         NSApp?.currentEvent?.modifierFlags ?? []
     }
 
-    /// Whether the titles are drawn in the label color, for the pane the window's commands act
-    /// on, rather than the secondary label color. Only the color changes, so no segment moves.
+    /// Whether the titles are drawn in the label color, for a window that is key or main, rather
+    /// than the secondary label color. Only the color changes, so no segment moves.
     var isEmphasized = false {
         didSet {
             guard isEmphasized != oldValue else { return }
@@ -137,6 +138,7 @@ final class PathBarView: NSView {
         // The highlight reaches past its segment, so removing the segment leaves part of it.
         needsDisplay = true
         needsLayout = true
+        invalidateIntrinsicContentSize()
     }
 
     override func viewDidChangeEffectiveAppearance() {
@@ -152,6 +154,17 @@ final class PathBarView: NSView {
     private func remeasure() {
         measures = nil
         needsLayout = true
+        invalidateIntrinsicContentSize()
+    }
+
+    /// As wide as the row with every segment at its narrowest: the width it can't shrink below
+    /// without clipping. No intrinsic height.
+    override var intrinsicContentSize: NSSize {
+        let (separatorSizes, natural) = measured()
+        let width =
+            2 * Margin.standard + separatorSizes.map(\.width).reduce(0, +)
+            + natural.map { min($0, Self.minimumSegmentWidth) }.reduce(0, +)
+        return NSSize(width: width, height: NSView.noIntrinsicMetric)
     }
 
     override func mouseEntered(with event: NSEvent) {

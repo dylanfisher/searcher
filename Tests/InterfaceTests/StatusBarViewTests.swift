@@ -203,9 +203,10 @@ private let available = ", 789.74 GB available"
     await fixture.waitForText("0 items" + available)
 }
 
-/// With two panes the bar is the focused pane's, and follows the focus.
+/// With two panes the bar is the focused pane's, its path and its line, and follows the focus.
 @MainActor @Test func theBarFollowsTheFocusedPane() async throws {
     let fixture = try await Fixture()
+    let path = fixture.controller.statusBar.pathBar
     let left = fixture.tab.layout.focused
     try fixture.keyTable.keyDown(with: try keyEvent("T", modifiers: [.command, .shift]))
     let right = fixture.tab.layout.focused
@@ -213,11 +214,117 @@ private let available = ", 789.74 GB available"
     let rightPane = try #require(fixture.tab.panes[right])
     rightPane.navigate(to: Location(path: "/root/docs"))
     await fixture.waitForText("1 item" + available)
+    #expect(path.location == Location(path: "/root/docs"))
+    #expect(path.segments.map(\.title) == ["Test Disk", "root", "docs"])
 
     let leftView = try #require(fixture.controller.paneViewController(for: left))
     #expect(fixture.window.makeFirstResponder(leftView.keyView))
 
     #expect(fixture.text == "4 items" + available)
+    #expect(path.location == Location(path: "/root"))
+    #expect(path.segments.map(\.title) == ["Test Disk", "root"])
+}
+
+/// In a split, a click on a folder in the bar's path navigates the focused pane, and a
+/// Cmd-click opens a tab from it; the other pane stays where it was.
+@MainActor @Test func aClickOnThePathNavigatesTheFocusedPane() async throws {
+    let fixture = try await Fixture()
+    let left = fixture.tab.focusedPane
+    try fixture.keyTable.keyDown(with: try keyEvent("T", modifiers: [.command, .shift]))
+    let right = fixture.tab.focusedPane
+    #expect(right !== left)
+    right.navigate(to: Location(path: "/root/docs"))
+    await fixture.waitForText("1 item" + available)
+    let path = fixture.controller.statusBar.pathBar
+
+    // The volume, then `root`, then `docs`.
+    path.segments[1].performClick(nil)
+
+    await settle { right.location == Location(path: "/root") && right.state.isLoaded }
+    #expect(left.location == Location(path: "/root"))
+    #expect(right.selection.cursor == ExactName("docs"))
+    #expect(fixture.tab.focusedPane === right)
+    #expect(try fixture.keyTable.isDescendant(of: fixture.controller.paneViewController.view))
+    await settle { path.segments.count == 2 }
+
+    path.currentModifierFlags = { .command }
+    path.segments[0].performClick(nil)
+
+    #expect(fixture.controller.workspace.tabs.count == 2)
+    #expect(fixture.tab.focusedPane.location == Location(path: "/"))
+}
+
+/// A folder deep enough that its path shrinks in a narrow window.
+private let deepPath =
+    "/root/a folder with quite a long name/another folder with a long name/the folder shown"
+
+/// `Fixture.folders` with the folders down to `deepPath`.
+@MainActor
+private var deepFolders: [String: [DirectoryEntry]] {
+    Fixture.folders.merging([
+        "/root": [folder("a folder with quite a long name")],
+        "/root/a folder with quite a long name": [folder("another folder with a long name")],
+        "/root/a folder with quite a long name/another folder with a long name": [
+            folder("the folder shown")
+        ],
+        deepPath: [file("a.txt")],
+    ]) { $1 }
+}
+
+/// The path sits at the bar's left and the line at its right, and the path never reaches the
+/// line: in a narrow window it shrinks its middle folders and the line stays whole, and only
+/// once the path is as narrow as it goes does the line truncate at its tail
+/// (docs/decisions/0144-path-in-the-status-bar.md).
+@MainActor @Test func thePathShrinksBeforeTheLineTruncates() async throws {
+    let fixture = try await Fixture(folders: deepFolders)
+    fixture.tab.focusedPane.navigate(to: Location(path: deepPath))
+    await fixture.waitForText("1 item" + available)
+    let bar = fixture.controller.statusBar
+    let path = bar.pathBar
+    let label = bar.label
+    #expect(path.location == Location(path: deepPath))
+    fixture.window.contentView?.layoutSubtreeIfNeeded()
+    // The window is wide enough for the whole row: its width is the row's longest.
+    #expect(path.segments.allSatisfy { $0.toolTip == nil })
+    let fullRow = try #require(path.segments.last).frame.maxX + Margin.standard
+    let narrowest = path.intrinsicContentSize.width
+    let line = label.intrinsicContentSize.width
+    #expect(narrowest < fullRow - 40)
+    /// Resizes the window so the bar is `width` wide.
+    func barWidth(_ width: CGFloat) {
+        let size = fixture.window.contentRect(forFrameRect: fixture.window.frame).size
+        fixture.window.setContentSize(
+            NSSize(width: size.width + width - fixture.frame(of: bar).width, height: size.height))
+        fixture.window.contentView?.layoutSubtreeIfNeeded()
+    }
+    /// The line's place in the window: its alignment rect, which the constraints place, inside
+    /// the frame the text field pads.
+    func lineRect() -> NSRect {
+        bar.convert(label.alignmentRect(forFrame: label.frame), to: nil)
+    }
+    let around = StatusBarView.pathGap + Margin.standard
+
+    // Between the path's narrowest and its whole row, beside the line.
+    barWidth(around + line + (narrowest + fullRow) / 2)
+
+    let pathFrame = fixture.frame(of: path)
+    let labelFrame = lineRect()
+    #expect(pathFrame.minX == fixture.frame(of: bar).minX)
+    #expect(pathFrame.maxX + StatusBarView.pathGap <= labelFrame.minX + 0.5)
+    #expect(abs(labelFrame.maxX - (fixture.frame(of: bar).maxX - Margin.standard)) <= 0.5)
+    #expect(labelFrame.width >= line - 0.5)
+    #expect(pathFrame.width > narrowest + 10)
+    #expect(path.segments.contains { $0.toolTip != nil })
+
+    // Too narrow for the path's narrowest and the whole line.
+    barWidth(around + narrowest + line / 2)
+
+    let tightPath = fixture.frame(of: path)
+    let tightLabel = lineRect()
+    #expect(abs(tightPath.width - narrowest) <= 0.5)
+    #expect(tightPath.maxX + StatusBarView.pathGap <= tightLabel.minX + 0.5)
+    #expect(tightLabel.width < line - 10)
+    #expect(label.lineBreakMode == .byTruncatingTail)
 }
 
 /// Cmd-/ hides the bar and writes the setting to the config file, and the panes take its
@@ -278,9 +385,9 @@ private let available = ", 789.74 GB available"
     #expect(read.ranOffMain)
 }
 
-/// The bar sits along the window's bottom edge under the panes, so the list's last row and
-/// the path bar stay above it, scrolled to the end.
-@MainActor @Test func theLastRowAndThePathBarStayAboveTheBar() async throws {
+/// The bar sits along the window's bottom edge under the panes, with the path in it, so the
+/// list's last row stays above it, scrolled to the end.
+@MainActor @Test func theLastRowStaysAboveTheBarWithThePathInIt() async throws {
     let names = (0..<80).map { file(String(format: "f%02d.txt", $0)) }
     let fixture = try await Fixture(folders: ["/root": names, "/": [folder("root")]])
     let table = try fixture.keyTable
@@ -296,7 +403,9 @@ private let available = ", 789.74 GB available"
     let visible = table.convert(table.visibleRect, to: nil)
     #expect(visible.contains(lastRow))
     #expect(lastRow.minY >= bar.maxY)
-    #expect(fixture.frame(of: paneController.pathBar).minY >= bar.maxY)
+    // The list runs to the bar, with no path bar row over its end.
+    #expect(fixture.frame(of: paneController.listingViewController.view).minY == bar.maxY)
+    #expect(fixture.controller.statusBar.pathBar.isDescendant(of: fixture.controller.statusBar))
 }
 
 /// With a filter the bar counts the rows the filter keeps, as the list shows them, and the

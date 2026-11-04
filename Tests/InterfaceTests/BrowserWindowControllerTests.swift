@@ -202,70 +202,62 @@ private func shiftedBracket(_ typed: String, keyCode: UInt16) throws -> NSEvent 
     #expect(firstController.view.superview === firstLayoutView)
 }
 
-@MainActor @Test func cmdClickInAnUnfocusedPanesPathBarOpensANewTabFromThatPane() async throws {
+/// A Cmd-click in the status bar's path opens a tab from the focused pane, in its view mode.
+@MainActor @Test func cmdClickInThePathOpensANewTabFromTheFocusedPane() async throws {
     let fixture = try await Fixture()
     let first = fixture.tab
-    let left = first.layout.focused
     try fixture.press(try keyEvent("3", modifiers: .command))
-    let right = try fixture.splitRight()
-    // The focused pane is in list view, so the new tab's column view shows it came from the left.
-    try #require(first.panes[right]).setViewMode(.list)
-    let leftController = try fixture.paneController(left)
-    leftController.pathBar.currentModifierFlags = { .command }
+    let path = fixture.controller.statusBar.pathBar
+    await settle { path.location == Location(path: "/root") }
+    path.currentModifierFlags = { .command }
 
-    // The bar shows the volume, then `root`; a button click leaves the keys where they were.
-    leftController.pathBar.segments[0].performClick(nil)
+    // The bar shows the volume, then `root`.
+    path.segments[0].performClick(nil)
 
     #expect(fixture.workspace.tabs.count == 2)
     let added = fixture.tab
     #expect(added !== first)
     #expect(added.focusedPane.location == Location(path: "/"))
     #expect(added.focusedPane.viewMode == .column)
-    #expect(first.layout.focused == left)
     #expect(
         try fixture.keyTable.isDescendant(of: fixture.paneController(added.layout.focused).view))
 }
 
-@MainActor @Test func aClickInAnUnfocusedPanesPathBarNavigatesItAndGivesItTheKeys() async throws {
+/// In column view the status bar's path names the focused column's folder and follows the keys
+/// from column to column (docs/decisions/0052-pane-status.md); a click on a folder whose column
+/// shows closes the columns right of it and gives the pane the keys.
+@MainActor @Test func inColumnViewThePathFollowsTheFocusedColumnAndAClickGoesBackToOne()
+    async throws
+{
     let fixture = try await Fixture()
     let first = fixture.tab
-    let left = first.layout.focused
-    let leftPane = first.focusedPane
-    leftPane.navigate(to: Location(path: "/root/docs"))
-    await settle { leftPane.location == Location(path: "/root/docs") && leftPane.state.isLoaded }
-    let right = try fixture.splitRight()
-    #expect(first.layout.focused == right)
-    let leftController = try fixture.paneController(left)
-
-    // The bar shows the volume, then `root`, then `docs`.
-    leftController.pathBar.segments[1].performClick(nil)
-
-    await settle { leftPane.location == Location(path: "/root") }
-    #expect(first.layout.focused == left)
-    #expect(try fixture.keyTable.isDescendant(of: leftController.view))
-}
-
-@MainActor @Test func aClickInAnUnfocusedColumnPanesPathBarGivesItTheKeys() async throws {
-    let fixture = try await Fixture()
-    let first = fixture.tab
-    let left = first.layout.focused
-    let leftController = try fixture.paneController(left)
-    let leftPane = first.focusedPane
+    let controller = try fixture.paneController(first.layout.focused)
+    let pane = first.focusedPane
     try fixture.press(try keyEvent("3", modifiers: .command))
-    #expect(leftPane.viewMode == .column)
-    leftPane.navigate(to: Location(path: "/root/docs"))
-    let trail = try #require(leftPane.columnTrail)
+    #expect(pane.viewMode == .column)
+    pane.navigate(to: Location(path: "/root/docs"))
+    let trail = try #require(pane.columnTrail)
+    let path = fixture.controller.statusBar.pathBar
     await settle {
-        leftController.pathBar.location == Location(path: "/root/docs")
+        path.location == Location(path: "/root/docs")
             && trail.columns.allSatisfy { $0.pane.state.isLoaded }
     }
-    let right = try fixture.splitRight()
-    #expect(first.layout.focused == right)
-    leftController.pathBar.segments[1].performClick(nil)
+
+    try fixture.keyTable.run(ColumnCommands.toParent.id)
+
+    #expect(trail.focused.pane.location == Location(path: "/root"))
+    #expect(path.location == Location(path: "/root"))
+
+    try fixture.keyTable.run(ColumnCommands.intoFolder.id)
+
+    #expect(path.location == Location(path: "/root/docs"))
+
+    // The volume, then `root`, then `docs`.
+    path.segments[1].performClick(nil)
 
     await settle { trail.columns.last?.pane.location == Location(path: "/root") }
-    #expect(first.layout.focused == left)
-    #expect(try fixture.keyTable.isDescendant(of: leftController.view))
+    #expect(path.location == Location(path: "/root"))
+    #expect(try fixture.keyTable.isDescendant(of: controller.view))
 }
 
 @MainActor @Test func aTablesOpenInNewTabRunsTheCommandOnItsPane() async throws {
@@ -2130,18 +2122,22 @@ private func ringed(_ id: PaneID?, in fixture: Fixture) throws -> Bool {
     }
 }
 
-/// Whether `id`'s pane is the only one whose path bar is emphasized, or with `id` nil, whether
-/// none is.
+/// Whether the status bar's path, the focused pane's, is emphasized with `id` the focused pane,
+/// or with `id` nil, whether it isn't emphasized.
 @MainActor
 private func emphasizesPath(_ id: PaneID?, in fixture: Fixture) throws -> Bool {
-    try fixture.tab.layout.panes.allSatisfy {
-        try fixture.paneController($0).pathBar.isEmphasized == ($0 == id)
+    let bar = fixture.controller.statusBar.pathBar
+    guard let id else {
+        return !bar.isEmphasized
+            && bar.segments.allSatisfy { $0.contentTintColor == .secondaryLabelColor }
     }
+    return bar.isEmphasized && fixture.tab.layout.focused == id
+        && bar.segments.allSatisfy { $0.contentTintColor == .labelColor }
 }
 
-/// The focused pane's path bar is emphasized, alone or in a split, with the keys in the sidebar
-/// too, and moves with the focus; a window that isn't key emphasizes none
-/// (docs/decisions/0026-path-bar.md).
+/// The status bar's path, the focused pane's, is emphasized, alone or in a split, with the keys
+/// in the sidebar too, and moves with the focus; a window that isn't key emphasizes none
+/// (docs/decisions/0026-path-bar.md, docs/decisions/0144-path-in-the-status-bar.md).
 @MainActor @Test func theFocusedPanesPathBarIsEmphasizedWhileTheWindowIsKey() async throws {
     let fixture = try await Fixture()
     let only = fixture.tab.layout.focused
@@ -2168,27 +2164,6 @@ private func emphasizesPath(_ id: PaneID?, in fixture: Fixture) throws -> Bool {
     try fixture.press(try keyEvent("w", modifiers: .command))
     #expect(fixture.tab.layout.panes == [left])
     #expect(try emphasizesPath(left, in: fixture))
-}
-
-/// In a split each pane's path bar has its own translucent row, and the focused pane's titles are
-/// the label color while the other's are the secondary one, so the two still differ on it
-/// (docs/decisions/0133-flat-translucent-bars.md).
-@MainActor @Test func eachPanesPathBarHasItsGlassAndOnlyTheFocusedOnesTitlesAreDark()
-    async throws
-{
-    let fixture = try await Fixture()
-    let (left, right) = try twoPanes(.horizontal, in: fixture)
-    let focused = try fixture.paneController(left)
-    let other = try fixture.paneController(right)
-    await settle { !focused.pathBar.segments.isEmpty && !other.pathBar.segments.isEmpty }
-
-    #expect(focused.pathBarGlass !== other.pathBarGlass)
-    for controller in [focused, other] {
-        #expect(controller.pathBar.isDescendant(of: controller.pathBarGlass))
-    }
-    #expect(focused.pathBar.segments.allSatisfy { $0.contentTintColor == .labelColor })
-    #expect(
-        other.pathBar.segments.allSatisfy { $0.contentTintColor == .secondaryLabelColor })
 }
 
 /// The focused pane's path bar stays emphasized while the window is main but not key, as under
@@ -2452,23 +2427,6 @@ extension PressFixture {
     #expect(focusedColumn.selectedRowIndexes == rowsBefore)
 }
 
-/// A press on the path bar's glass past its segments goes up to the pane, which takes the focus
-/// and gives its table the keys, as a press on the bar's own row did
-/// (docs/decisions/0132-glass-path-bar.md).
-@MainActor @Test func aPressOnThePathBarsGlassPastTheSegmentsFocusesItsPane() async throws {
-    let press = try await PressFixture()
-    defer { press.fixture.window.orderOut(nil) }
-    press.show()
-    let controller = try press.fixture.paneController(press.fixture.tab.layout.panes[0])
-    let bar = controller.pathBar
-    let last = try #require(bar.segments.last)
-    #expect(last.frame.maxX + 20 < bar.bounds.maxX)
-
-    try press.press(at: NSPoint(x: bar.bounds.maxX - 10, y: bar.bounds.midY), in: bar)
-
-    #expect(press.isFocusedWithKeys)
-}
-
 /// Dylan: "the text in finder's preview is selectable - ours should be too." The name, the kind
 /// line and the Information values select their text on a press, as Finder's do, and
 /// can't be edited; the press takes the keys into the text and focuses its pane. A press on the
@@ -2611,17 +2569,7 @@ extension PressFixture {
     let belowRows = press.shownCenter(of: table, in: container)
     #expect(table.row(at: table.convert(belowRows, from: container)) == -1)
     let spots: [(String, NSPoint)] = [
-        ("the empty area below a column's rows", belowRows),
-        (
-            "the path bar's empty end",
-            container.convert(
-                NSPoint(x: controller.pathBar.bounds.maxX - 2, y: 4), from: controller.pathBar)
-        ),
-        (
-            "the status area",
-            container.convert(
-                NSPoint(x: controller.status.bounds.midX, y: 4), from: controller.status)
-        ),
+        ("the empty area below a column's rows", belowRows)
     ]
 
     for (name, point) in spots {
@@ -2640,7 +2588,7 @@ extension PressFixture {
     press.show()
     defer { press.fixture.window.orderOut(nil) }
     let window = press.fixture.window
-    let bar = try press.fixture.paneController(press.fixture.tab.layout.focused).pathBar
+    let bar = press.fixture.controller.statusBar.pathBar
     let segment = try #require(bar.segments.last)
     let point = bar.convert(NSPoint(x: segment.frame.midX, y: segment.frame.midY), to: nil)
     let content = try #require(window.contentView)
@@ -2776,9 +2724,8 @@ extension PressFixture {
     press.show()
     defer { press.fixture.window.orderOut(nil) }
     let scrollView = try #require(press.table.enclosingScrollView)
-    // Just above the path bar's row, which lies over the list's bottom.
-    let margin = NSPoint(
-        x: 20, y: scrollView.contentView.frame.maxY - PaneViewController.pathBarCover - 2)
+    // Just above the list's bottom edge.
+    let margin = NSPoint(x: 20, y: scrollView.contentView.frame.maxY - 2)
     #expect(press.table.row(at: press.table.convert(margin, from: scrollView)) == -1)
     let presses = press.table.pressCount
 

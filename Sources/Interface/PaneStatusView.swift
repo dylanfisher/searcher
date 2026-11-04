@@ -2,10 +2,10 @@ import AppKit
 import Base
 import Browser
 
-/// The end of a pane's path bar: a small spinner while the folder's listing is in flight, and a
-/// one-line note: the age of the rows shown while the folder is slow or offline; else why a
-/// server's rows may not be all its shares; else, once a folder is listed, how many entries with
-/// unreadable names it leaves out.
+/// A pane's status, in a badge at its bottom-right corner: a small spinner while the folder's
+/// listing is in flight, and a one-line note: the age of the rows shown while the folder is slow or
+/// offline; else why a server's rows may not be all its shares; else, once a folder is listed, how
+/// many entries with unreadable names it leaves out.
 ///
 /// The spinner waits `LoadTimeouts.spinnerDelay` on the injected clock, so a folder that lists
 /// quickly never flashes one. The note's age is reckoned from the injected date and written again
@@ -24,6 +24,11 @@ final class PaneStatusView: NSView {
             }
     let spinner = NSProgressIndicator.smallSpinner()
     let note = NSTextField(labelWithString: "")
+    /// Runs when the spinner or the note shows or hides, so the badge around them can.
+    var onReportChange: (@MainActor () -> Void)?
+
+    /// Whether the spinner or the note shows.
+    var isReporting: Bool { !spinner.isHidden || !note.isHidden }
 
     private let text = PaneStatusText()
     private let now: @MainActor () -> Date
@@ -65,7 +70,7 @@ final class PaneStatusView: NSView {
         note.textColor = .secondaryLabelColor
         note.lineBreakMode = .byTruncatingTail
         note.isHidden = true
-        // The path bar keeps its room before the note does; the note truncates.
+        // The badge's widest is a share of the pane; past it the note truncates.
         note.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         let row = NSStackView(views: [note, spinner])
         row.orientation = .horizontal
@@ -125,6 +130,7 @@ final class PaneStatusView: NSView {
             }
         showNote()
         announceNote()
+        onReportChange?()
     }
 
     /// Tells VoiceOver the note when the pane turns slow or offline, or its volume changes, at
@@ -187,6 +193,7 @@ final class PaneStatusView: NSView {
             guard let self, !Task.isCancelled else { return }
             spinner.isHidden = false
             spinner.startAnimation(nil)
+            onReportChange?()
         }
     }
 

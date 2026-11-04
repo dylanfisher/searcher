@@ -21,6 +21,15 @@ func rowNames(_ table: NSTableView) -> [String] {
     return (0..<table.numberOfRows).map { controller.listing?[$0].name ?? "" }
 }
 
+/// A path bar showing `controller`'s path, its clicks acting on the pane, as the window's status
+/// bar shows the focused pane's (docs/decisions/0144-path-in-the-status-bar.md).
+@MainActor
+func pathBar(of controller: PaneViewController) -> PathBarView {
+    let bar = PathBarView()
+    controller.showPath(in: bar)
+    return bar
+}
+
 /// A table that reports `clickedRow` as a double-click on that row would, since a test can't send
 /// a real click through the table's mouse tracking.
 final class ClickedRowTableView: ListingTableView {
@@ -68,18 +77,23 @@ private struct Fixture {
     let clock = ManualClock()
     let fixture = Fixture(lister: lister, clock: clock)
     let spinner = fixture.controller.status.spinner
+    // The badge around the status shows only while the spinner or a note does.
+    let badge = fixture.controller.statusBadge
 
     #expect(spinner.isHidden)
+    #expect(badge.isHidden)
     // The delay reads the clock when its task starts, which can be after an advance made now.
     await settle { clock.waitingSleeps >= 1 }
     clock.advance(by: LoadTimeouts.spinnerDelay)
     await settle { !spinner.isHidden }
     #expect(spinner.accessibilityLabel() == "Loading root")
+    #expect(!badge.isHidden)
 
     lister.releaseAll()
     await settle { fixture.pane.state.isLoaded }
 
     #expect(spinner.isHidden)
+    #expect(badge.isHidden)
     #expect(fixture.controller.listingViewController.view.isHidden == false)
     #expect(rowNames(fixture.table) == ["a.txt", "b.txt", "docs"])
     #expect(fixture.table.accessibilityLabel() == "root")
@@ -211,7 +225,7 @@ private func downKey(isARepeat: Bool) throws -> NSEvent {
     let fixture = Fixture()
     await settle { fixture.pane.state.isLoaded }
 
-    #expect(fixture.controller.pathBar.segments.map(\.title) == ["Test Disk", "root"])
+    #expect(pathBar(of: fixture.controller).segments.map(\.title) == ["Test Disk", "root"])
 }
 
 @MainActor @Test func aPaneThatGivesUpBeforeAnyUpdateShowsItsPathOffline() async throws {
@@ -232,7 +246,7 @@ private func downKey(isARepeat: Bool) throws -> NSEvent {
         if case .offline = pane.state { true } else { false }
     }
 
-    #expect(controller.pathBar.segments.map(\.title) == ["Test Disk", "root"])
+    #expect(pathBar(of: controller).segments.map(\.title) == ["Test Disk", "root"])
 }
 
 @MainActor @Test func twoPanesSpinnersAreIndependent() async throws {
@@ -354,10 +368,10 @@ private final class MainThreadRecord: @unchecked Sendable {
     await settle { rowNames(fixture.table) == ["root"] }
     #expect(fixture.pane.location == Location(path: "/"))
     #expect(fixture.controller.status.note.stringValue.isEmpty)
-    #expect(fixture.controller.pathBar.segments.map(\.title) == ["Test Disk"])
+    #expect(pathBar(of: fixture.controller).segments.map(\.title) == ["Test Disk"])
 }
 
-@MainActor @Test func theStatusTakesAtMostSixTenthsOfThePathBarRow() async throws {
+@MainActor @Test func theStatusBadgeTakesAtMostSixTenthsOfThePane() async throws {
     let lister = GatedLister(["/Volumes/nas": .blockForever])
     lister.releaseAll()
     let fixture = Fixture(lister: lister, at: "/Volumes/nas")
@@ -371,10 +385,11 @@ private final class MainThreadRecord: @unchecked Sendable {
 
     window.contentView?.layoutSubtreeIfNeeded()
 
-    let width = fixture.controller.pathBarGlass.bounds.width
-    #expect(status.frame.width <= width * 0.6 + 0.5)
-    #expect(status.frame.width >= width * 0.6 - 0.5)
-    #expect(fixture.controller.pathBar.frame.maxX == status.frame.minX)
+    let width = fixture.controller.view.bounds.width
+    let badge = fixture.controller.statusBadge.frame
+    #expect(badge.width <= width * 0.6 + 0.5)
+    #expect(badge.width >= width * 0.6 - 0.5)
+    #expect(status.frame.maxX == fixture.controller.statusBadgeContent.bounds.maxX)
 }
 
 @MainActor @Test func theNoteGivesWayBeforeThePathBar() {
@@ -405,16 +420,16 @@ private final class VolumeName: @unchecked Sendable {
     let volume = VolumeName("Old Disk")
     let fixture = Fixture(rootVolumeName: { volume.value })
     await settle { fixture.pane.state.isLoaded }
-    #expect(fixture.controller.pathBar.segments.first?.title == "Old Disk")
+    #expect(pathBar(of: fixture.controller).segments.first?.title == "Old Disk")
 
     volume.value = "New Disk"
     fixture.pane.reload()
 
-    await settle { fixture.controller.pathBar.segments.first?.title == "New Disk" }
-    #expect(fixture.controller.pathBar.segments.map(\.title) == ["New Disk", "root"])
+    await settle { pathBar(of: fixture.controller).segments.first?.title == "New Disk" }
+    #expect(pathBar(of: fixture.controller).segments.map(\.title) == ["New Disk", "root"])
 }
 
-/// A window showing `/root` with `count` files, each pane's path bar in its translucent row.
+/// A window showing `/root` with `count` files.
 @MainActor
 private func manyRowsWindow(_ count: Int) async -> BrowserWindowController {
     var folders = Fixture.folders
@@ -430,67 +445,76 @@ private func manyRowsWindow(_ count: Int) async -> BrowserWindowController {
     return window
 }
 
-/// The path bar and the status sit in one flat translucent row, the pane's full width and flush
-/// with its bottom, over the end of the list: square, with no gap and no capsule
-/// (docs/decisions/0133-flat-translucent-bars.md).
-@MainActor @Test func thePathBarAndStatusSitInAFlatTranslucentRowAlongThePanesBottom()
+/// Shows an offline note in `controller`'s status, which shows its badge, and lays the window
+/// out.
+@MainActor
+private func showBadge(in controller: PaneViewController) {
+    controller.status.show(
+        .offline(nil), location: controller.pane.location, volumeName: "Test Disk")
+    controller.view.window?.contentView?.layoutSubtreeIfNeeded()
+}
+
+/// The status sits in a small translucent badge in the pane's bottom-right corner, over the end
+/// of the list, and shows only while it has something to say; the list runs to the pane's
+/// bottom with no path bar row over it (docs/decisions/0144-path-in-the-status-bar.md).
+@MainActor @Test func theStatusShowsInABadgeInThePanesCornerOnlyWhileItHasSomethingToSay()
     async throws
 {
     let window = await manyRowsWindow(3)
     let controller = window.paneViewController
-    let glass = controller.pathBarGlass
+    let badge = controller.statusBadge
+    #expect(badge.isHidden)
 
-    #expect(glass.material == .headerView)
-    #expect(glass.blendingMode == .withinWindow)
-    #expect(glass.layer?.cornerRadius ?? 0 == 0)
-    #expect(controller.pathBar.isDescendant(of: glass))
-    #expect(controller.status.isDescendant(of: glass))
-    // VoiceOver reads the bar's group, not the row around it.
-    #expect(!glass.isAccessibilityElement())
-    #expect(controller.pathBar.isAccessibilityElement())
+    showBadge(in: controller)
+
+    #expect(!badge.isHidden)
+    #expect(badge.material == .headerView)
+    #expect(badge.blendingMode == .withinWindow)
+    #expect(controller.status.isDescendant(of: badge))
+    // VoiceOver reads the status, not the badge around it.
+    #expect(!badge.isAccessibilityElement())
     let pane = controller.view.bounds
-    #expect(pane.width > 0 && pane.height > PathBarView.height)
-    #expect(glass.frame == NSRect(x: 0, y: 0, width: pane.width, height: PathBarView.height))
-    #expect(PaneViewController.pathBarCover == PathBarView.height)
-    let bar = controller.pathBar.convert(controller.pathBar.bounds, to: controller.view)
-    let status = controller.status.convert(controller.status.bounds, to: controller.view)
-    #expect(bar.minX == glass.frame.minX && bar.maxX == status.minX)
-    #expect(status.maxX == glass.frame.maxX)
-    #expect(bar.minY == glass.frame.minY && bar.height == PathBarView.height)
-    #expect(status.minY == bar.minY && status.height == bar.height)
-    // The list runs under the row to the pane's bottom.
+    let inset = PaneViewController.statusBadgeInset
+    #expect(badge.frame.maxX == pane.maxX - inset)
+    #expect(badge.frame.minY == pane.minY + inset)
+    #expect(badge.frame.height == PaneViewController.statusBadgeHeight)
+    #expect(badge.frame.width < pane.width / 2)
     let list = controller.listingViewController.view.frame
     #expect(list.minY == 0)
-    #expect(list.contains(glass.frame))
+    #expect(list.contains(badge.frame))
+
+    controller.status.show(
+        .loaded(try #require(controller.pane.state.listing)), location: controller.pane.location,
+        volumeName: "Test Disk")
+
+    #expect(badge.isHidden)
 }
 
-/// The list scrolls under the glass, and both its first and its last row can be shown clear of
-/// it and of the header.
-@MainActor @Test func theFirstAndLastRowsAreClearOfTheGlassInTheList() async throws {
+/// The list runs to the pane's bottom, and its first and last rows can be shown in full.
+@MainActor @Test func theFirstAndLastRowsShowInFullInTheList() async throws {
     let window = await manyRowsWindow(200)
     let controller = window.paneViewController
     let table = controller.listingViewController.tableView
-    let glass = controller.pathBarGlass.frame
     let header = try #require(table.headerView)
     let headerInPane = header.convert(header.bounds, to: controller.view)
     let shown = { (row: Int) in table.convert(table.rect(ofRow: row), to: controller.view) }
     #expect(table.numberOfRows == 201)
 
-    #expect(shown(0).minY >= glass.maxY && shown(0).maxY <= headerInPane.minY)
+    #expect(shown(0).maxY <= headerInPane.minY)
 
     table.scrollRowToVisible(table.numberOfRows - 1)
     window.window?.contentView?.layoutSubtreeIfNeeded()
 
     let last = shown(table.numberOfRows - 1)
-    #expect(last.minY >= glass.maxY + Margin.standard - 0.5)
+    #expect(abs(last.minY - Margin.standard) <= 0.5)
     #expect(controller.view.bounds.contains(last))
-    // The scrollers stop above the glass too.
     let scrollView = try #require(controller.listingViewController.view as? NSScrollView)
-    #expect(scrollView.scrollerInsets.bottom == PaneViewController.pathBarCover)
+    #expect(scrollView.scrollerInsets.bottom == 0)
 }
 
-/// A column's last row can be shown clear of the glass, and the columns' scroller sits above it.
-@MainActor @Test func aColumnsLastRowIsClearOfTheGlass() async throws {
+/// A column's last row scrolls to the margin above the pane's bottom, and the columns' scroller
+/// runs to the bottom.
+@MainActor @Test func aColumnsLastRowScrollsToThePanesBottomMargin() async throws {
     let window = await manyRowsWindow(200)
     let controller = window.paneViewController
     controller.pane.setViewMode(.column)
@@ -512,66 +536,44 @@ private func manyRowsWindow(_ count: Int) async -> BrowserWindowController {
     window.window?.contentView?.layoutSubtreeIfNeeded()
 
     let last = table.convert(table.rect(ofRow: table.numberOfRows - 1), to: controller.view)
-    #expect(last.minY >= controller.pathBarGlass.frame.maxY + Margin.standard - 0.5)
+    #expect(abs(last.minY - Margin.standard) <= 0.5)
     let columns = try #require(controller.columnViewController.view as? NSScrollView)
-    #expect(columns.scrollerInsets.bottom == PaneViewController.pathBarCover)
+    #expect(columns.scrollerInsets.bottom == 0)
 }
 
-/// A click on a segment reaches it through the glass, and navigates.
-@MainActor @Test func aClickOnASegmentInTheGlassReachesItAndNavigates() async throws {
-    let window = await manyRowsWindow(3)
-    let controller = window.paneViewController
-    controller.pane.navigate(to: Location(path: "/root/docs"))
-    await settle {
-        controller.pane.state.isLoaded
-            && controller.pathBar.location == Location(path: "/root/docs")
-    }
-    window.window?.contentView?.layoutSubtreeIfNeeded()
-    let segment = controller.pathBar.segments[1]
-    let container = try #require(controller.view.superview)
-    let center = segment.convert(
-        NSPoint(x: segment.bounds.midX, y: segment.bounds.midY), to: container)
-
-    let hit = try #require(controller.view.hitTest(center))
-
-    #expect(hit === segment || hit.isDescendant(of: segment))
-    segment.performClick(nil)
-    #expect(controller.pane.location == Location(path: "/root"))
-}
-
-/// A press on the glass over a row lands on the glass, not on the row under it.
-@MainActor @Test func aPointOnTheGlassOverARowHitsTheGlass() async throws {
+/// A press on the badge over a row lands on the badge, not on the row under it.
+@MainActor @Test func aPointOnTheBadgeOverARowHitsTheBadge() async throws {
     let window = await manyRowsWindow(200)
     let controller = window.paneViewController
+    showBadge(in: controller)
     let table = controller.listingViewController.tableView
-    let glass = controller.pathBarGlass.frame
-    let point = NSPoint(x: glass.minX + 40, y: glass.midY)
+    let badge = controller.statusBadge.frame
+    let point = NSPoint(x: badge.midX, y: badge.midY)
     #expect(table.row(at: table.convert(point, from: controller.view)) != -1)
     let container = try #require(controller.view.superview)
 
     let hit = try #require(controller.view.hitTest(controller.view.convert(point, to: container)))
 
-    #expect(hit.isDescendant(of: controller.pathBarGlass))
+    #expect(hit.isDescendant(of: controller.statusBadge))
 }
 
-/// Go to Item centers the row in the room between the header and the glass.
-@MainActor @Test func goToItemCentersTheRowAboveTheGlass() async throws {
+/// Go to Item centers the row in the room between the header and the pane's bottom.
+@MainActor @Test func goToItemCentersTheRowBelowTheHeader() async throws {
     let window = await manyRowsWindow(200)
     let controller = window.paneViewController
     let table = controller.listingViewController.tableView
     let header = try #require(table.headerView)
     let headerBottom = header.convert(header.bounds, to: controller.view).minY
-    let glassTop = controller.pathBarGlass.frame.maxY
 
     controller.pane.jump(to: "file 0100")
 
     let row = try #require(controller.pane.state.listing?.row(named: "file 0100"))
     let shown = table.convert(table.rect(ofRow: row), to: controller.view)
-    #expect(abs(shown.midY - (headerBottom + glassTop) / 2) <= 1)
+    #expect(abs(shown.midY - headerBottom / 2) <= 1)
 }
 
-/// The preview runs under the glass, and its end scrolls clear of it.
-@MainActor @Test func thePreviewsEndIsClearOfTheGlass() async throws {
+/// The preview's end scrolls to the pane's bottom.
+@MainActor @Test func thePreviewsEndReachesThePanesBottom() async throws {
     let window = await manyRowsWindow(200)
     let controller = window.paneViewController
     controller.pane.setViewMode(.column)
@@ -584,35 +586,25 @@ private func manyRowsWindow(_ count: Int) async -> BrowserWindowController {
     window.window?.contentView?.layoutSubtreeIfNeeded()
     let preview = try #require(controller.columnViewController.previewView)
     let scrollView = preview.scrollView
-    #expect(scrollView.contentInsets.bottom == PaneViewController.pathBarCover)
-
-    let clip = scrollView.contentView
-    var end = clip.bounds
-    end.origin.y = 100_000
-    clip.scroll(to: clip.constrainBoundsRect(end).origin)
-    scrollView.reflectScrolledClipView(clip)
-
-    let document = try #require(scrollView.documentView)
-    let shown = document.convert(document.bounds, to: controller.view)
-    #expect(shown.minY >= controller.pathBarGlass.frame.maxY - 0.5)
+    #expect(scrollView.contentInsets.bottom == 0)
 }
 
-/// A drag over the glass, at `location` in the window's coordinates, on a pasteboard of the
+/// A drag over the badge, at `location` in the window's coordinates, on a pasteboard of the
 /// test's own.
 @MainActor
-private func glassDrag(at location: NSPoint) -> (info: StubDraggingInfo, pasteboard: NSPasteboard) {
+private func badgeDrag(at location: NSPoint) -> (info: StubDraggingInfo, pasteboard: NSPasteboard) {
     let pasteboard = testPasteboard()
     let info = StubDraggingInfo(pasteboard: pasteboard)
     info.draggingLocation = location
     return (info, pasteboard)
 }
 
-/// The middle of the glass, in the window's coordinates, at the x of `view`'s middle.
+/// The middle of the badge's height, in the window's coordinates, at the x of `view`'s middle.
 @MainActor
-private func onTheGlass(below view: NSView, in controller: PaneViewController) -> NSPoint {
+private func onTheBadge(below view: NSView, in controller: PaneViewController) -> NSPoint {
     let middle = view.convert(NSPoint(x: view.bounds.midX, y: view.bounds.midY), to: nil)
-    let glass = controller.pathBarGlass.convert(controller.pathBarGlass.bounds, to: nil)
-    return NSPoint(x: middle.x, y: glass.midY)
+    let badge = controller.statusBadge.convert(controller.statusBadge.bounds, to: nil)
+    return NSPoint(x: middle.x, y: badge.midY)
 }
 
 /// Counts the drag exits `table` hears, keeping what it did on one before.
@@ -627,18 +619,19 @@ private func countExits(of table: ListingTableView) -> () -> Int {
     return { exits }
 }
 
-/// A drag held over the glass scrolls the list under it down a row each update, as a drag at
+/// A drag held over the badge scrolls the list under it down a row each update, as a drag at
 /// the bottom of Finder's list does, and the list's table takes the drag in and out, so no drop
-/// highlight stays when the drag leaves the glass for the list.
-@MainActor @Test func aDragOverTheGlassScrollsTheListAndLeavesItCleanly() async throws {
+/// highlight stays when the drag leaves the badge for the list.
+@MainActor @Test func aDragOverTheBadgeScrollsTheListAndLeavesItCleanly() async throws {
     let window = await manyRowsWindow(200)
     let controller = window.paneViewController
+    showBadge(in: controller)
     let table = controller.listingViewController.tableView
     let clip = try #require((controller.listingViewController.view as? NSScrollView)?.contentView)
-    let content = controller.pathBarContent
+    let content = controller.statusBadgeContent
     #expect(Set(content.registeredDraggedTypes) == Set(table.registeredDraggedTypes))
     let exits = countExits(of: table)
-    let (info, pasteboard) = glassDrag(at: onTheGlass(below: table, in: controller))
+    let (info, pasteboard) = badgeDrag(at: onTheBadge(below: table, in: controller))
     defer { pasteboard.releaseGlobally() }
     let top = clip.bounds.origin.y
 
@@ -647,7 +640,7 @@ private func countExits(of table: ListingTableView) -> () -> Int {
 
     #expect(clip.bounds.origin.y == top + 2 * table.rowHeight)
     #expect(exits() == 0)
-    // The drag goes back up onto the list: AppKit tells the glass it left.
+    // The drag goes back up onto the list: AppKit tells the badge it left.
     content.draggingExited(info)
     #expect(exits() == 1)
 }
@@ -666,7 +659,7 @@ private func countExits(of table: ListingTableView) -> () -> Int {
     scrollView.reflectScrolledClipView(clip)
     let header = try #require(table.headerView)
     let headerBottom = header.convert(header.bounds, to: nil).minY
-    let (info, pasteboard) = glassDrag(at: NSPoint(x: 100, y: headerBottom - 4))
+    let (info, pasteboard) = badgeDrag(at: NSPoint(x: 100, y: headerBottom - 4))
     defer { pasteboard.releaseGlobally() }
     let start = clip.bounds.origin.y
 
@@ -713,52 +706,52 @@ private func columnsWithPreview() async throws -> (
     return (controller, window, root, parent, preview)
 }
 
-/// A drag moving under the glass from one column to the next tells the column it left, whose
+/// A drag moving under the badge from one column to the next tells the column it left, whose
 /// table then clears its drop highlight, and hands the drag to the next.
-@MainActor @Test func aDragCrossingColumnsUnderTheGlassLeavesTheOldOne() async throws {
+@MainActor @Test func aDragCrossingColumnsUnderTheBadgeLeavesTheOldOne() async throws {
     let (controller, window, root, parent, _) = try await columnsWithPreview()
     defer { window.window?.orderOut(nil) }
     let parentExits = countExits(of: parent.tableView)
     let rootExits = countExits(of: root.tableView)
-    let (info, pasteboard) = glassDrag(at: onTheGlass(below: parent.view, in: controller))
+    let (info, pasteboard) = badgeDrag(at: onTheBadge(below: parent.view, in: controller))
     defer { pasteboard.releaseGlobally() }
 
-    _ = controller.pathBarContent.draggingEntered(info)
-    info.draggingLocation = onTheGlass(below: root.view, in: controller)
-    _ = controller.pathBarContent.draggingUpdated(info)
+    _ = controller.statusBadgeContent.draggingEntered(info)
+    info.draggingLocation = onTheBadge(below: root.view, in: controller)
+    _ = controller.statusBadgeContent.draggingUpdated(info)
 
     #expect(parentExits() == 1)
     #expect(rootExits() == 0)
 }
 
-/// A drag moving under the glass from a column onto the preview, which takes no drops, tells
+/// A drag moving under the badge from a column onto the preview, which takes no drops, tells
 /// the column it left.
-@MainActor @Test func aDragMovingOntoThePreviewUnderTheGlassLeavesTheColumn() async throws {
+@MainActor @Test func aDragMovingOntoThePreviewUnderTheBadgeLeavesTheColumn() async throws {
     let (controller, window, root, _, preview) = try await columnsWithPreview()
     defer { window.window?.orderOut(nil) }
     let exits = countExits(of: root.tableView)
-    let (info, pasteboard) = glassDrag(at: onTheGlass(below: root.view, in: controller))
+    let (info, pasteboard) = badgeDrag(at: onTheBadge(below: root.view, in: controller))
     defer { pasteboard.releaseGlobally() }
 
-    _ = controller.pathBarContent.draggingEntered(info)
-    info.draggingLocation = onTheGlass(below: preview, in: controller)
+    _ = controller.statusBadgeContent.draggingEntered(info)
+    info.draggingLocation = onTheBadge(below: preview, in: controller)
 
-    #expect(controller.pathBarContent.draggingUpdated(info) == [])
+    #expect(controller.statusBadgeContent.draggingUpdated(info) == [])
     #expect(exits() == 1)
 }
 
-/// Space or a force click over the glass spring-loads the folder row under it, as on the
-/// table: the glass asks the table under the drag.
-@MainActor @Test func springLoadingOverTheGlassGoesToTheTableUnderIt() async throws {
+/// Space or a force click over the badge spring-loads the folder row under it, as on the
+/// table: the badge asks the table under the drag.
+@MainActor @Test func springLoadingOverTheBadgeGoesToTheTableUnderIt() async throws {
     let window = await manyRowsWindow(200)
     let controller = window.paneViewController
     let table = controller.listingViewController.tableView
     var activations = 0
     table.springLoadingActivated = { activations += 1 }
     table.springLoadingOptions = { [.enabled] }
-    let (info, pasteboard) = glassDrag(at: onTheGlass(below: table, in: controller))
+    let (info, pasteboard) = badgeDrag(at: onTheBadge(below: table, in: controller))
     defer { pasteboard.releaseGlobally() }
-    let content = controller.pathBarContent
+    let content = controller.statusBadgeContent
 
     #expect(content.springLoadingEntered(info) == [.enabled])
     #expect(content.springLoadingUpdated(info) == [.enabled])
@@ -767,8 +760,8 @@ private func columnsWithPreview() async throws -> (
     #expect(activations == 1)
 }
 
-/// In column view a drag over the glass goes to the column under it, and scrolls that column.
-@MainActor @Test func aDragOverTheGlassScrollsTheColumnUnderIt() async throws {
+/// In column view a drag over the badge goes to the column under it, and scrolls that column.
+@MainActor @Test func aDragOverTheBadgeScrollsTheColumnUnderIt() async throws {
     let window = await manyRowsWindow(200)
     let controller = window.paneViewController
     controller.pane.setViewMode(.column)
@@ -790,7 +783,7 @@ private func columnsWithPreview() async throws -> (
         NSPoint(x: scrollView.bounds.midX, y: scrollView.bounds.midY), to: nil)
     let location = NSPoint(
         x: middle.x,
-        y: controller.pathBarGlass.convert(controller.pathBarGlass.bounds, to: nil).midY)
+        y: controller.statusBadge.convert(controller.statusBadge.bounds, to: nil).midY)
     #expect(controller.columnViewController.listClip(under: location) === clip)
     let pasteboard = testPasteboard()
     defer { pasteboard.releaseGlobally() }
@@ -798,8 +791,8 @@ private func columnsWithPreview() async throws -> (
     info.draggingLocation = location
     let top = clip.bounds.origin.y
 
-    _ = controller.pathBarContent.draggingEntered(info)
-    controller.pathBarContent.draggingExited(info)
+    _ = controller.statusBadgeContent.draggingEntered(info)
+    controller.statusBadgeContent.draggingExited(info)
 
     #expect(clip.bounds.origin.y == top + column.tableView.rowHeight)
 }
@@ -810,7 +803,7 @@ private func columnsWithPreview() async throws -> (
     fixture.pane.navigate(to: Location(path: "/root/docs"))
     await settle { fixture.pane.state.isLoaded }
 
-    fixture.controller.pathBar.segments[1].performClick(nil)
+    pathBar(of: fixture.controller).segments[1].performClick(nil)
 
     #expect(fixture.pane.location == Location(path: "/root"))
     await settle { fixture.pane.state.isLoaded }
@@ -828,12 +821,12 @@ private func columnsWithPreview() async throws -> (
     let trail = try #require(fixture.pane.columnTrail)
     await settle {
         trail.columns.allSatisfy { $0.pane.state.isLoaded }
-            && fixture.controller.pathBar.location == Location(path: "/root/docs")
+            && pathBar(of: fixture.controller).location == Location(path: "/root/docs")
     }
     let columns = trail.columns.map(\.pane)
-    #expect(fixture.controller.pathBar.segments.map(\.title) == ["Test Disk", "root", "docs"])
+    #expect(pathBar(of: fixture.controller).segments.map(\.title) == ["Test Disk", "root", "docs"])
 
-    fixture.controller.pathBar.segments[1].performClick(nil)
+    pathBar(of: fixture.controller).segments[1].performClick(nil)
 
     #expect(trail.focusedIndex == 1)
     #expect(fixture.pane.location == Location(path: "/root"))
@@ -841,7 +834,7 @@ private func columnsWithPreview() async throws -> (
     #expect(trail.focused.pane.selection.isEmpty)
     #expect(trail.focused.pane.selection.cursor == ExactName("docs"))
     #expect(fixture.pane.canGoBack)
-    #expect(fixture.controller.pathBar.location == Location(path: "/root"))
+    #expect(pathBar(of: fixture.controller).location == Location(path: "/root"))
 }
 
 @MainActor @Test func pathBarChangesInTheSameUpdateAsTheNewFoldersFirstRows() async throws {
@@ -853,7 +846,7 @@ private func columnsWithPreview() async throws -> (
     // the run loop pass that changed the pane and so before the window next draws.
     var shown: [(rows: [String], path: Location?)] = []
     fixture.controller.onShow = {
-        shown.append((rowNames(fixture.table), fixture.controller.pathBar.location))
+        shown.append((rowNames(fixture.table), pathBar(of: fixture.controller).location))
     }
 
     fixture.pane.navigate(to: Location(path: "/root/docs"))
@@ -992,7 +985,7 @@ private final class WindowFixture {
     let second = try #require(setup.controller.columnViewController.columnControllers.last)
     #expect(setup.window.firstResponder === second.tableView)
     #expect(second.tableView.selectedRowIndexes == [0])
-    #expect(setup.controller.pathBar.location == Location(path: "/root/docs"))
+    #expect(pathBar(of: setup.controller).location == Location(path: "/root/docs"))
 
     try setup.press("1", .command)
     await settle { setup.pane.state.isLoaded }

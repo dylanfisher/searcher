@@ -1,15 +1,15 @@
 import AppKit
 
-/// The content of a pane's path bar row, which lies translucent over the bottom of the list or
-/// the columns (docs/decisions/0133-flat-translucent-bars.md). A drag over it goes on to the
-/// list or column under it, so a drop there lands on the row under the bar, as it would with no
-/// bar over it, and each update scrolls that list down a row, as a drag held at the bottom edge
-/// of Finder's list scrolls it (docs/decisions/0132-glass-path-bar.md). The path bar and the
-/// status inside it take no drags, so AppKit hands a drag over them to this view.
+/// The content of a pane's status badge, which lies translucent over the bottom of the list or
+/// the columns (docs/decisions/0144-path-in-the-status-bar.md). A drag over it goes on to the
+/// list or column under it, so a drop there lands on the row under the badge, as it would with
+/// no badge over it, and each update scrolls that list down a row, as a drag held at the bottom
+/// edge of Finder's list scrolls it (docs/decisions/0132-glass-path-bar.md). The status inside
+/// it takes no drags, so AppKit hands a drag over it to this view.
 @MainActor
 final class PathBarGlassContent: NSView, NSSpringLoadingDestination {
     /// The clip view of the list or column at a point in the window's coordinates; nil where
-    /// nothing under the glass takes drops, such as the preview.
+    /// nothing under the badge takes drops, such as the preview.
     var listClip: @MainActor (NSPoint) -> ListingClipView? = { _ in nil }
     /// The clip the drag in progress was last handed to.
     private weak var current: ListingClipView?
@@ -29,7 +29,7 @@ final class PathBarGlassContent: NSView, NSSpringLoadingDestination {
 
     /// Hands the drag to the clip under it, telling the one it left that it went, and scrolls
     /// that clip down a row. A clip hears `draggingEntered` once as the drag reaches it, even
-    /// when AppKit enters the glass again while it still holds the drag.
+    /// when AppKit enters the badge again while it still holds the drag.
     private func update(_ sender: any NSDraggingInfo) -> NSDragOperation {
         let clip = listClip(sender.draggingLocation)
         let isNew = clip !== current
@@ -77,7 +77,7 @@ final class PathBarGlassContent: NSView, NSSpringLoadingDestination {
 
     // MARK: Spring loading
 
-    // Space and a force click open the folder under the glass as they do on the table: each
+    // Space and a force click open the folder under the badge as they do on the table: each
     // call goes to the table under the drag, which AppKit may ask before `draggingEntered`.
 
     /// The table under the drag, which spring-loads its folder rows.

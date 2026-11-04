@@ -17,8 +17,9 @@ import Quartz
 /// the focused pane (docs/decisions/0087-palette-window.md). Over it all, the unified toolbar has
 /// Back, Forward, the title and the view mode buttons while `Settings.showsToolbar` is on; the
 /// title follows the focused pane's `titleLocation` (docs/decisions/0128-finder-window-chrome.md).
-/// Along the bottom, the status bar counts the focused pane's `statusPane` and says the space
-/// free on its volume while `Settings.showsStatusBar` is on (docs/decisions/0131-status-bar.md).
+/// Along the bottom, while `Settings.showsStatusBar` is on, the status bar shows the focused
+/// pane's path, counts its `statusPane` and says the space free on its volume
+/// (docs/decisions/0131-status-bar.md, docs/decisions/0144-path-in-the-status-bar.md).
 ///
 /// Commands change the workspace, and the window shows the result after each one. The window's
 /// first responder stays in the selected tab's focused pane: a command that moves the focus moves
@@ -102,7 +103,7 @@ public final class BrowserWindowController: NSWindowController, NSWindowDelegate
     private var isDraggingWindow = false
     /// Back, Forward, the title and the view mode buttons, over the window.
     let toolbar: BrowserToolbar
-    /// The item count and free space along the window's bottom edge.
+    /// The focused pane's path, item count and free space along the window's bottom edge.
     let statusBar = StatusBarView()
     /// The space free on each volume, for the status bar.
     let freeSpace: FreeSpace
@@ -514,15 +515,20 @@ public final class BrowserWindowController: NSWindowController, NSWindowDelegate
         showStatus()
     }
 
-    /// Writes the status bar's line for the selected tab's focused pane: the rows of its
-    /// `statusPane` and how many are selected, as the pane shows them, and the space free on its
-    /// folder's volume once known. Only the selection the keys act on counts: the column of a
-    /// folder selected in the focused column counts its rows alone, as Finder does. While the
-    /// folder loads, or its column hasn't opened yet, or its selection is still settling, the
-    /// line stays as it was, as the path bar keeps its folder while the next one loads.
+    /// Shows the selected tab's focused pane in the status bar: its path, as the pane last moved
+    /// it (`PaneViewController.showPath(in:)`), and its line: the rows of its `statusPane` and
+    /// how many are selected, as the pane shows them, and the space free on its folder's volume
+    /// once known. Only the selection the keys act on counts: the column of a folder selected in
+    /// the focused column counts its rows alone, as Finder does. While the folder loads, or its
+    /// column hasn't opened yet, or its selection is still settling, the line stays as it was,
+    /// as the path keeps its folder while the next one loads.
     func showStatus() {
         guard isLive, settings.showsStatusBar else { return }
-        let focusedPane = workspace.selectedTab.focusedPane
+        let tab = workspace.selectedTab
+        // A pane's first change reaches here while its view loads, before the window keeps its
+        // controller.
+        paneViewController(for: tab.layout.focused)?.showPath(in: statusBar.pathBar)
+        let focusedPane = tab.focusedPane
         guard let pane = focusedPane.statusPane else { return }
         guard let listing = pane.state.listing else {
             if case .loading = pane.state { return }
@@ -1092,17 +1098,15 @@ public final class BrowserWindowController: NSWindowController, NSWindowDelegate
     /// Rings the focused pane while another pane shows and the sidebar doesn't have the keys.
     /// With the keys in the sidebar no pane is ringed, though the focused pane keeps the focus for
     /// the commands and for the keys to go back to (docs/decisions/0089-sidebar-key-routing.md).
-    /// The focused pane's path bar is emphasized while the window is key or main, so under the
-    /// palette or a sheet too, alone or not and with the keys in the sidebar too, since its pane
-    /// is still the one the commands act on (docs/decisions/0026-path-bar.md).
+    /// The status bar's path, always the focused pane's, is emphasized while the window is key or
+    /// main, so under the palette or a sheet too (docs/decisions/0026-path-bar.md,
+    /// docs/decisions/0144-path-in-the-status-bar.md).
     private func markFocusedPane(in views: TabViews, of tab: Tab) {
         let marksFocus = tab.layout.panes.count > 1 && !tab.layout.isZoomed && !sidebarHasKeys
-        let emphasizes = workspace.isActive || isMain
         for (id, controller) in views.paneControllers {
-            let isFocused = id == tab.layout.focused
-            controller.showsFocus = marksFocus && isFocused
-            controller.pathBar.isEmphasized = emphasizes && isFocused
+            controller.showsFocus = marksFocus && id == tab.layout.focused
         }
+        statusBar.pathBar.isEmphasized = workspace.isActive || isMain
     }
 
     /// Marks the selected tab's focused pane, once its views are built.

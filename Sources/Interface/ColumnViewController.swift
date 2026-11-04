@@ -197,8 +197,6 @@ final class ColumnViewController: NSViewController {
         scrollView.verticalScrollElasticity = .none
         // Past the last column, the color the columns' rows are drawn on.
         scrollView.backgroundColor = .controlBackgroundColor
-        // The columns run under the pane's path bar row; their scroller sits above it.
-        scrollView.scrollerInsets.bottom = PaneViewController.pathBarCover
         // The columns run under the window's toolbar too, and each column insets its own rows
         // by the pane's `topCover`. AppKit's automatic inset here would move the columns down
         // as well, insetting them twice (docs/decisions/0133-flat-translucent-bars.md).
@@ -441,7 +439,7 @@ final class ColumnViewController: NSViewController {
     }
 
     /// The clip view of the column at `location`, in the window's coordinates, for a drag over
-    /// the pane's path bar glass; nil over the preview, which takes no drops, or past the
+    /// the pane's status badge; nil over the preview, which takes no drops, or past the
     /// columns.
     func listClip(under location: NSPoint) -> ListingClipView? {
         (scrollView(under: location) as? NSScrollView)?.contentView as? ListingClipView
