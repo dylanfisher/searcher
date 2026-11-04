@@ -58,7 +58,7 @@ public final class SettingsWindowController: NSWindowController, NSToolbarDelega
     /// The General pane's size, as wide as the Shortcuts pane: room for the config file's five
     /// buttons in one row; tall enough for every note and problem its checkboxes and config file
     /// can show at once.
-    nonisolated static let generalSize = NSSize(width: size.width, height: 540)
+    nonisolated static let generalSize = NSSize(width: size.width, height: 590)
 
     /// A window over `settings`, which the panes read and write, with Searcher's own login item,
     /// the global file viewer key and the app's `dialogPalette` setting. The General pane opens

@@ -14,6 +14,9 @@ import UniformTypeIdentifiers
 /// Under it, whether other apps' Show in Finder opens Searcher, which the global `NSFileViewer`
 /// key holds, read the same way (docs/decisions/0137-default-file-viewer.md).
 ///
+/// Under that, whether files other apps show in Searcher go to the current window, which the
+/// config file holds (docs/decisions/0143-reveal-in-current-window.md).
+///
 /// Under that, whether Open Quickly's shortcut opens the dialog palette over other apps' Open
 /// and Save dialogs, which the config file holds, with whether Searcher has the Accessibility
 /// access it needs (docs/decisions/0142-dialog-palette.md).
@@ -82,6 +85,9 @@ final class GeneralSettings {
     /// The dialog palette's setting, which runs it. Observable, so the pane follows it.
     let dialogPalette: DialogPaletteSetting
 
+    /// `Settings.revealsInCurrentWindow`, as of its last change.
+    private(set) var revealsInCurrentWindow: Bool
+
     init(
         loginItem: any LoginItem, fileViewer: any FileViewerSetting,
         dialogPalette: DialogPaletteSetting, settings: Browser.Settings,
@@ -96,12 +102,16 @@ final class GeneralSettings {
         self.systemActions = systemActions
         configFilePath = settings.configFile?.path
         configFileIsDefault = settings.configFileIsDefault
+        revealsInCurrentWindow = settings.revealsInCurrentWindow
         settings.observe(for: self) { [weak self, weak settings] in
             guard let self, let settings else { return }
             let path = settings.configFile?.path
             if path != configFilePath { configFilePath = path }
             if settings.configFileIsDefault != configFileIsDefault {
                 configFileIsDefault = settings.configFileIsDefault
+            }
+            if settings.revealsInCurrentWindow != revealsInCurrentWindow {
+                revealsInCurrentWindow = settings.revealsInCurrentWindow
             }
         }
     }
@@ -369,6 +379,17 @@ final class GeneralSettings {
         }
     }
 
+    // MARK: Current window
+
+    static let currentWindowTitle = "Show files from other apps in the current window"
+    /// What the pane says under the current-window checkbox, always.
+    static let currentWindowDescription =
+        "Show in Finder, Open With and Dock drops use the front window's focused pane."
+
+    func setRevealsInCurrentWindow(_ reveals: Bool) {
+        settings.revealsInCurrentWindow = reveals
+    }
+
     // MARK: Dialog palette
 
     /// What the pane says under the dialog palette's checkbox, always.
@@ -462,6 +483,7 @@ struct GeneralSettingsView: View {
                 }
             }
             fileViewer.padding(.top, 8)
+            currentWindow.padding(.top, 8)
             dialogPalette.padding(.top, 8)
             if let path = model.configFilePath {
                 Divider().padding(.vertical, 8)
@@ -502,6 +524,24 @@ struct GeneralSettingsView: View {
                     Button(Dialog.ok) { model.dismissFileViewerProblem() }.controlSize(.small)
                 }
             }
+        }
+    }
+
+    /// The current-window checkbox and its note. It doesn't depend on the file viewer, since Open
+    /// With and drops on the Dock icon reach Searcher the same way. The checkbox gets its hover,
+    /// pressed, focused and disabled states from AppKit
+    /// (docs/decisions/0110-interaction-states.md).
+    private var currentWindow: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Toggle(
+                GeneralSettings.currentWindowTitle,
+                isOn: Binding(
+                    get: { model.revealsInCurrentWindow },
+                    set: { model.setRevealsInCurrentWindow($0) })
+            )
+            .toggleStyle(.checkbox)
+            Text(GeneralSettings.currentWindowDescription).font(.caption)
+                .foregroundStyle(.secondary)
         }
     }
 

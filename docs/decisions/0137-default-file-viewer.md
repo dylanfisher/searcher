@@ -1,7 +1,8 @@
 # 0137. Default file viewer: other apps' Show in Finder opens Searcher, through NSFileViewer
 
 - **Date:** 2026-10-29
-- **Status:** accepted
+- **Status:** accepted; amended by [0143](0143-reveal-in-current-window.md) (a reveal goes to
+  the current window's focused pane, as a setting)
 
 ## Context
 

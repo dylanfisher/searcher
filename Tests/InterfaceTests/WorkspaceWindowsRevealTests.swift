@@ -11,24 +11,31 @@ import Testing
 // Another app's Show in Finder, with Searcher as the file viewer, shows each item selected in its
 // folder (docs/decisions/0137-default-file-viewer.md).
 
-/// A folder on disk holding `a.txt`, `b.txt`, `c.txt` and `docs/inside.txt`, and windows over
-/// the real listing service that are never shown.
+/// A folder on disk holding `a.txt`, `b.txt`, `c.txt`, `docs/inside.txt` and an empty
+/// `other`, and windows over the real listing service that are never shown. Reveals use the
+/// current window unless `currentWindow` is false
+/// (docs/decisions/0143-reveal-in-current-window.md).
 @MainActor
 private struct RevealFixture {
     let folder: TemporaryFolder
+    let settings: Settings
     let windows: WorkspaceWindows
 
-    init() throws {
+    init(currentWindow: Bool = true) throws {
         folder = try TemporaryFolder("WorkspaceWindowsRevealTests")
         let root = folder.url.path
-        try FileManager.default.createDirectory(
-            atPath: root + "/docs", withIntermediateDirectories: false)
+        for subfolder in ["docs", "other"] {
+            try FileManager.default.createDirectory(
+                atPath: root + "/" + subfolder, withIntermediateDirectories: false)
+        }
         for name in ["a.txt", "b.txt", "c.txt", "docs/inside.txt"] {
             try Data(name.utf8).write(to: URL(fileURLWithPath: root + "/" + name))
         }
+        settings = untouchedSettings()
+        settings.revealsInCurrentWindow = currentWindow
         windows = WorkspaceWindows(
             service: ListingService(), mountTable: MountTable(),
-            systemActions: StubSystemActions(), settings: untouchedSettings(), folderSizes: nil,
+            systemActions: StubSystemActions(), settings: settings, folderSizes: nil,
             clipboard: MemoryClipboard(), store: nil)
         windows.showsWindows = false
     }
@@ -51,7 +58,12 @@ private struct RevealFixture {
     /// The names selected in `controller`'s focused pane, once its folder is listed in full and
     /// its selection settled, sorted.
     func selectedNames(in controller: BrowserWindowController) async -> [String] {
-        let pane = controller.workspace.selectedTab.focusedPane.commandPane
+        await selectedNames(in: controller.workspace.selectedTab.focusedPane)
+    }
+
+    /// The names selected in `pane`, as `selectedNames(in:)` reads a window's.
+    func selectedNames(in pane: Pane) async -> [String] {
+        let pane = pane.commandPane
         await settle {
             pane.state.isLoaded && pane.state.listing?.count ?? 0 > 0 && pane.selection.isSettled
                 && !pane.selectedEntries.isEmpty
@@ -59,9 +71,20 @@ private struct RevealFixture {
         return pane.selectedEntries.map(\.name).sorted()
     }
 
+    /// Opens a window at `relative` under the folder and waits for its listing.
+    @discardableResult
+    func open(_ relative: String) async -> BrowserWindowController {
+        let controller = windows.open(at: Location(path: root + "/" + relative))
+        let pane = controller.workspace.selectedTab.focusedPane
+        await settle { pane.state.isLoaded }
+        return controller
+    }
+
     func stop() {
         for controller in windows.controllers {
-            controller.workspace.selectedTab.focusedPane.monitor?.stop()
+            for tab in controller.workspace.tabs {
+                tab.focusedPane.monitor?.stop()
+            }
         }
     }
 }
@@ -69,7 +92,7 @@ private struct RevealFixture {
 /// Items in one folder share a window with all of them selected, a folder among them selected
 /// rather than opened; an item in another folder gets a window of its own, in front.
 @MainActor @Test func aRevealSelectsItsItemsInAWindowPerFolder() async throws {
-    let fixture = try RevealFixture()
+    let fixture = try RevealFixture(currentWindow: false)
     defer { fixture.stop() }
 
     fixture.windows.reveal([
@@ -120,4 +143,107 @@ private struct RevealFixture {
     let opened = try fixture.controller(at: fixture.root)
     #expect(key === opened)
     #expect(await fixture.selectedNames(in: opened) == ["b.txt"])
+}
+
+/// With the setting on, a reveal moves the focused pane of the most recently active window to
+/// the item's folder, as a step Back returns from, and opens no window.
+@MainActor @Test func aRevealMovesTheCurrentWindowsFocusedPane() async throws {
+    let fixture = try RevealFixture()
+    defer { fixture.stop() }
+    let older = await fixture.open("docs")
+    let current = await fixture.open("other")
+    let pane = current.workspace.selectedTab.focusedPane
+
+    let front = fixture.windows.reveal([fixture.url("b.txt")])
+
+    #expect(front === current)
+    #expect(fixture.windows.controllers.count == 2)
+    #expect(fixture.windows.list.workspaces.first === current.workspace)
+    #expect(pane.location == Location(path: fixture.root))
+    #expect(await fixture.selectedNames(in: current) == ["b.txt"])
+    #expect(
+        older.workspace.selectedTab.focusedPane.location == Location(path: fixture.root + "/docs"))
+    #expect(pane.canGoBack)
+    pane.goBack()
+    #expect(pane.location == Location(path: fixture.root + "/other"))
+}
+
+/// With the setting off, the same reveal opens a window at the folder and leaves the others.
+@MainActor @Test func withTheSettingOffARevealOpensAWindow() async throws {
+    let fixture = try RevealFixture(currentWindow: false)
+    defer { fixture.stop() }
+    await fixture.open("docs")
+    let current = await fixture.open("other")
+
+    let front = try #require(fixture.windows.reveal([fixture.url("b.txt")]))
+
+    #expect(fixture.windows.controllers.count == 3)
+    #expect(front !== current)
+    #expect(
+        current.workspace.selectedTab.focusedPane.location
+            == Location(path: fixture.root + "/other"))
+    #expect(await fixture.selectedNames(in: front) == ["b.txt"])
+}
+
+/// A minimized window isn't moved: with no other window, the reveal opens one.
+@MainActor @Test func aRevealSkipsAMinimizedWindow() async throws {
+    let fixture = try RevealFixture()
+    defer { fixture.stop() }
+    let minimized = await fixture.open("other")
+    fixture.windows.windowIsMinimized = { $0 === minimized.window }
+
+    let front = try #require(fixture.windows.reveal([fixture.url("b.txt")]))
+
+    #expect(fixture.windows.controllers.count == 2)
+    #expect(front !== minimized)
+    #expect(
+        minimized.workspace.selectedTab.focusedPane.location
+            == Location(path: fixture.root + "/other"))
+    #expect(await fixture.selectedNames(in: front) == ["b.txt"])
+}
+
+/// A reveal naming items in two folders shows the first in the current window's focused pane
+/// and the second in a new tab of that window, which is selected.
+@MainActor @Test func aTwoFolderRevealAddsATabToTheCurrentWindow() async throws {
+    let fixture = try RevealFixture()
+    defer { fixture.stop() }
+    let current = await fixture.open("other")
+
+    fixture.windows.reveal([fixture.url("a.txt"), fixture.url("docs/inside.txt")])
+
+    #expect(fixture.windows.controllers.count == 1)
+    let tabs = current.workspace.tabs
+    try #require(tabs.count == 2)
+    #expect(tabs[0].focusedPane.location == Location(path: fixture.root))
+    #expect(tabs[1].focusedPane.location == Location(path: fixture.root + "/docs"))
+    #expect(current.workspace.selectedTab === tabs[1])
+    #expect(await fixture.selectedNames(in: tabs[0].focusedPane) == ["a.txt"])
+    #expect(await fixture.selectedNames(in: tabs[1].focusedPane) == ["inside.txt"])
+}
+
+/// A reveal that comes during the restore waits for it, then moves the restored key window's
+/// focused pane.
+@MainActor @Test func aRevealDuringTheRestoreUsesTheRestoredKeyWindow() async throws {
+    let fixture = try RevealFixture()
+    defer { fixture.stop() }
+    let saving = try RevealFixture()
+    defer { saving.stop() }
+    let back = await saving.open("docs")
+    let key = await saving.open("other")
+    let states = [back, key].map { $0.workspace.state(frame: Rect($0.requiredWindow.frame)) }
+    let session = SessionState(workspaces: states.map(\.id), keyWindow: key.workspace.id)
+    fixture.windows.holdSavesUntilRestore()
+
+    fixture.windows.reveal([fixture.url("b.txt")])
+    let front = try #require(
+        await fixture.windows.restore(
+            WorkspaceStore.Contents(
+                session: session,
+                workspaces: Dictionary(uniqueKeysWithValues: states.map { ($0.id, $0) }),
+                snapshots: [:])))
+
+    #expect(fixture.windows.controllers.count == 2)
+    #expect(front.workspace.id == key.workspace.id)
+    #expect(front.workspace.selectedTab.focusedPane.location == Location(path: fixture.root))
+    #expect(await fixture.selectedNames(in: front) == ["b.txt"])
 }
