@@ -4,9 +4,10 @@ import Browser
 import os
 
 /// One pane: its list, with an explanation over it with a way to grant access when the system
-/// refused to list the folder, or a line saying why another folder couldn't be listed, a path bar
-/// under it ending in the pane's spinner and slow or offline note, and a filter field over it
-/// after Cmd-F. Keys and double-clicks in the list run the app's commands on this pane, and a
+/// refused to list the folder, or a line saying why another folder couldn't be listed, a badge in
+/// its bottom-right corner with the pane's spinner and slow or offline note while it has one, and a
+/// filter field over it after Cmd-F. The window's status bar shows the focused pane's path
+/// (`showPath(in:)`). Keys and double-clicks in the list run the app's commands on this pane, and a
 /// folder monitor keeps the rows in step with the folder. In column view the columns take the
 /// list's place, each column with its own monitor, and keys run the commands on the focused
 /// column's pane (0041-column-model.md).
@@ -18,22 +19,23 @@ public final class PaneViewController: NSViewController {
     public let pane: Pane
     let listingViewController: ListingViewController
     let columnViewController: ColumnViewController
-    /// The spinner and note at the end of the path bar. In column view they show the focused
-    /// column's state, as the path bar shows its folder.
+    /// The spinner and note in the status badge. In column view they show the focused column's
+    /// state, as the path shows its folder.
     let status: PaneStatusView
     let messageLabel = NSTextField(wrappingLabelWithString: "")
     let accessDeniedView: AccessDeniedView
-    let pathBar = PathBarView()
-    /// The translucent row the path bar and the status sit in, flush along the pane's bottom
-    /// over the end of the list or the columns, which show through it blurred. One per pane,
-    /// made once; a new location changes only the segments in it
-    /// (docs/decisions/0133-flat-translucent-bars.md).
-    let pathBarGlass: NSVisualEffectView
-    /// The view in `pathBarGlass` that holds the path bar and the status.
-    let pathBarContent: PathBarGlassContent
-    /// How much of the pane's bottom the path bar's row covers. A list or a column keeps its
-    /// last row and its scrollers above it.
-    static let pathBarCover = PathBarView.height
+    /// The translucent badge in the pane's bottom-right corner that holds the status, over the
+    /// end of the list or the columns, shown only while the status shows something. One per
+    /// pane, made once (docs/decisions/0144-path-in-the-status-bar.md).
+    let statusBadge: NSVisualEffectView
+    /// The view in `statusBadge` that holds the status and hands drags on to the list under it.
+    let statusBadgeContent: StatusBadgeContent
+    /// The badge's height, and how far it sits in from the pane's edges.
+    static let statusBadgeHeight: CGFloat = 24
+    static let statusBadgeInset: CGFloat = 6
+    /// The pane's place and the root volume's name as the window's path bar shows them: moved
+    /// on once the place has something on screen (`showPath`); nil until the first update lands.
+    private(set) var path: (ancestors: [Location], rootVolumeName: String)?
     let filterBar = FilterBarView()
     /// The filter bar's height: `FilterBarView.height` while it shows, else 0.
     private var filterBarHeight: NSLayoutConstraint?
@@ -41,8 +43,7 @@ public final class PaneViewController: NSViewController {
     /// strip, while the filter bar is hidden, and under the filter bar while it shows.
     private var listToTop: NSLayoutConstraint?
     private var listUnderFilter: NSLayoutConstraint?
-    /// Centers the access and error messages in the room between the bars over the list and
-    /// the path bar's row.
+    /// Centers the access and error messages in the room below the bars over the list.
     private var messageCenters: [NSLayoutConstraint] = []
     /// How much of the list's top the window's bars cover, as last given to the list and the
     /// columns (docs/decisions/0133-flat-translucent-bars.md).
@@ -242,7 +243,7 @@ public final class PaneViewController: NSViewController {
         self.pane = pane
         self.monitorsFolders = monitorsFolders
         self.status = status
-        (pathBarGlass, pathBarContent) = Self.makePathBarGlass()
+        (statusBadge, statusBadgeContent) = Self.makeStatusBadge()
         accessDeniedView = AccessDeniedView(systemActions: pane.systemActions)
         listingViewController = ListingViewController(
             pane: pane, iconCache: iconCache, formatter: formatter, tableView: tableView)
@@ -261,15 +262,7 @@ public final class PaneViewController: NSViewController {
             self?.startMonitor(for: column) { [weak self] in self != nil }
         }
         pane.onChange = { [weak self] in self?.paneDidChange() }
-        // The pane, not a column's: it navigates, and in column mode it's in the focused
-        // column's folder and makes a column the bar names the focused and last one. The click
-        // takes the keys, as a click in the pane's rows does.
-        pathBar.onSelect = { [weak self] location, child in
-            guard let self else { return }
-            pane.showFolderAbove(location, comingFrom: child)
-            view.window?.makeFirstResponder(keyView)
-        }
-        pathBar.onOpenInNewTab = { [weak self] folder in self?.openInNewTab(folder) }
+        status.onReportChange = { [weak self] in self?.showStatusBadge() }
         filterBar.isHidden = true
         filterBar.onChange = { [weak pane] text in pane?.commandPane.setFilter(text) }
         // ↑ and ↓ are the field's own keys, as Tab is: they move the row whatever chords the
@@ -308,17 +301,15 @@ public final class PaneViewController: NSViewController {
         let columns = columnViewController.view
         // Constraints rather than autoresizing: the container starts at zero size, where a list
         // frame 24 points shorter than it can't be set, and autoresizing would keep the error.
-        for view in [filterBar, list, columns, pathBarGlass] {
+        for view in [filterBar, list, columns, statusBadge] {
             view.translatesAutoresizingMaskIntoConstraints = false
             container.addSubview(view)
         }
-        for view in [pathBar, status] {
-            view.translatesAutoresizingMaskIntoConstraints = false
-            pathBarContent.addSubview(view)
-        }
-        // A drag over the glass goes on to the list or the column under it.
-        pathBarContent.takeDrags(like: listingViewController.tableView)
-        pathBarContent.listClip = { [weak self] location in
+        status.translatesAutoresizingMaskIntoConstraints = false
+        statusBadgeContent.addSubview(status)
+        // A drag over the badge goes on to the list or the column under it.
+        statusBadgeContent.takeDrags(like: listingViewController.tableView)
+        statusBadgeContent.listClip = { [weak self] location in
             guard let self else { return nil }
             if pane.viewMode == .list {
                 return (listingViewController.view as? NSScrollView)?.contentView
@@ -341,8 +332,7 @@ public final class PaneViewController: NSViewController {
         self.listToTop = listToTop
         listUnderFilter = list.topAnchor.constraint(equalTo: filterBar.bottomAnchor)
         messageCenters = [messageLabel, accessDeniedView].map {
-            $0.centerYAnchor.constraint(
-                equalTo: list.centerYAnchor, constant: -Self.pathBarCover / 2)
+            $0.centerYAnchor.constraint(equalTo: list.centerYAnchor)
         }
         NSLayoutConstraint.activate(
             [
@@ -354,28 +344,26 @@ public final class PaneViewController: NSViewController {
                 listToTop,
                 list.leadingAnchor.constraint(equalTo: container.leadingAnchor),
                 list.trailingAnchor.constraint(equalTo: container.trailingAnchor),
-                // Under the path bar to the pane's bottom: the rows scroll under it, and the list
-                // keeps its last row above it (`ListingViewController.keepMargins`).
                 list.bottomAnchor.constraint(equalTo: container.bottomAnchor),
                 columns.topAnchor.constraint(equalTo: list.topAnchor),
                 columns.leadingAnchor.constraint(equalTo: list.leadingAnchor),
                 columns.trailingAnchor.constraint(equalTo: list.trailingAnchor),
                 columns.bottomAnchor.constraint(equalTo: list.bottomAnchor),
-                pathBarGlass.leadingAnchor.constraint(equalTo: container.leadingAnchor),
-                pathBarGlass.trailingAnchor.constraint(equalTo: container.trailingAnchor),
-                pathBarGlass.bottomAnchor.constraint(equalTo: container.bottomAnchor),
-                pathBarGlass.heightAnchor.constraint(equalToConstant: PathBarView.height),
-                pathBar.leadingAnchor.constraint(equalTo: pathBarContent.leadingAnchor),
-                pathBar.trailingAnchor.constraint(equalTo: status.leadingAnchor),
-                pathBar.topAnchor.constraint(equalTo: pathBarContent.topAnchor),
-                pathBar.bottomAnchor.constraint(equalTo: pathBarContent.bottomAnchor),
-                status.trailingAnchor.constraint(equalTo: pathBarContent.trailingAnchor),
-                status.topAnchor.constraint(equalTo: pathBar.topAnchor),
-                status.bottomAnchor.constraint(equalTo: pathBar.bottomAnchor),
-                // A long note truncates before it takes more than this of the bar.
-                status.widthAnchor.constraint(
-                    lessThanOrEqualTo: pathBarContent.widthAnchor, multiplier: 0.6),
-                // In the middle of the list between the bars over it and the path bar's row.
+                statusBadge.trailingAnchor.constraint(
+                    equalTo: container.trailingAnchor, constant: -Self.statusBadgeInset),
+                statusBadge.bottomAnchor.constraint(
+                    equalTo: container.bottomAnchor, constant: -Self.statusBadgeInset),
+                statusBadge.heightAnchor.constraint(equalToConstant: Self.statusBadgeHeight),
+                // A long note truncates before the badge takes more than this of the pane.
+                statusBadge.widthAnchor.constraint(
+                    lessThanOrEqualTo: container.widthAnchor, multiplier: 0.6),
+                // The note starts as far in from the badge's edge as the spinner ends.
+                status.leadingAnchor.constraint(
+                    equalTo: statusBadgeContent.leadingAnchor, constant: 8),
+                status.trailingAnchor.constraint(equalTo: statusBadgeContent.trailingAnchor),
+                status.topAnchor.constraint(equalTo: statusBadgeContent.topAnchor),
+                status.bottomAnchor.constraint(equalTo: statusBadgeContent.bottomAnchor),
+                // In the middle of the list below the bars over it.
                 messageLabel.centerXAnchor.constraint(equalTo: list.centerXAnchor),
                 messageLabel.widthAnchor.constraint(
                     lessThanOrEqualTo: container.widthAnchor, constant: -40),
@@ -403,21 +391,25 @@ public final class PaneViewController: NSViewController {
         listingViewController.topCover = cover
         columnViewController.topCover = cover
         for center in messageCenters {
-            center.constant = (cover - Self.pathBarCover) / 2
+            center.constant = cover / 2
         }
     }
 
-    /// The path bar's row and the content view filling it: a flat, square material that blurs
-    /// the rows scrolling under it, as Finder's bottom bars do, rather than a floating glass
-    /// capsule (docs/decisions/0133-flat-translucent-bars.md).
-    private static func makePathBarGlass() -> (
-        glass: NSVisualEffectView, content: PathBarGlassContent
+    /// The status badge and the content view filling it: the material of 0133's path bar row,
+    /// which blurs the rows under it, with rounded corners. Hidden until the status shows
+    /// something (docs/decisions/0144-path-in-the-status-bar.md).
+    private static func makeStatusBadge() -> (
+        badge: NSVisualEffectView, content: StatusBadgeContent
     ) {
-        let content = PathBarGlassContent()
+        let content = StatusBadgeContent()
         let blur = NSVisualEffectView()
         blur.material = .headerView
         blur.blendingMode = .withinWindow
         blur.state = .followsWindowActiveState
+        blur.wantsLayer = true
+        blur.layer?.cornerRadius = 6
+        blur.layer?.masksToBounds = true
+        blur.isHidden = true
         content.translatesAutoresizingMaskIntoConstraints = false
         blur.addSubview(content)
         NSLayoutConstraint.activate([
@@ -470,7 +462,7 @@ public final class PaneViewController: NSViewController {
     /// Runs Open in New Tab on `folder`, the one route for both clicks that open a tab. A path bar
     /// button takes no keys, so its pane may not be the focused one; it takes the focus first, as
     /// the context needs, and the new tab is made from it.
-    private func openInNewTab(_ folder: Location) {
+    func openInNewTab(_ folder: Location) {
         if let tab = windowLink?.workspace.selectedTab,
             let id = tab.panes.first(where: { $0.value === pane })?.key, id != tab.layout.focused
         {
@@ -738,7 +730,7 @@ public final class PaneViewController: NSViewController {
     }
 
     /// The spinner and note for the pane's state, or in column mode the focused column's: the
-    /// path bar they sit in names that column's folder.
+    /// path names that column's folder.
     private func showStatus() {
         let shown = pane.commandPane
         status.show(
@@ -746,19 +738,43 @@ public final class PaneViewController: NSViewController {
             connecting: shown.connectingShare.flatMap { $0.isShown ? $0.name : nil })
     }
 
-    /// Moves the path bar to the pane's location once something of it is on screen: its first
-    /// rows, or why it couldn't be listed. While the folder loads the bar keeps showing the
-    /// folder the pane left, so it never names a folder whose rows haven't arrived. In column
-    /// mode, the focused column's folder, once that column has something on screen. A pane whose
-    /// volume unmounted before any listing update arrived has no root volume name to show, so
-    /// the bar waits for the next update that brings one.
+    /// Shows the status badge while the status has something to say.
+    private func showStatusBadge() {
+        let hides = !status.isReporting
+        if statusBadge.isHidden != hides { statusBadge.isHidden = hides }
+    }
+
+    /// Moves `path` to the pane's location once something of it is on screen: its first rows,
+    /// or why it couldn't be listed. While the folder loads the path stays at the folder the
+    /// pane left, so it never names a folder whose rows haven't arrived. In column mode, the
+    /// focused column's folder, once that column has something on screen. A pane whose volume
+    /// unmounted before any listing update arrived has no root volume name to show, so the path
+    /// waits for the next update that brings one. The window's bar shows it in the same pass,
+    /// from `onStatusChange`.
     private func showPath() {
         let shown = pane.commandPane
         if case .loading = shown.state { return }
         guard let rootVolumeName = shown.rootVolumeName else { return }
         // The pane follows the focused column's folder, and its ancestors start at a share's
         // server.
-        pathBar.show(pane.ancestors, rootVolumeName: rootVolumeName)
+        path = (pane.ancestors, rootVolumeName)
+    }
+
+    /// Shows the pane's path in `bar`, the window's, and has its clicks act on this pane. Until
+    /// the pane's first update lands the bar keeps the path it showed and the clicks it had, as
+    /// the status line keeps its line, so a click always acts on the pane whose path shows.
+    func showPath(in bar: PathBarView) {
+        guard let path else { return }
+        // The pane, not a column's: it navigates, and in column mode it's in the focused
+        // column's folder and makes a column the bar names the focused and last one. The click
+        // takes the keys, as a click in the pane's rows does.
+        bar.onSelect = { [weak self] location, child in
+            guard let self else { return }
+            pane.showFolderAbove(location, comingFrom: child)
+            view.window?.makeFirstResponder(keyView)
+        }
+        bar.onOpenInNewTab = { [weak self] folder in self?.openInNewTab(folder) }
+        bar.show(path.ancestors, rootVolumeName: path.rootVolumeName)
     }
 
     // MARK: Folder monitor

@@ -405,14 +405,13 @@ func aTrashedRowHandsItsSelectionOnInThePassThatDropsIt(
     #expect(table.visibleRect.contains(table.rect(ofRow: 40)))
 }
 
-/// The part of the table's visible rect the rows show in, below the column header and above the
-/// path bar's glass.
+/// The part of the table's visible rect the rows show in, below the column header.
 @MainActor
 func rowArea(of table: NSTableView) -> NSRect {
     var area = table.visibleRect
     let header = table.headerView?.frame.height ?? 0
     area.origin.y += header
-    area.size.height -= header + PaneViewController.pathBarCover
+    area.size.height -= header
     return area
 }
 
@@ -434,7 +433,7 @@ private func rowEdges(of controller: ListingViewController) throws -> (
     let header = try #require(controller.tableView.headerView)
     return (
         scrollView.convert(header.bounds, from: header).maxY + Margin.standard,
-        scrollView.contentView.frame.maxY - Margin.standard - PaneViewController.pathBarCover
+        scrollView.contentView.frame.maxY - Margin.standard
     )
 }
 
@@ -493,8 +492,7 @@ private func rowEdges(of controller: ListingViewController) throws -> (
     controller.pane.jump(to: "e1999")
     #expect(
         abs(
-            table.visibleRect.maxY - Margin.standard - PaneViewController.pathBarCover
-                - table.bounds.maxY) <= 1)
+            table.visibleRect.maxY - Margin.standard - table.bounds.maxY) <= 1)
 }
 
 /// A jump to the row the cursor is on, already in view, still centers it.

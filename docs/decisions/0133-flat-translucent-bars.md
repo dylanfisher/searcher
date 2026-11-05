@@ -2,7 +2,8 @@
 
 - **Date:** 2026-10-28
 - **Status:** accepted; amended by [0136](0136-sidebar-glass-to-the-top.md) (the toolbar is
-  `.unified` again: the compact one keeps the sidebar out of its band)
+  `.unified` again: the compact one keeps the sidebar out of its band), and by
+  [0144](0144-path-in-the-status-bar.md) (the path bar's row is gone; no `pathBarCover`)
 - **Amends:** [0128](0128-finder-window-chrome.md) (the toolbar's style, and content hanging
   below the bar), [0132](0132-glass-path-bar.md) (the floating capsule)
 

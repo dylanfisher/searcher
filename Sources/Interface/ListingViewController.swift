@@ -242,11 +242,9 @@ public final class ListingViewController: NSViewController, NSTableViewDataSourc
     /// only the header's height. A press or drop in a margin reaches the table through
     /// `ListingClipView` (docs/decisions/0029-row-movement.md).
     ///
-    /// The list and each column run under the pane's path bar row, so the bottom margin and the
-    /// scrollers start `PaneViewController.pathBarCover` above the bottom edge, and the rows
-    /// scroll under the row. They run under the window's toolbar and tab strip too, by
-    /// `topCover`: the scroll view's own top inset moves the header and the scroller below the
-    /// bars, and the rows start below the header (docs/decisions/0133-flat-translucent-bars.md).
+    /// The list and each column run under the window's toolbar and tab strip, by `topCover`: the
+    /// scroll view's own top inset moves the header and the scroller below the bars, and the rows
+    /// start below the header (docs/decisions/0133-flat-translucent-bars.md).
     private func keepMargins(in scrollView: NSScrollView) {
         let clip = scrollView.contentView
         clip.automaticallyAdjustsContentInsets = false
@@ -258,14 +256,12 @@ public final class ListingViewController: NSViewController, NSTableViewDataSourc
         clip.registerForDraggedTypes(tableView.registeredDraggedTypes)
     }
 
-    /// Sets the scroll view's and its clip view's insets for `topCover` and the path bar.
+    /// Sets the scroll view's and its clip view's insets for `topCover`.
     private func setInsets(of scrollView: NSScrollView) {
         let header = tableView.headerView?.frame.height ?? 0
         scrollView.contentInsets.top = topCover
         scrollView.contentView.contentInsets = NSEdgeInsets(
-            top: topCover + header + Margin.standard, left: 0,
-            bottom: Margin.standard + PaneViewController.pathBarCover, right: 0)
-        scrollView.scrollerInsets.bottom = PaneViewController.pathBarCover
+            top: topCover + header + Margin.standard, left: 0, bottom: Margin.standard, right: 0)
     }
 
     /// Shows the pane's sort, rows and selection. Reloads the rows, in one reload, only when the
@@ -360,19 +356,16 @@ public final class ListingViewController: NSViewController, NSTableViewDataSourc
         let clip = scrollView.contentView
         let header = headerOverlap(in: scrollView)
         var bounds = clip.bounds
-        // The rows shown clear of the bars over the list, the header and the path bar's row
-        // under the list.
-        let shown =
-            scrollView.documentVisibleRect.height - topCover - header
-            - PaneViewController.pathBarCover
+        // The rows shown clear of the bars over the list and the header.
+        let shown = scrollView.documentVisibleRect.height - topCover - header
         bounds.origin.y = tableView.rect(ofRow: row).midY - topCover - header - shown / 2
         clip.scroll(to: clip.constrainBoundsRect(bounds).origin)
         scrollView.reflectScrolledClipView(clip)
     }
 
-    /// Scrolls the list up a row when a drag is held within a row's height below the window's
-    /// bars over its top and the header, as a drag held over the path bar's row scrolls it down
-    /// (`PathBarGlassContent`). AppKit's own autoscroll wants the drag past the clip's top edge,
+    /// Scrolls the list up a row when a drag is held within a row's height below the window's bars
+    /// over its top and the header, as a drag held over the pane's status badge scrolls it down
+    /// (`StatusBadgeContent`). AppKit's own autoscroll wants the drag past the clip's top edge,
     /// which lies under the toolbar, where no list takes the drag
     /// (docs/decisions/0133-flat-translucent-bars.md).
     private func scrollUpUnderTheBars(at location: NSPoint) {

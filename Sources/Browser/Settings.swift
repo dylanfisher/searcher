@@ -36,6 +36,7 @@ public final class Settings {
         case showsToolbar
         case showsStatusBar
         case dialogPalette
+        case revealsInCurrentWindow
         case configFile
     }
 
@@ -129,6 +130,9 @@ public final class Settings {
         Preference(
             .dialogPalette, "dialog-palette", .bool, default: .bool(false),
             "Open Quickly's shortcut jumps other apps' Open and Save dialogs to your folders."),
+        Preference(
+            .revealsInCurrentWindow, "reveal-in-current-window", .bool, default: .bool(true),
+            "Show files from other apps in the current window's focused pane, not a new window."),
     ]
 
     /// `preferences` by key.
@@ -313,6 +317,15 @@ public final class Settings {
     public var dialogPalette: Bool {
         get { bool(.dialogPalette) }
         set { set(.bool(newValue), for: .dialogPalette) }
+    }
+
+    /// Whether another app's Show in Finder, Open With or Dock drop that reaches Searcher shows
+    /// its items in the focused pane of the most recently active window, rather than in a new
+    /// window unless one already shows their folder
+    /// (docs/decisions/0143-reveal-in-current-window.md). On by default.
+    public var revealsInCurrentWindow: Bool {
+        get { bool(.revealsInCurrentWindow) }
+        set { set(.bool(newValue), for: .revealsInCurrentWindow) }
     }
 
     /// The user's changes to the commands' chords, by command; empty by default. Each override

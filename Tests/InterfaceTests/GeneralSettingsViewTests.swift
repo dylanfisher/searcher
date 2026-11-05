@@ -1,4 +1,5 @@
 import AppKit
+import Browser
 import BrowserTestSupport
 import ServiceManagement
 import Testing
@@ -82,9 +83,9 @@ final class StubFileViewerSetting: FileViewerSetting {
 @MainActor
 private func general(
     _ loginItem: StubLoginItem = StubLoginItem(),
-    fileViewer: StubFileViewerSetting = StubFileViewerSetting()
+    fileViewer: StubFileViewerSetting = StubFileViewerSetting(),
+    settings: Browser.Settings = untouchedSettings()
 ) -> (GeneralSettings, () -> [String]) {
-    let settings = untouchedSettings()
     let model = GeneralSettings(
         loginItem: loginItem, fileViewer: fileViewer,
         dialogPalette: idleDialogPalette(settings), settings: settings,
@@ -334,4 +335,30 @@ private func general(
     #expect(merged.count == 2)
     #expect(merged["Other"] as? Int == 1)
     #expect(merged["NSFileViewer"] as? String == "com.apple.finder")
+}
+
+/// The current-window checkbox shows `Settings.revealsInCurrentWindow`, on by default, writes
+/// it, and follows a change made elsewhere, as in the config file
+/// (docs/decisions/0143-reveal-in-current-window.md).
+@MainActor @Test func theCurrentWindowCheckboxShowsAndWritesTheSetting() {
+    let settings = untouchedSettings()
+    let (model, _) = general(settings: settings)
+    #expect(model.revealsInCurrentWindow)
+
+    model.setRevealsInCurrentWindow(false)
+    #expect(!settings.revealsInCurrentWindow)
+    #expect(!model.revealsInCurrentWindow)
+
+    settings.revealsInCurrentWindow = true
+    #expect(model.revealsInCurrentWindow)
+}
+
+/// The checkbox works whatever the file viewer is, since Open With and Dock drops reach
+/// Searcher the same way.
+@MainActor @Test func theCurrentWindowCheckboxWorksWithoutTheFileViewer() {
+    let (model, _) = general(fileViewer: StubFileViewerSetting(nil, searcherID: nil))
+    #expect(!model.canChangeFileViewer)
+
+    model.setRevealsInCurrentWindow(false)
+    #expect(!model.revealsInCurrentWindow)
 }

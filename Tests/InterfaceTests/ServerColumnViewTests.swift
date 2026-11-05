@@ -60,14 +60,14 @@ private func listed(_ controller: PaneViewController) -> Bool {
         at: Location(path: "/Volumes/music/a"), viewMode: .list, table: table)
     await settle { listed(controller) }
 
-    #expect(controller.pathBar.segments.map(\.title) == ["HAL9000", "music", "a"])
-    #expect(controller.pathBar.segments[0].accessibilityTitle() == "HAL9000")
+    #expect(pathBar(of: controller).segments.map(\.title) == ["HAL9000", "music", "a"])
+    #expect(pathBar(of: controller).segments[0].accessibilityTitle() == "HAL9000")
 
-    controller.pathBar.segments[0].performClick(nil)
+    pathBar(of: controller).segments[0].performClick(nil)
 
     #expect(controller.pane.location == .server(testServer))
     await settle { listed(controller) }
-    #expect(controller.pathBar.segments.map(\.title) == ["HAL9000"])
+    #expect(pathBar(of: controller).segments.map(\.title) == ["HAL9000"])
     #expect(controller.pane.selection.cursor == ExactName("music"))
 }
 
@@ -80,7 +80,7 @@ private func listed(_ controller: PaneViewController) -> Bool {
         at: Location(path: "/Volumes/main"), viewMode: .list, table: table)
     await settle { listed(controller) }
 
-    #expect(controller.pathBar.segments.map(\.title).dropFirst() == ["Volumes", "main"])
+    #expect(pathBar(of: controller).segments.map(\.title).dropFirst() == ["Volumes", "main"])
 }
 
 /// The first column selects across its whole width, as Finder's does: the server's once the
@@ -101,7 +101,7 @@ private func listed(_ controller: PaneViewController) -> Bool {
         columns.columnControllers.map(\.tableView.selectionShape) == [
             .fullWidth, .roundedBand, .roundedBand,
         ])
-    #expect(controller.pathBar.segments.map(\.title) == ["HAL9000", "music", "a"])
+    #expect(pathBar(of: controller).segments.map(\.title) == ["HAL9000", "music", "a"])
 }
 
 /// The server's column has no folder to watch, so it starts no monitor; it lists again on the

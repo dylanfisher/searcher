@@ -1,7 +1,8 @@
 # 0052. Pane status: one delayed spinner and the slow or offline note at the end of the path bar
 
 - **Date:** 2026-10-22
-- **Status:** accepted
+- **Status:** accepted; amended by [0144](0144-path-in-the-status-bar.md) (the status sits in a
+  badge in the pane's bottom-right corner, shown only while it has something to say)
 
 ## Context
 

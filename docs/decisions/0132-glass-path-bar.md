@@ -1,8 +1,10 @@
 # 0132. The path bar floats in a glass capsule over the bottom of each pane
 
 - **Date:** 2026-10-28
-- **Status:** accepted; amended by [0133](0133-flat-translucent-bars.md) (the bar is back in
-  a flat translucent row along the pane's bottom; no capsule, no gap)
+- **Status:** accepted; amended by [0133](0133-flat-translucent-bars.md) (the bar is back in a flat
+  translucent row along the pane's bottom; no capsule, no gap), and by
+  [0144](0144-path-in-the-status-bar.md) (no row: the path is in the status bar, the status in a
+  badge the drags pass through)
 - **Amends:** [0026](0026-path-bar.md) (the bar's own row along the pane's bottom),
   [0052](0052-pane-status.md) (the status's 60% is of the capsule, not the pane)
 

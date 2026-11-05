@@ -252,14 +252,14 @@ private final class Fixture {
         ])
 }
 
-/// A drop released on the path bar's glass over a folder row goes through the glass to the
-/// list's table, which moves the files into that folder. The glass scrolls the list a row at
+/// A drop released on the pane's status badge over a folder row goes through the badge to the
+/// list's table, which moves the files into that folder. The badge scrolls the list a row at
 /// each enter and update, so the list starts two rows short of where `sub` lies under it
-/// (docs/decisions/0132-glass-path-bar.md).
-@MainActor @Test func aDropOnTheGlassOverAFolderRowMovesIntoThatFolder() async throws {
+/// (docs/decisions/0132-glass-path-bar.md, docs/decisions/0144-path-in-the-status-bar.md).
+@MainActor @Test func aDropOnTheStatusBadgeOverAFolderRowMovesIntoThatFolder() async throws {
     let fixture = try await Fixture()
     defer { fixture.stop() }
-    // Enough rows before `sub` to scroll it down to the glass, and after it to scroll it under.
+    // Enough rows before `sub` to scroll it down to the badge, and after it to scroll it under.
     for name in (0..<60).map({ String(format: "b%03d", $0) })
         + (0..<20).map({ String(format: "t%03d", $0) })
     {
@@ -270,8 +270,8 @@ private final class Fixture {
     await settle { fixture.pane.state.isLoaded && table.numberOfRows == 82 }
     let controller = fixture.controller
     controller.view.layoutSubtreeIfNeeded()
-    let content = controller.pathBarContent
-    let point = content.convert(NSPoint(x: 60, y: content.bounds.midY), to: nil)
+    let content = controller.statusBadgeContent
+    let point = content.convert(NSPoint(x: content.bounds.midX, y: content.bounds.midY), to: nil)
     let clip = try #require(table.enclosingScrollView?.contentView)
     let row = try fixture.row("sub")
     let pointBelowTop = table.convert(point, from: nil).y - clip.bounds.origin.y

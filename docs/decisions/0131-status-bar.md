@@ -1,7 +1,8 @@
 # 0131. The status bar: Finder's item count and free space along the window's bottom, on Cmd-/
 
 - **Date:** 2026-10-28
-- **Status:** accepted
+- **Status:** accepted; amended by [0144](0144-path-in-the-status-bar.md) (the focused pane's path
+  on the bar's left, the line right-aligned)
 
 ## Context
 
