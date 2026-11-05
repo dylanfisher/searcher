@@ -626,7 +626,7 @@ private final class Fixture {
         let image = try #require(image)
         #expect(image.isTemplate, "\(symbol)")
         let description = String(describing: image)
-        #expect(description.hasSuffix("symbol = \(symbol)>"), "\(description)")
+        #expect(description.hasSuffix("symbol = \(try systemName(of: symbol))>"), "\(description)")
     }
 }
 
@@ -690,6 +690,15 @@ private final class Fixture {
 /// Draws `outline` and gives the color of each of `rows`' icons, in sRGB: the pixel in the icon
 /// that differs most from the one at its corner, which is the row's background. An outline
 /// symbol's center is often background, so the stroke's color is found by its contrast.
+/// The name an image made from the symbol `name` reports, which is a newer name when the system has
+/// renamed the symbol: macOS 27.2 reports `doc` as `document`.
+private func systemName(of name: String) throws -> String {
+    let image = try #require(NSImage(systemSymbolName: name, accessibilityDescription: nil))
+    let description = String(describing: image)
+    let range = try #require(description.range(of: "symbol = "))
+    return String(description[range.upperBound...].dropLast())
+}
+
 @MainActor
 private func glyphColors(in outline: NSOutlineView, rows: [Int]) throws -> [NSColor] {
     let bitmap = try #require(outline.bitmapImageRepForCachingDisplay(in: outline.bounds))
@@ -808,7 +817,7 @@ private func hasHue(_ color: NSColor, of accent: NSColor) -> Bool {
     #expect(eject.glyphTint == .secondaryLabelColor)
 }
 
-@MainActor @Test func aGlyphTheBundleLacksShowsItsSymbolAndIsReported() async {
+@MainActor @Test func aGlyphTheBundleLacksShowsItsSymbolAndIsReported() async throws {
     let icons = SidebarIcons { _ in [:] }
     var faults: [String] = []
     icons.logFault = { faults.append($0) }
@@ -818,7 +827,9 @@ private func hasHue(_ color: NSColor, of accent: NSColor) -> Bool {
     #expect(faults == ["the CoreTypes bundle has no readable SidebarApplicationsFolder.icns"])
     for glyph in SidebarIcons.Glyph.allCases {
         let description = String(describing: icons.image(glyph))
-        #expect(description.hasSuffix("symbol = \(glyph.symbol)>"), "\(description)")
+        #expect(
+            description.hasSuffix("symbol = \(try systemName(of: glyph.symbol))>"), "\(description)"
+        )
     }
 }
 

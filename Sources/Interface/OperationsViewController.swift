@@ -346,5 +346,6 @@ final class OperationsViewController: NSViewController {
 
 /// Lays its rows out from the top, as a list reads.
 private final class FlippedView: NSView {
-    override var isFlipped: Bool { true }
+    /// `nonisolated` because AppKit reads it off the main thread while starting a drag.
+    nonisolated override var isFlipped: Bool { true }
 }

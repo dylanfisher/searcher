@@ -520,5 +520,6 @@ final class InformationRow: NSView {
 
 /// The scrolled fields' document view, flipped so the fields start at the top.
 private final class FlippedView: NSView {
-    override var isFlipped: Bool { true }
+    /// `nonisolated` because AppKit reads it off the main thread while starting a drag.
+    nonisolated override var isFlipped: Bool { true }
 }

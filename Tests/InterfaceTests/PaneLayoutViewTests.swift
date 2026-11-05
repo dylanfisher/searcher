@@ -247,3 +247,11 @@ private final class CursorRecordingLayoutView: PaneLayoutView {
         cursorRects.append((rect, cursor))
     }
 }
+
+/// AppKit converts drag item frames on a background queue, which walks the ancestors' `isFlipped`;
+/// a main-actor override trapped there.
+@MainActor @Test func isFlippedCanBeReadOffTheMainThread() async throws {
+    nonisolated(unsafe) let view = try TwoPanes().view
+    let flipped = await Task.detached { view.isFlipped }.value
+    #expect(flipped)
+}
