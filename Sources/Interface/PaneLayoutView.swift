@@ -72,8 +72,9 @@ public class PaneLayoutView: NSView {
         return view
     }
 
-    /// Layout coordinates grow downward.
-    public override var isFlipped: Bool { true }
+    /// Layout coordinates grow downward. `nonisolated` because AppKit reads it off the main
+    /// thread while starting a drag.
+    public nonisolated override var isFlipped: Bool { true }
 
     // MARK: Layout
 

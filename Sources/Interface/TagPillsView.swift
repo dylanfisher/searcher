@@ -22,7 +22,8 @@ final class TagPillsView: NSView {
         }
     }
 
-    override var isFlipped: Bool { true }
+    /// `nonisolated` because AppKit reads it off the main thread while starting a drag.
+    nonisolated override var isFlipped: Bool { true }
 
     /// The tags' names, in order.
     var names: [String] { pills.map(\.label.stringValue) }
