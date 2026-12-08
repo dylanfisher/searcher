@@ -737,6 +737,63 @@ private func selectedNames(_ pane: Pane) -> Set<String> {
         try await image.detach(force: true)
     }
 
+    /// Rows from before a rename and its rename back list the folder's name, but keep its
+    /// pending names: rows read between the two, which list the other name, still show it.
+    /// The pane isn't watching, so it lists only when told: the tree maps the rows from before
+    /// once both renames end, then rows listing the other name, then rows listing its name.
+    @Test func rowsFromBeforeARenameBackKeepItsOldNames() async throws {
+        let image = try await DiskImage("ListTreeAcrossFoldersTests")
+        let disk = try await TreeDisk(
+            at: image.mountPoint, device: try #require(image.device),
+            expanding: ["docs", "docs/sub"])
+        let tree = try disk.tree
+        let root = tree.root
+        let isTaken = { !root.remapIsRunning && root.mappedVersion == disk.pane.stateVersion }
+        disk.pane.monitor?.stop()
+
+        #expect(await disk.queue.perform(.rename(disk.path("docs"), to: "box")).phase == .done)
+        #expect(await disk.queue.perform(.rename(disk.path("box"), to: "docs")).phase == .done)
+        await disk.history.catchUp(with: disk.queue)
+        await settle { isTaken() }
+        #expect(tree.branch(named: "docs", in: disk.pane)?.pendingNames == ["docs", "box"])
+        try FileManager.default.moveItem(atPath: disk.path("docs"), toPath: disk.path("box"))
+        disk.pane.reload()
+        await settle { disk.pane.state.listing?.row(named: "box") != nil && isTaken() }
+        try FileManager.default.moveItem(atPath: disk.path("box"), toPath: disk.path("docs"))
+        disk.pane.reload()
+
+        try await expectExpanded(disk, as: "docs")
+        disk.stop()
+        try await image.detach(force: true)
+    }
+
+    /// Rows that list a folder's new name before its rename ends keep its old name, and the
+    /// rename's end maps them again, so its old name goes then. The pane isn't watching, so
+    /// nothing else lists the folder again.
+    @Test func aRenameEndingAfterItsRowsClearsItsOldName() async throws {
+        let image = try await DiskImage("ListTreeAcrossFoldersTests")
+        let disk = try await TreeDisk(
+            at: image.mountPoint, device: try #require(image.device),
+            expanding: ["docs", "docs/sub"])
+        let tree = try disk.tree
+        let root = tree.root
+        disk.pane.monitor?.stop()
+
+        tree.willRename(disk.path("docs"), to: disk.path("box"))
+        try FileManager.default.moveItem(atPath: disk.path("docs"), toPath: disk.path("box"))
+        disk.pane.reload()
+        await settle {
+            disk.pane.state.listing?.row(named: "box") != nil && !root.remapIsRunning
+                && root.mappedVersion == disk.pane.stateVersion
+        }
+        #expect(tree.branch(named: "box", in: disk.pane)?.pendingNames == ["docs"])
+        tree.renameEnded(disk.path("docs"), to: disk.path("box"), made: true)
+
+        try await expectExpanded(disk, as: "box")
+        disk.stop()
+        try await image.detach(force: true)
+    }
+
     /// A renamed folder the rows miss, and that is on disk under none of its names, went: it is
     /// forgotten, so it shows collapsed under the name it was announced to take when it comes
     /// back under it.
