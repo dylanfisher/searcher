@@ -100,11 +100,20 @@ extension UIBench {
                 "the tree scenario expands \(UIBenchOptions.treeFolders) folders, given "
                     + "\(names.count)")
         }
+        guard let listing = pane.state.listing else {
+            throw Failure("\(options.w2) has no rows to expand")
+        }
+        // The runner's `Process` hands arguments over decomposed, so each name is matched to
+        // its row's as Swift compares strings, canonically, and the row's spelling is used.
+        var folders: [String: String] = [:]
+        for row in 0..<listing.count where listing[row].type == .directory {
+            folders[listing[row].name] = listing[row].name
+        }
         var samples: [Double] = []
-        for name in names {
-            guard let listing = pane.state.listing, let row = listing.row(named: name),
-                listing[row].type == .directory
-            else { throw Failure("\(options.w2) lists no folder \(name)") }
+        for given in names {
+            guard let name = folders[given] else {
+                throw Failure("\(options.w2) lists no folder \(given)")
+            }
             pane.jump(to: name)
             try await waitUntilSettled()
             try await waitUntilDrawn()
