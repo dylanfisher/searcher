@@ -1044,12 +1044,6 @@ public final class ListingViewController: NSViewController, NSTableViewDataSourc
         !pane.location.isFolder
     }
 
-    /// The share icon's read landed: rows on screen that show shares take it.
-    private func shareIconDidLoad() {
-        guard showsShares, listing != nil else { return }
-        refreshRows()
-    }
-
     /// Shows `item` in `cell`, a cell of `column`.
     private func configure(_ cell: NSTableCellView, column: SortColumn, item: ListingItem) {
         let entry = item.entry
@@ -1058,7 +1052,7 @@ public final class ListingViewController: NSViewController, NSTableViewDataSourc
         if column == .name {
             cell.imageView?.image =
                 showsShares
-                ? iconCache.shareIcon(for: self) { [weak self] in self?.shareIconDidLoad() }
+                ? iconCache.shareIcon
                 : keptThumbnail(item).map(NSImage.init(thumbnail:))
                     ?? iconCache.icon(for: item.listing.kind(atRow: item.row).type)
             if !showsNamesOnly {

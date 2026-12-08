@@ -4,6 +4,7 @@ import BrowserTestSupport
 import Foundation
 import TestSupport
 import Testing
+import UniformTypeIdentifiers
 import os
 
 @testable import Browser
@@ -14,8 +15,9 @@ import os
 // isn't connected (docs/decisions/0114-server-location.md).
 
 /// A pane at `testServer` whose mount table reads `mounts`, shown by a pane view controller,
-/// once the pane shows the server's listing or that it isn't connected. Its share icon is read
-/// by `readIcons`.
+/// once the pane shows the server's listing or that it isn't connected. Its icon cache gives
+/// `typeIcon` for every type but the share type, which gives `shareIcon`, and looks the share
+/// type up by `shareTypeIdentifier`.
 @MainActor
 private struct Fixture {
     let pane: Pane
@@ -25,16 +27,23 @@ private struct Fixture {
     init(
         mounts: [VolumeIdentity] = [mountedShare("main"), mountedShare("music")],
         monitorsFolders: Bool = false,
-        readIcons: @escaping @Sendable ([String]) async -> [String: Data] = { _ in [:] }
+        shareTypeIdentifier: String = TypeIconCache.shareTypeIdentifier,
+        logFault: @escaping (String) -> Void = { _ in }
     ) async {
         pane = Pane(
             location: .server(testServer),
             service: ListingService(lister: StubLister([:]), mounts: StubMounts(mounts).table()),
             systemActions: StubSystemActions(), settings: untouchedSettings(), isFocused: true)
+        let iconCache = TypeIconCache(
+            makeIcon: { type in
+                type.identifier == TypeIconCache.shareTypeIdentifier
+                    ? Self.shareIcon : Self.typeIcon
+            },
+            shareTypeIdentifier: shareTypeIdentifier)
+        iconCache.logFault = logFault
         controller = PaneViewController(
-            pane: pane,
-            iconCache: TypeIconCache(makeIcon: { _ in Self.typeIcon }, readIcons: readIcons),
-            formatter: .init(), tableView: ListingTableView(), monitorsFolders: monitorsFolders)
+            pane: pane, iconCache: iconCache, formatter: .init(), tableView: ListingTableView(),
+            monitorsFolders: monitorsFolders)
         controller.view.frame = testListFrame
         await settle {
             switch pane.state {
@@ -44,8 +53,10 @@ private struct Fixture {
         }
     }
 
-    /// The icon every type shows, the volume's stand-in for the share icon among them.
+    /// The icon every type but the share type shows, the volume's among them.
     static let typeIcon = NSImage(size: NSSize(width: 16, height: 16))
+    /// The share type's icon.
+    static let shareIcon = NSImage(size: NSSize(width: 16, height: 16))
 
     /// The cell of the column titled `title` in `row`.
     func cell(row: Int, column title: String) throws -> NSTableCellView {
@@ -67,30 +78,30 @@ private struct Fixture {
     }
 }
 
-@MainActor @Test func aShareRowShowsTheShareIconOnceReadAndTheVolumesUntilThen() async throws {
-    let read = DispatchSemaphore(value: 0)
-    let data = try redSquareData(side: 32)
-    let asked = OSAllocatedUnfairLock(initialState: [String]())
-    let fixture = await Fixture(readIcons: { names in
-        asked.withLock { $0 += names }
-        await withCheckedContinuation { continuation in
-            DispatchQueue.global().async {
-                read.wait()
-                continuation.resume()
-            }
-        }
-        return [TypeIconCache.shareIconName: data]
-    })
+@MainActor @Test func aShareRowShowsTheShareTypesIcon() async throws {
+    let fixture = await Fixture()
 
-    #expect(try fixture.cell(row: 0, column: "Name").imageView?.image === Fixture.typeIcon)
-    read.signal()
-    await settle {
-        (try? fixture.cell(row: 0, column: "Name").imageView?.image) !== Fixture.typeIcon
+    for row in 0..<2 {
+        #expect(try fixture.cell(row: row, column: "Name").imageView?.image === Fixture.shareIcon)
     }
-    #expect(asked.withLock { $0 } == ["GenericSharepoint"])
+}
+
+/// A system that doesn't know the share type gets one fault naming it, and its share rows show
+/// the volume's icon.
+@MainActor @Test func aShareTypeTheSystemDoesntKnowIsReportedOnceAndShowsTheVolumesIcon()
+    async throws
+{
+    var faults: [String] = []
+    let fixture = await Fixture(
+        shareTypeIdentifier: "com.example.searcher.no-such-type", logFault: { faults.append($0) })
+
+    for row in 0..<2 {
+        #expect(try fixture.cell(row: row, column: "Name").imageView?.image === Fixture.typeIcon)
+    }
     #expect(
-        try fixture.cell(row: 0, column: "Name").imageView?.image?.size
-            == NSSize(width: 32, height: 32))
+        faults == [
+            "the system declares no com.example.searcher.no-such-type type; share rows show the volume icon"
+        ])
 }
 
 @MainActor @Test func aServerWithNoShareSaysItIsntConnected() async {
@@ -232,9 +243,8 @@ private struct Fixture {
     withExtendedLifetime(observer) {}
 }
 
-// A window at a server reads the share icon through the shared cache and its default reader. That
-// reader, named by a default argument, once aborted the process ("freed pointer was not the last
-// allocation") when called for rows AppKit made.
+// A window at a server shows the share icon the system gives the shared cache: Finder's icon for a
+// share, not the volume's (docs/decisions/0152-share-icon-by-type.md).
 @MainActor @Test func aWindowAtAServerReadsTheShareIconFromTheSystem() async throws {
     let settings = untouchedSettings()
     let mounts = StubMounts([mountedShare("main"), mountedShare("music")]).table()
@@ -244,10 +254,17 @@ private struct Fixture {
         favorites: Favorites(settings: settings), volumes: StubSidebarVolumes().list())
     let window = try #require(controller.window)
     window.contentView?.layoutSubtreeIfNeeded()
+    let id = controller.workspace.selectedTab.layout.focused
     let pane = controller.workspace.selectedTab.focusedPane
     pane.navigate(to: .server(testServer))
     await settle { pane.state.isLoaded }
     window.contentView?.layoutSubtreeIfNeeded()
     let cache = TypeIconCache.shared
-    await settle { cache.shareIcon(for: controller) {} !== cache.icon(for: .volume) }
+    let list = try #require(controller.paneViewController(for: id)).listingViewController
+    let table = list.tableView
+    let name = try #require(table.tableColumns.first { $0.title == "Name" })
+    let row = try #require(list.tableView(table, viewFor: name, row: 0) as? NSTableCellView)
+    let shareType = try #require(UTType(TypeIconCache.shareTypeIdentifier))
+    #expect(row.imageView?.image === cache.icon(for: shareType))
+    #expect(cache.shareIcon !== cache.icon(for: .volume))
 }

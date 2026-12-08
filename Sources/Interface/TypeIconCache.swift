@@ -1,6 +1,7 @@
 import AppKit
-import Browser
+import Base
 import UniformTypeIdentifiers
+import os
 
 /// One icon per file type, shared by every row of that type. Rows show no per-file icons; a
 /// file's thumbnail replaces its type icon only once made, for local files
@@ -10,57 +11,43 @@ public final class TypeIconCache {
     /// The cache the app's listings share.
     public static let shared = TypeIconCache()
 
-    /// The CoreTypes icon a server's share rows show, Finder's for a share.
-    nonisolated static let shareIconName = "GenericSharepoint"
+    /// The type of a server's share rows, looked up rather than read from a CoreTypes file by
+    /// name: its icon came from `GenericSharepoint.icns` before macOS 27.2, which ships no such
+    /// file and draws the icon from a recipe (docs/decisions/0152-share-icon-by-type.md).
+    nonisolated static let shareTypeIdentifier = "public.file-sharepoint"
 
     private let makeIcon: @MainActor (UTType) -> NSImage
     private var icons: [UTType: NSImage] = [:]
-    private let readIcons: @Sendable ([String]) async -> [String: Data]
-    /// The read of the share icon, started the first time a row asks for it.
-    private var shareIconRead: Task<Void, Never>?
-    private var readShareIcon: NSImage?
-    /// What runs once the share icon's read lands, one for each owner that called while it ran.
-    private var shareIconWaiters: [ObjectIdentifier: @MainActor () -> Void] = [:]
+    private let shareTypeIdentifier: String
+    /// Where a share type the system doesn't declare is reported; share rows then show a volume's
+    /// icon. Tests read it.
+    var logFault: (String) -> Void = { message in
+        Logger(category: .pane).fault("\(message, privacy: .public)")
+    }
 
     /// `makeIcon` is called once per type. Rows share the image it returns, so callers must not
-    /// change it. `readIcons` gives the bytes of the CoreTypes icon files named, as
-    /// `CoreTypesIcons.read` does; tests replace it. Without one, the init picks that reader itself: as a
-    /// default argument it aborted the process, a bug of the 6.4 toolchain.
+    /// change it. `shareTypeIdentifier` names the type whose icon share rows show,
+    /// `TypeIconCache.shareTypeIdentifier` when nil; tests replace it.
     public init(
         makeIcon: @escaping @MainActor (UTType) -> NSImage = { NSWorkspace.shared.icon(for: $0) },
-        readIcons: (@Sendable ([String]) async -> [String: Data])? = nil
+        shareTypeIdentifier: String? = nil
     ) {
         self.makeIcon = makeIcon
-        self.readIcons = readIcons ?? CoreTypesIcons.read
+        self.shareTypeIdentifier = shareTypeIdentifier ?? Self.shareTypeIdentifier
     }
 
-    /// The icon of a server's share row: CoreTypes' `GenericSharepoint`, read once off the main
-    /// thread as the sidebar's glyphs are (`CoreTypesIcons`), and decoded here from memory. Until
-    /// the read lands, and if the bundle lacks it, a volume's type icon stands in. The first call
-    /// starts the read; once it lands with the icon, `shown` runs once for each `owner` that
-    /// called while it ran, the last `shown` that owner gave, so rows on screen can take it
-    /// however often they were drawn meanwhile (docs/decisions/0114-server-location.md).
-    func shareIcon(for owner: AnyObject, shown: @escaping @MainActor () -> Void) -> NSImage {
-        if let readShareIcon { return readShareIcon }
-        guard shareIconRead == nil || !shareIconWaiters.isEmpty else {
-            // Read already, and the bundle has no such icon.
+    /// The icon of a server's share row: the share type's, made the first time a row shows it, as
+    /// every type icon is. If the system doesn't declare that type, a fault says so once and the
+    /// rows show a volume's icon (docs/decisions/0152-share-icon-by-type.md).
+    private(set) lazy var shareIcon: NSImage = {
+        guard let type = UTType(shareTypeIdentifier) else {
+            logFault(
+                "the system declares no \(shareTypeIdentifier) type; share rows show the volume icon"
+            )
             return icon(for: .volume)
         }
-        shareIconWaiters[ObjectIdentifier(owner)] = shown
-        if shareIconRead == nil {
-            shareIconRead = Task { [readIcons] in
-                let files = await readIcons([Self.shareIconName])
-                let waiters = shareIconWaiters
-                shareIconWaiters = [:]
-                guard let data = files[Self.shareIconName], let image = NSImage(data: data) else {
-                    return
-                }
-                readShareIcon = image
-                for waiter in waiters.values { waiter() }
-            }
-        }
-        return icon(for: .volume)
-    }
+        return icon(for: type)
+    }()
 
     /// The cloud with a down arrow that Finder shows by an iCloud item that isn't downloaded, made
     /// the first time a row shows it and shared by every such row. A template, so it takes its
