@@ -980,6 +980,20 @@ stream per folder, and a cap would differ from Finder; TV.7 measures it first.
 - **Depends on:** TV.5.
 - **Runs:** subagent
 
+#### TV.6b — The tree survives a view switch, a split and a spring back
+- **Found:** 2026-12-08, TV.6's review. `setViewMode(.column)`, `Pane.copy` (a split) and
+  `springBack` each close the list's tree, so the list comes back with nothing expanded. Finder
+  keeps a list's expanded folders through a switch to another view and back.
+- **Goal:** a list switched to column view and back to the same folder shows the folders it had
+  expanded, with its selection; a split's new pane shows the folders its source shows expanded;
+  a spring-loaded drag that returns shows the list as it was left.
+- **How:** carry `ListTree.expandedFolders` and the nested selection through each, restored by
+  `Pane.restoreTree` as TV.6 restores a Back entry; no second restore path.
+- **Test:** one window-level test for each of the three.
+- **Amends:** 0148.
+- **Depends on:** TV.6.
+- **Runs:** subagent
+
 #### TV.7 — Tree bench cases
 - **Goal:** the budgets are measured with a tree open.
 - **How:** UI bench cases on W2 with 20 folders of W1 shape expanded: 500 ↓ presses crossing
