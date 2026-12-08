@@ -112,6 +112,21 @@ private func clickHeader(_ controller: ListingViewController, titled title: Stri
         ])
 }
 
+@MainActor @Test func eachRowIsItsPanesEntryAtTheSameRowAndDepthZero() async throws {
+    let controller = await controller(showing: [file("b.txt"), folder("a"), file("c.txt")])
+    let listing = try #require(controller.listing)
+
+    for row in 0..<listing.count {
+        let item = try #require(controller.item(atRow: row))
+        #expect(item.pane === controller.pane)
+        #expect(item.row == row)
+        #expect(item.depth == 0)
+        #expect(item.entry == listing[row])
+    }
+    #expect(controller.item(atRow: -1) == nil)
+    #expect(controller.item(atRow: listing.count) == nil)
+}
+
 @MainActor @Test func todayAndYesterdayAreRelative() throws {
     let utc = TimeZone(identifier: "UTC")!
     let formatter = EntryCellFormatter(locale: Locale(identifier: "en_US"), timeZone: utc)

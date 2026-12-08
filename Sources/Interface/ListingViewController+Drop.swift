@@ -14,9 +14,10 @@ extension ListingViewController {
     public func tableView(
         _ tableView: NSTableView, pasteboardWriterForRow row: Int
     ) -> (any NSPasteboardWriting)? {
-        guard let listing, row >= 0, row < listing.count,
-            !(pane.selectsUnmountedShare && pane.selection.contains(ExactName(listing[row].name))),
-            let url = ClipboardCommands.fileURL(of: listing[row], in: pane)
+        guard let item = item(atRow: row),
+            !(item.pane.selectsUnmountedShare
+                && item.pane.selection.contains(ExactName(item.entry.name))),
+            let url = ClipboardCommands.fileURL(of: item.entry, in: item.pane)
         else { return nil }
         return PasteboardFileClipboard.item(for: url)
     }
@@ -32,7 +33,7 @@ extension ListingViewController {
         let drop = drop(info, row: row, dropOperation)
         springLoader?.hover(
             over: drop?.folderRow.map {
-                SpringLoader.Target(pane: pane, location: pane.location, name: $0)
+                SpringLoader.Target(pane: $0.pane, location: $0.pane.location, name: $0.entry.name)
             }, info: info)
         guard let drop else { return [] }
         if drop.pane != nil, row != -1 || dropOperation != .on {
@@ -91,8 +92,8 @@ extension ListingViewController {
     }
 
     /// A drop the list takes: the folder it goes into, the pane when that is the pane's folder,
-    /// the folder row's name when it goes into one, which springs open while the drag hovers,
-    /// and what it carries.
+    /// the folder row when it goes into one, which springs open while the drag hovers, and what
+    /// it carries.
     private struct Drop {
         enum Content {
             /// File URLs' paths, and whether they copy or move.
@@ -105,7 +106,7 @@ extension ListingViewController {
 
         let folder: String
         let pane: Pane?
-        var folderRow: String?
+        var folderRow: ListingItem?
         let content: Content
     }
 
@@ -118,17 +119,17 @@ extension ListingViewController {
         var folder = pane.location
         var target: Pane? = pane
         var app: Location?
-        var folderRow: String?
-        if dropOperation == .on, let listing, row >= 0, row < listing.count {
-            let kind = listing.kind(atRow: row).type
+        var folderRow: ListingItem?
+        if dropOperation == .on, let item = item(atRow: row) {
+            let kind = item.listing.kind(atRow: item.row).type
             if kind == .folder {
                 // A server's row whose share isn't mounted where it says takes no drop.
-                guard let child = pane.childLocation(of: listing[row]) else { return nil }
+                guard let child = item.pane.childLocation(of: item.entry) else { return nil }
                 folder = child
                 target = nil
-                folderRow = listing[row].name
-            } else if listing[row].type == .package, kind.conforms(to: .application) {
-                app = pane.location.folderChild(named: listing[row].name)
+                folderRow = item
+            } else if item.entry.type == .package, kind.conforms(to: .application) {
+                app = item.pane.location.folderChild(named: item.entry.name)
             }
         }
         // A server has no folder to drop into; a share row is one (0114-server-location.md).

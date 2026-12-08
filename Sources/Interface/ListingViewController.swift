@@ -47,19 +47,26 @@ public final class ListingViewController: NSViewController, NSTableViewDataSourc
     /// field; nil while the field doesn't show.
     var coveredName: String? {
         didSet {
-            guard coveredName != oldValue, let listing else { return }
+            guard coveredName != oldValue, listing != nil else { return }
             let column = tableView.column(withIdentifier: SortColumn.name.identifier)
             tableView.enumerateAvailableRowViews { rowView, row in
-                guard row < listing.count,
+                guard let item = item(atRow: row),
                     let cell = rowView.view(atColumn: column) as? NSTableCellView
                 else { return }
-                cell.textField?.isHidden = listing[row].name == coveredName
+                cell.textField?.isHidden = item.entry.name == coveredName
             }
         }
     }
 
     /// The rows on screen: the pane's listing when `paneDidChange` last ran; nil while it has none.
     public private(set) var listing: Listing?
+
+    /// What `row` of the table shows, or nil outside the rows. Every use of a row's entry or path
+    /// asks here, so the rows can come from more than one pane.
+    func item(atRow row: Int) -> ListingItem? {
+        guard let listing, row >= 0, row < listing.count else { return nil }
+        return ListingItem(pane: pane, listing: listing, row: row, depth: 0)
+    }
     /// The share whose row shows the spinner: the pane's `connectingShare` once it shows.
     private var shownConnecting: String?
 
@@ -405,16 +412,16 @@ public final class ListingViewController: NSViewController, NSTableViewDataSourc
             context.duration = 0
             tableView.noteNumberOfRowsChanged()
         }
-        guard let listing else { return }
+        guard listing != nil else { return }
         tableView.enumerateAvailableRowViews { rowView, row in
-            guard row < listing.count else { return }
+            guard let item = item(atRow: row) else { return }
             for (index, tableColumn) in tableView.tableColumns.enumerated() {
                 guard let cell = rowView.view(atColumn: index) as? NSTableCellView,
                     let column = SortColumn(identifier: tableColumn.identifier)
                 else { continue }
-                configure(cell, column: column, row: row, in: listing)
+                configure(cell, column: column, item: item)
             }
-            label(rowView, row: row, in: listing)
+            label(rowView, item: item)
         }
     }
 
@@ -678,7 +685,7 @@ public final class ListingViewController: NSViewController, NSTableViewDataSourc
         let row =
             (0..<listing.count).contains(tableView.clickedRow)
             ? tableView.clickedRow : tableView.selectedRow
-        let cursor = row >= 0 ? ExactName(listing[row].name) : nil
+        let cursor = item(atRow: row).map { ExactName($0.entry.name) }
         let anchor =
             currentModifierFlags().contains(.shift) ? pane.selection.anchor ?? cursor : cursor
         pane.select(
@@ -691,16 +698,15 @@ public final class ListingViewController: NSViewController, NSTableViewDataSourc
     /// folder's row opens the folder in a new tab instead; a file still opens. The two clicks'
     /// Cmd-click toggles have run by then, so the row is selected again if they left it out.
     @objc private func openClickedRow(_ sender: Any?) {
-        let row = tableView.clickedRow
-        guard let listing, row >= 0, row < listing.count else { return }
-        let entry = listing[row]
+        guard let item = item(atRow: tableView.clickedRow) else { return }
+        let entry = item.entry
         let name = ExactName(entry.name)
         if !pane.selection.contains(name) {
             pane.select(Selection([name], cursor: name))
         }
         if entry.type == .directory, currentModifierFlags().contains(.command) {
             // A server's row opens only while its share is mounted where the row says.
-            if let folder = pane.childLocation(of: entry) { tableView.openInNewTab(folder) }
+            if let folder = item.pane.childLocation(of: entry) { tableView.openInNewTab(folder) }
             return
         }
         tableView.runCommand(NavigationCommands.open.id)
@@ -722,15 +728,15 @@ public final class ListingViewController: NSViewController, NSTableViewDataSourc
     func contextMenu(forRow row: Int) -> NSMenu {
         var items = ContextMenuBuilder.folderItems
         var ejectable: SidebarVolume?
-        if let listing, row >= 0, row < listing.count {
-            let name = ExactName(listing[row].name)
+        if let item = item(atRow: row) {
+            let name = ExactName(item.entry.name)
             if !pane.selection.contains(name) {
                 pane.select(Selection([name], cursor: name))
             }
             items =
                 pane.selectsUnmountedShare
                 ? ContextMenuBuilder.unmountedShareItems : ContextMenuBuilder.rowItems
-            ejectable = ejectableVolume(listing[row])
+            ejectable = ejectableVolume(item)
         } else if pane.containingTrail != nil, !pane.selection.isEmpty {
             pane.select(Selection())
         }
@@ -753,16 +759,18 @@ public final class ListingViewController: NSViewController, NSTableViewDataSourc
         return menu
     }
 
-    /// The sidebar's volume that `row` stands for (`Pane.childLocation(of:)`), if the sidebar
+    /// The sidebar's volume that `item` stands for (`Pane.childLocation(of:)`), if the sidebar
     /// lists it as one that can be ejected: at a server, a share the mount table has where the
     /// row says; in a folder, a volume mounted at the row's path. The sidebar reads the mounts
     /// itself, so for a moment after a mount event it may not list a volume the rows show, and
     /// the row has no eject until it does. A folder that holds no ejectable volume's mount point
     /// returns at once, so the rows of other folders cost one set lookup.
-    private func ejectableVolume(_ row: DirectoryEntry) -> SidebarVolume? {
+    private func ejectableVolume(_ item: ListingItem) -> SidebarVolume? {
         guard !ejectableVolumes.isEmpty else { return nil }
-        if let path = pane.location.path, !ejectableParents.contains(path) { return nil }
-        guard let mountPoint = pane.childLocation(of: row)?.folderPath else { return nil }
+        if let path = item.pane.location.path, !ejectableParents.contains(path) { return nil }
+        guard let mountPoint = item.pane.childLocation(of: item.entry)?.folderPath else {
+            return nil
+        }
         return ejectableVolumes[mountPoint]
     }
 
@@ -773,24 +781,24 @@ public final class ListingViewController: NSViewController, NSTableViewDataSourc
         ejectableVolumes = Dictionary(ejectable.map { ($0.mountPoint, $0) }) { first, _ in first }
         ejectableParents = Set(ejectable.map { parentPath(of: $0.mountPoint) })
         ejectingMountPoints = volumes?.ejecting ?? []
-        guard isViewLoaded, let listing else { return }
+        guard isViewLoaded, listing != nil else { return }
         let index = tableView.column(withIdentifier: SortColumn.name.identifier)
         guard index >= 0 else { return }
         tableView.enumerateAvailableRowViews { rowView, row in
-            guard row < listing.count,
+            guard let item = item(atRow: row),
                 let cell = rowView.view(atColumn: index) as? NSTableCellView
             else { return }
-            showEjectButton(for: listing[row], in: cell)
+            showEjectButton(for: item, in: cell)
             ListingCellLayout.fitBadgeAndName(in: cell, chevronRoom: chevronRoom)
         }
         renameField.layout()
     }
 
-    /// Shows the eject button in `cell`, the Name cell of `entry`'s row, when `entry` is a volume
+    /// Shows the eject button in `cell`, the Name cell of `item`'s row, when `item` is a volume
     /// the sidebar can eject, off while its eject runs; hides it otherwise. The button is made
     /// the first time the cell shows one. The caller fits the name to it.
-    private func showEjectButton(for entry: DirectoryEntry, in cell: NSTableCellView) {
-        guard let volume = ejectableVolume(entry) else {
+    private func showEjectButton(for item: ListingItem, in cell: NSTableCellView) {
+        guard let volume = ejectableVolume(item) else {
             ListingCellLayout.shownEjectButton(in: cell)?.isHidden = true
             return
         }
@@ -846,12 +854,11 @@ public final class ListingViewController: NSViewController, NSTableViewDataSourc
     /// Ejects the volume of the row whose eject button was clicked. The press goes to the
     /// button, not the table, so the selection stays as it was.
     @objc private func ejectClicked(_ sender: NSButton) {
-        let row = tableView.row(for: sender)
-        guard let listing, row >= 0, row < listing.count else {
+        guard let item = item(atRow: tableView.row(for: sender)) else {
             preconditionFailure("an eject button sits outside the rows")
         }
         // A volume that left the list meanwhile is left alone, as the sidebar leaves it.
-        guard let volume = ejectableVolume(listing[row]) else { return }
+        guard let volume = ejectableVolume(item) else { return }
         eject(volume)
     }
 
@@ -915,7 +922,7 @@ public final class ListingViewController: NSViewController, NSTableViewDataSourc
     public func tableView(
         _ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int
     ) -> NSView? {
-        guard let listing, let identifier = tableColumn?.identifier,
+        guard let item = item(atRow: row), let identifier = tableColumn?.identifier,
             let column = SortColumn(identifier: identifier)
         else {
             preconditionFailure("no cell for column \(String(describing: tableColumn)), row \(row)")
@@ -923,7 +930,7 @@ public final class ListingViewController: NSViewController, NSTableViewDataSourc
         let cell =
             tableView.makeView(withIdentifier: identifier, owner: self) as? NSTableCellView
             ?? makeCell(for: column)
-        configure(cell, column: column, row: row, in: listing)
+        configure(cell, column: column, item: item)
         return cell
     }
 
@@ -939,31 +946,30 @@ public final class ListingViewController: NSViewController, NSTableViewDataSourc
         refreshRows()
     }
 
-    /// Shows `row` of `listing` in `cell`, a cell of `column`.
-    private func configure(
-        _ cell: NSTableCellView, column: SortColumn, row: Int, in listing: Listing
-    ) {
+    /// Shows `item` in `cell`, a cell of `column`.
+    private func configure(_ cell: NSTableCellView, column: SortColumn, item: ListingItem) {
+        let entry = item.entry
         // Before the name cell's views are fitted, which measures the name for tag dots.
-        cell.textField?.stringValue = text(column, row: row, in: listing)
+        cell.textField?.stringValue = text(column, item: item)
         if column == .name {
             cell.imageView?.image =
                 showsShares
                 ? iconCache.shareIcon(for: self) { [weak self] in self?.shareIconDidLoad() }
-                : keptThumbnail(row: row, in: listing).map(NSImage.init(thumbnail:))
-                    ?? iconCache.icon(for: listing.kind(atRow: row).type)
-            showFolderChevron(Self.showsChevron(listing[row]), in: cell)
-            showEjectButton(for: listing[row], in: cell)
-            showTagDots(listing[row].tagLabels, in: cell)
-            showConnectingSpinner(listing[row].name == shownConnecting, in: cell)
-            showNotDownloadedBadge(listing[row].isDataless, in: cell)
-            cell.textField?.isHidden = listing[row].name == coveredName
+                : keptThumbnail(item).map(NSImage.init(thumbnail:))
+                    ?? iconCache.icon(for: item.listing.kind(atRow: item.row).type)
+            showFolderChevron(Self.showsChevron(entry), in: cell)
+            showEjectButton(for: item, in: cell)
+            showTagDots(entry.tagLabels, in: cell)
+            showConnectingSpinner(entry.name == shownConnecting, in: cell)
+            showNotDownloadedBadge(entry.isDataless, in: cell)
+            cell.textField?.isHidden = entry.name == coveredName
         }
-        cell.alphaValue = cutNames.contains(listing[row].name) ? Opacity.dimmed : 1
+        cell.alphaValue = cutNames.contains(entry.name) ? Opacity.dimmed : 1
     }
 
-    /// What `column`'s cell shows for `row` of `listing`.
-    private func text(_ column: SortColumn, row: Int, in listing: Listing) -> String {
-        let entry = listing[row]
+    /// What `column`'s cell shows for `item`.
+    private func text(_ column: SortColumn, item: ListingItem) -> String {
+        let entry = item.entry
         if showsShares {
             switch column {
             case .name: return entry.name
@@ -975,11 +981,11 @@ public final class ListingViewController: NSViewController, NSTableViewDataSourc
         case .name: return entry.name
         case .size:
             return formatter.size(
-                entry, folderSize: listing.folderSize(atRow: row),
-                showsFolderSizes: pane.showsFolderSizes,
-                awaitsFolderSizes: pane.awaitsFolderSizes)
+                entry, folderSize: item.listing.folderSize(atRow: item.row),
+                showsFolderSizes: item.pane.showsFolderSizes,
+                awaitsFolderSizes: item.pane.awaitsFolderSizes)
         case .dateModified: return formatter.date(entry.modified)
-        case .kind: return listing.kind(atRow: row).text
+        case .kind: return item.listing.kind(atRow: item.row).text
         }
     }
 
@@ -995,8 +1001,8 @@ public final class ListingViewController: NSViewController, NSTableViewDataSourc
         _ tableView: NSTableView, didAdd rowView: NSTableRowView, forRow row: Int
     ) {
         (rowView as? ListingRowView)?.updateEmphasis()
-        guard let listing, row < listing.count else { return }
-        label(rowView, row: row, in: listing)
+        guard let item = item(atRow: row) else { return }
+        label(rowView, item: item)
     }
 
     /// Sets what VoiceOver reads for `row`: the name, kind, size and date, taken from the text its
@@ -1004,17 +1010,17 @@ public final class ListingViewController: NSViewController, NSTableViewDataSourc
     /// entry without a size, a folder still being walked among them, leaves it out rather than
     /// read the Size column's "--" or "…". A column of
     /// column view shows names only, so it formats the other parts from the entry.
-    private func label(_ rowView: NSTableRowView, row: Int, in listing: Listing) {
-        let entry = listing[row]
+    private func label(_ rowView: NSTableRowView, item: ListingItem) {
+        let entry = item.entry
         func text(_ column: SortColumn) -> String {
             if showsNamesOnly, column != .name {
-                return self.text(column, row: row, in: listing)
+                return self.text(column, item: item)
             }
             let index = tableView.column(withIdentifier: column.identifier)
             guard index >= 0, let cell = rowView.view(atColumn: index) as? NSTableCellView,
                 let text = cell.textField?.stringValue
             else {
-                preconditionFailure("row \(row) has no \(column) cell to label it from")
+                preconditionFailure("row \(item.row) has no \(column) cell to label it from")
             }
             return text
         }
@@ -1025,7 +1031,7 @@ public final class ListingViewController: NSViewController, NSTableViewDataSourc
             rowView.setAccessibilityLabel(parts.joined(separator: ", "))
             return
         }
-        if entry.size != nil || hasWalkedSize(row, in: listing) {
+        if entry.size != nil || hasWalkedSize(item) {
             parts.append(text(.size))
         }
         parts.append("modified \(text(.dateModified))")
@@ -1060,9 +1066,10 @@ public final class ListingViewController: NSViewController, NSTableViewDataSourc
         return names
     }
 
-    /// Whether `row` is a folder showing a size its walk found.
-    private func hasWalkedSize(_ row: Int, in listing: Listing) -> Bool {
-        guard pane.showsFolderSizes, case .size = listing.folderSize(atRow: row) else {
+    /// Whether `item` is a folder showing a size its walk found.
+    private func hasWalkedSize(_ item: ListingItem) -> Bool {
+        guard item.pane.showsFolderSizes, case .size = item.listing.folderSize(atRow: item.row)
+        else {
             return false
         }
         return true
@@ -1147,15 +1154,15 @@ public final class ListingViewController: NSViewController, NSTableViewDataSourc
     /// the icon, centered in the row, and ending where `ListingCellLayout.fitName` ends it for the
     /// row's entry.
     func nameFrame(atRow row: Int) -> NSRect {
-        guard let listing, row < listing.count else {
+        guard let item = item(atRow: row) else {
             preconditionFailure("no row \(row) to frame the name of")
         }
         let column = tableView.column(withIdentifier: SortColumn.name.identifier)
         precondition(column >= 0, "the table has no Name column")
         let cell = tableView.frameOfCell(atColumn: column, row: row)
-        let entry = listing[row]
+        let entry = item.entry
         let shownRoom = showsNamesOnly && Self.showsChevron(entry) ? chevronRoom : nil
-        let eject = ejectableVolume(entry) != nil
+        let eject = ejectableVolume(item) != nil
         var tagDotsX: Double?
         if !entry.tagLabels.isEmpty {
             let end = ListingCellLayout.tagDotsEnd(

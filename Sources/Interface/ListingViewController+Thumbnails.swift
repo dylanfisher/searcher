@@ -3,14 +3,14 @@ import Base
 import Browser
 
 extension ListingViewController {
-    /// The thumbnail the service keeps for `row`'s file, as it is in `listing`; nil when it keeps
-    /// none, the file has none, or may not show one.
-    func keptThumbnail(row: Int, in listing: Listing) -> CGImage? {
-        let entry = listing[row]
-        guard let thumbnails = pane.service.thumbnails,
-            ThumbnailService.shows(entry, kind: listing.kind(atRow: row))
+    /// The thumbnail the service keeps for `item`'s file, as it is in the item's listing; nil when
+    /// it keeps none, the file has none, or may not show one.
+    func keptThumbnail(_ item: ListingItem) -> CGImage? {
+        let entry = item.entry
+        guard let thumbnails = item.pane.service.thumbnails,
+            ThumbnailService.shows(entry, kind: item.listing.kind(atRow: item.row))
         else { return nil }
-        let path = pane.location.folderChild(named: entry.name).folderPath
+        let path = item.pane.location.folderChild(named: entry.name).folderPath
         guard entry.type != .directory || asksForIcon(at: path),
             case .some(.some(let image)) = thumbnails.cached(
                 at: path, entry: entry, side: rows.iconSize)
@@ -50,11 +50,14 @@ extension ListingViewController {
         {
             let rows = tableView.rows(in: tableView.visibleRect)
             for row in rows.lowerBound..<min(rows.upperBound, listing.count) {
-                let entry = listing[row]
-                guard ThumbnailService.shows(entry, kind: listing.kind(atRow: row)) else {
+                guard let item = item(atRow: row) else {
+                    preconditionFailure("row \(row) of \(listing.count) shows nothing")
+                }
+                let entry = item.entry
+                guard ThumbnailService.shows(entry, kind: item.listing.kind(atRow: item.row)) else {
                     continue
                 }
-                let path = pane.location.folderChild(named: entry.name).folderPath
+                let path = item.pane.location.folderChild(named: entry.name).folderPath
                 guard entry.type != .directory || asksForIcon(at: path) else { continue }
                 if let request = thumbnailRequests[entry.name], request.path == path,
                     request.entry == entry

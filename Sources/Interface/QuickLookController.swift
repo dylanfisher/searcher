@@ -158,7 +158,9 @@ final class QuickLookController: NSObject, @preconcurrency QLPreviewPanelDataSou
         var rows = listing.map { pane.selection.rows(in: $0) } ?? []
         var mountPoints: [Int: Location] = [:]
         if case .server = pane.location, let listing {
-            for row in rows { mountPoints[row] = pane.childLocation(of: listing[row]) }
+            for row in rows {
+                mountPoints[row] = pane.childLocation(of: listing[row])  // arch: not a list row
+            }
             // A selection with a row that has no location shows none of it.
             rows = mountPoints.count == rows.count ? IndexSet(mountPoints.keys) : []
         }
