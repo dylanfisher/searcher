@@ -51,17 +51,17 @@ extension BenchCase {
         return withExtendedLifetime(opened) { (Double(after) - Double(before)) / 1_048_576 }
     }
 
-    /// Runs the Bench executable with `argument` and `folder`, which prints a footprint in MB,
-    /// and returns it.
-    static func footprintInFreshProcess(_ folder: String, argument: String = footprintArgument)
-        throws -> Double
-    {
+    /// Runs the Bench executable with `argument`, `folder` and `rest`, which prints a footprint
+    /// in MB, and returns it.
+    static func footprintInFreshProcess(
+        _ folder: String, argument: String = footprintArgument, rest: [String] = []
+    ) throws -> Double {
         guard let executable = Bundle.main.executableURL else {
             throw FreshProcessFailed(description: "can't find the Bench executable")
         }
         let process = Process()
         process.executableURL = executable
-        process.arguments = [argument, folder]
+        process.arguments = [argument, folder] + rest
         let pipe = Pipe()
         process.standardOutput = pipe
         try process.run()

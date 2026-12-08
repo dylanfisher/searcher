@@ -13,16 +13,24 @@ extension BenchCase {
         BenchCase(
             name: "open W2, \(UIBenchOptions.treeFolders) W1 folders expanded: memory held",
             budget: budget("B9"), unit: .megabytes
-        ) { try footprintInFreshProcess($0 ?? Fixture(.w2).path.path, argument: treeArgument) }
+        ) { folder in
+            // Named here: generating W2's entry list in the measured process would count it.
+            try footprintInFreshProcess(
+                folder ?? Fixture(.w2).path.path, argument: treeArgument,
+                rest: folder == nil ? w2TreeFolders : [])
+        }
     ]
 
-    /// `Bench --footprint-of-tree <folder>` prints `footprintOfTree(folder)` and exits.
+    /// `Bench --footprint-of-tree <folder> [<name>…]` prints `footprintOfTree(folder, names)` and
+    /// exits.
     static let treeArgument = "--footprint-of-tree"
 
+    private static let w2TreeFolders = Fixture(.w2).treeFolderNames
+
     /// The footprint a list pane on `folder` adds, in MB, once it and the folders it expands are
-    /// listed, with all of them still held. It expands W2's W1-shaped folders, or for any other
-    /// folder its first `UIBenchOptions.treeFolders` folder rows.
-    static func footprintOfTree(_ folder: String) async throws -> Double {
+    /// listed, with all of them still held. It expands the folder rows `names`, or with none its
+    /// first `UIBenchOptions.treeFolders` folder rows.
+    static func footprintOfTree(_ folder: String, names: [String]) async throws -> Double {
         let root = try TempRoot(prefix: "\(UIBenchOptions.benchPrefix)-tree")
         defer {
             do {
@@ -31,12 +39,12 @@ extension BenchCase {
                 printError("removing \(root.folder.path): \(error)")
             }
         }
-        return try await footprintOfTree(folder, suiteName: root.suiteName)
+        return try await footprintOfTree(folder, names: names, suiteName: root.suiteName)
     }
 
     @MainActor
-    private static func footprintOfTree(_ folder: String, suiteName: String) async throws
-        -> Double
+    private static func footprintOfTree(_ folder: String, names: [String], suiteName: String)
+        async throws -> Double
     {
         guard let defaults = UserDefaults(suiteName: suiteName) else {
             throw ViewBenchFailed(description: "UserDefaults refused the suite \(suiteName)")
@@ -50,12 +58,14 @@ extension BenchCase {
         guard case .loaded(let listing) = pane.state else {
             throw ViewBenchFailed(description: "\(folder) didn't list: \(pane.state)")
         }
-        let w2 = Fixture(.w2)
+        let folders = (0..<listing.count).lazy.filter { listing[$0].type == .directory }
+            .map { listing[$0].name }
+        // `Process` hands arguments over decomposed, so each name is matched to its row's as
+        // Swift compares strings, canonically, and the row's spelling is the one expanded.
+        let byName = Dictionary(folders.map { ($0, $0) }) { first, _ in first }
         let names =
-            folder == w2.path.path
-            ? w2.treeFolderNames
-            : (0..<listing.count).lazy.filter { listing[$0].type == .directory }
-                .prefix(UIBenchOptions.treeFolders).map { listing[$0].name }
+            names.isEmpty
+            ? Array(folders.prefix(UIBenchOptions.treeFolders)) : names.compactMap { byName[$0] }
         for name in names {
             pane.expand(name)
         }

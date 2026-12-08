@@ -328,8 +328,8 @@ Task.detached {
         case .footprintOfOpening(let folder):
             print(try await BenchCase.footprintOfOpening(folder))
             exit(0)
-        case .footprintOfTree(let folder):
-            print(try await BenchCase.footprintOfTree(folder))
+        case .footprintOfTree(let folder, let names):
+            print(try await BenchCase.footprintOfTree(folder, names: names))
             exit(0)
         case .coldChildren(let folder):
             exit(try runColdChildren(folder: folder) ? 0 : 1)

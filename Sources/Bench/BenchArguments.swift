@@ -13,9 +13,10 @@ enum BenchArguments: Equatable {
     /// Open `folder` once and print the footprint it added in MB. The B9 case runs this in a fresh
     /// process for each sample.
     case footprintOfOpening(folder: String)
-    /// Open `folder` in a list pane, expand its tree folders, and print the footprint they added
-    /// in MB. The tree's B9 case runs this in a fresh process for each sample.
-    case footprintOfTree(folder: String)
+    /// Open `folder` in a list pane, expand its folder rows `names`, or its first folder rows with
+    /// none, and print the footprint they added in MB. The tree's B9 case runs this in a fresh
+    /// process for each sample.
+    case footprintOfTree(folder: String, names: [String])
     /// Time listing 20 different subfolders of `folder`, once each (B3 cold).
     case coldChildren(folder: String)
     /// Compare two saved reports and fail only when `current` has a case over budget. A missing
@@ -151,7 +152,7 @@ enum BenchArguments: Equatable {
                 guard let path = remaining.popFirst() else {
                     throw Invalid("\(BenchCase.treeArgument) needs a folder")
                 }
-                return .footprintOfTree(folder: path)
+                return .footprintOfTree(folder: path, names: Array(remaining))
             case "--cold-children":
                 return .coldChildren(
                     folder: try existingFolder(remaining.popFirst(), for: argument))
