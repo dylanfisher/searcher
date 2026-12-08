@@ -86,15 +86,22 @@ import Testing
             log.wait { sawEvent($0, old.path, .renamed) && sawEvent($0, new.path, .renamed) })
     }
 
+    /// Only the file written after the stop is looked for: the folder's own creation can arrive
+    /// before a late stop, as it does under load. A second stream started after the stop names
+    /// the file first, so the write made an event the stopped stream had to miss.
     @Test func stopSilencesTheStream() throws {
         let folder = try TemporaryFolder("FileEventStreamTests")
         let (stream, log) = try start(folder)
         stream.stop()
         stream.stop()
+        let (witness, seen) = try start(folder)
+        defer { witness.stop() }
+        let path = folder.url.appending(path: "after stop").path
 
-        try Data("x".utf8).write(to: folder.url.appending(path: "after stop"))
+        try Data("x".utf8).write(to: URL(fileURLWithPath: path))
 
-        #expect(!log.wait(timeout: 1) { !$0.isEmpty })
+        #expect(seen.wait { sawEvent($0, path, .created) })
+        #expect(!log.wait(timeout: 1) { $0.contains { $0.path == path } })
     }
 }
 
