@@ -9,8 +9,8 @@ extension UIBench {
     /// ↓ moves onto a folder, faster than the column-open pause, as a held key does, so each times
     /// the selection's frame and only the last folder opens its column; then, once it has, → and ←
     /// alternating `UIBenchOptions.rowCommandPresses` times between W2's column and the last
-    /// folder's. W2's folders are empty, so → moves the keys into an empty column. Checks the
-    /// cursor, the columns and the focus.
+    /// folder's. The folder the presses stop on is one of W2's empty ones, so → moves the keys
+    /// into an empty column. Checks the cursor, the columns and the focus.
     func pressColumnKeys(_ count: Int) async throws {
         guard count > 0 else { return }
         let pane = try requirePane()
