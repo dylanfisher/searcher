@@ -694,6 +694,9 @@ private func selectedNames(_ pane: Pane) -> Set<String> {
         defer { held.release() }
 
         #expect(await disk.queue.perform(.rename(disk.path("docs"), to: "box")).phase == .done)
+        // The pane lists `box` as the rename back runs, so the tree maps rows from before the
+        // renames, which list `docs`, then most likely rows listing `box`.
+        await settle { disk.pane.state.listing?.row(named: "box") != nil }
         #expect(await disk.queue.perform(.rename(disk.path("box"), to: "docs")).phase == .done)
         held.release()
 
@@ -702,12 +705,12 @@ private func selectedNames(_ pane: Pane) -> Set<String> {
         try await image.detach(force: true)
     }
 
-    /// Rows that miss a folder being renamed under every name it had, as rows read during the
-    /// rename can, close it but keep it remembered: rows that list it under its new name show
-    /// it expanded. Here, with the tree's rows held back, the folder goes elsewhere, a rename
-    /// to `box` is announced, and the folder comes back as `box`: the tree maps the rows
-    /// without it, then the rows with `box`.
-    @Test func rowsMissingAFolderBeingRenamedKeepItRemembered() async throws {
+    /// Rows that miss a renamed folder under every name it had, as rows read during the rename
+    /// can, close it but keep it remembered once the rename has ended: rows that list it under
+    /// its new name show it expanded. Here, with the tree's rows held back, the folder goes
+    /// elsewhere, a rename to `box` is announced and ends, and the folder comes back as `box`:
+    /// the tree maps the rows without it, then the rows with `box`.
+    @Test func rowsMissingAFolderAfterItsRenameKeepItRemembered() async throws {
         let image = try await DiskImage("ListTreeAcrossFoldersTests")
         let disk = try await TreeDisk(
             at: image.mountPoint, device: try #require(image.device),
@@ -717,10 +720,41 @@ private func selectedNames(_ pane: Pane) -> Set<String> {
 
         try FileManager.default.moveItem(atPath: disk.path("docs"), toPath: disk.path("zzz"))
         await settle { disk.pane.state.listing?.row(named: "zzz") != nil }
-        try disk.tree.willRename(disk.path("docs"), to: disk.path("box"))
+        let tree = try disk.tree
+        tree.willRename(disk.path("docs"), to: disk.path("box"))
+        tree.renameEnded(disk.path("docs"), to: disk.path("box"), made: true)
         try FileManager.default.moveItem(atPath: disk.path("zzz"), toPath: disk.path("box"))
         await settle { disk.pane.state.listing?.row(named: "box") != nil }
         held.release()
+
+        try await expectExpanded(disk, as: "box")
+        disk.stop()
+        try await image.detach(force: true)
+    }
+
+    /// Rows that miss a folder whose rename is running aren't taken, however many come, so the
+    /// folder stays expanded: here the folder is elsewhere under two names in turn, each rows
+    /// taken or not before the next, while a rename to `box` runs, then comes back as `box`.
+    @Test func rowsMissingAFolderWhileItsRenameRunsAreNotTaken() async throws {
+        let image = try await DiskImage("ListTreeAcrossFoldersTests")
+        let disk = try await TreeDisk(
+            at: image.mountPoint, device: try #require(image.device),
+            expanding: ["docs", "docs/sub"])
+        let tree = try disk.tree
+        let root = tree.root
+        let isTaken = {
+            !root.remapIsRunning
+                && [root.mappedVersion, root.skippedVersion].contains(root.pane.stateVersion)
+        }
+
+        tree.willRename(disk.path("docs"), to: disk.path("box"))
+        try FileManager.default.moveItem(atPath: disk.path("docs"), toPath: disk.path("zzz"))
+        await settle { disk.pane.state.listing?.row(named: "zzz") != nil && isTaken() }
+        try FileManager.default.moveItem(atPath: disk.path("zzz"), toPath: disk.path("yyy"))
+        await settle { disk.pane.state.listing?.row(named: "yyy") != nil && isTaken() }
+        try FileManager.default.moveItem(atPath: disk.path("yyy"), toPath: disk.path("box"))
+        await settle { disk.pane.state.listing?.row(named: "box") != nil && isTaken() }
+        tree.renameEnded(disk.path("docs"), to: disk.path("box"), made: true)
 
         try await expectExpanded(disk, as: "box")
         disk.stop()

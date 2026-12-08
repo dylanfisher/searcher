@@ -336,7 +336,26 @@ public final class ListTree {
         }
         expanded[parent, default: [:]][new.name] = new
         guard let branch else { return }
-        child?.rename(to: new.name)
+        child?.rename(to: new.name, at: branch.pane.stateVersion)
+        remap(branch)
+    }
+
+    /// The rename of `from` to `to` announced by `willRename(_:to:)` ended, `made` or not: the
+    /// undo history tells every list's tree once it takes the operation in. Its branch's pending
+    /// names can go once none of its renames is running and newer rows list its name, so the
+    /// branch's rows are mapped again.
+    public func renameEnded(_ from: String, to: String, made: Bool) {
+        let old = Location(path: from)
+        let new = Location(path: to)
+        guard let parent = old.parent, new.parent == parent,
+            let branch = branches.values.first(where: { $0.pane.location == parent }),
+            let child = branch.children.first(where: { child in
+                [old.name, new.name].contains {
+                    $0 == child.name || child.pendingNames.contains($0)
+                }
+            }),
+            child.renameEnded(made: made)
+        else { return }
         remap(branch)
     }
 
@@ -364,7 +383,8 @@ public final class ListTree {
     }
 
     private func remapIfStale(_ branch: TreeBranch) {
-        guard branch.mappedVersion != branch.pane.stateVersion else { return }
+        let version = branch.pane.stateVersion
+        guard branch.mappedVersion != version, branch.skippedVersion != version else { return }
         remap(branch)
     }
 
@@ -457,8 +477,9 @@ public final class ListTree {
     /// remembers its new name (`willRename(_:to:)`), waits for the next one.
     ///
     /// An expanded folder stays while the rows list its name or one of its pending names, rows
-    /// from before a rename; once they list its name its pending names go, and a renamed
-    /// branch, whose pane lists the old path, gives way to one at the new path. Rows that
+    /// from before a rename; once rows newer than its last rename, with none running, list its
+    /// name, its pending names go, and a renamed branch, whose pane lists the old path, gives
+    /// way to one at the new path (`TreeBranch.isSettled(at:)`). Rows that
     /// decide and list none of its names close a branch with pending names but keep it
     /// remembered, as rows read during the rename can miss it; the next rows that decide list
     /// it or forget it.
@@ -476,14 +497,31 @@ public final class ListTree {
         found: [String: Int], folders: [(name: String, row: Int)], settles: Bool, decides: Bool
     ) {
         let showsFolders = listing?.filter.isEmpty ?? false
+        // Rows read while a rename runs can miss the folder under every name, and the next
+        // rows can too: they aren't taken, and the rename's end maps the rows again.
+        if decides,
+            branch.children.contains(where: { child in
+                child.renamesRunning > 0
+                    && ([child.name] + child.pendingNames).allSatisfy { found[$0] == nil }
+            })
+        {
+            branch.skippedVersion = stateVersion
+            return
+        }
+        branch.skippedVersion = nil
         var children: [TreeBranch] = []
         // Renamed folders the rows miss, read while a rename was under way.
         var missed: Set<String> = []
         for child in branch.children {
             if showsFolders, let row = found[child.name] {
-                if child.pane.location.name == child.name {
+                if !child.pendingNames.isEmpty, !child.isSettled(at: stateVersion) {
+                    // Rows from before a rename or during one: a rename back lists a name it
+                    // had, so the branch keeps its pending names until newer rows come.
                     child.row = row
-                    child.pendingNames = []
+                    children.append(child)
+                } else if child.pane.location.name == child.name {
+                    child.row = row
+                    child.dropPendingNames()
                     children.append(child)
                 } else {
                     // Renamed: its pane lists the old path, so a branch at the new one opens

@@ -84,13 +84,23 @@ public final class UndoHistory {
     private var lastPress: Task<OperationState?, Never>?
     private let log: @Sendable (String) -> Void
     /// What `reportRenames(to:_:)` was given: each follower, held weakly, and its report.
-    private var followers: [(follower: Weak, report: @MainActor (String, String) -> Void)] = []
+    private var followers: [(follower: Weak, report: @MainActor (RenameReport) -> Void)] = []
     /// The renames `willRun` reported for each operation still running, so its end can take
     /// back those it didn't make.
     private var announced: [FileOperationQueue.ID: [(from: String, to: String)]] = [:]
 
     private struct Weak {
         weak var object: AnyObject?
+    }
+
+    /// What `reportRenames(to:_:)` tells a follower of a rename: an item's path and the new one
+    /// in the same folder.
+    public enum RenameReport: Equatable, Sendable {
+        /// The rename is about to run.
+        case willRename(from: String, to: String)
+        /// The rename announced ended, `made` or not. One reported back, as its operation
+        /// didn't make it, is never made.
+        case ended(from: String, to: String, made: Bool)
     }
 
     /// Whether an undo or redo is waiting or running; the Undo and Redo items are off until it
@@ -140,12 +150,12 @@ public final class UndoHistory {
 
     /// Gives `report` each rename an operation is about to make, its item's path and the
     /// new one in the same folder, while `follower` is there: a rename's, and its undo's and
-    /// redo's, from any window (`FileOperation.renames`). One the operation ended without
-    /// making is reported back the other way once the history takes the operation in. The one
-    /// place a window learns of renames, so its lists keep a renamed folder expanded
-    /// (`ListTree.willRename(_:to:)`, 0148-list-tree.md).
+    /// redo's, from any window (`FileOperation.renames`). Once the history takes the operation
+    /// in, one it ended without making is reported back the other way, then each one reported
+    /// is reported ended. The one place a window learns of renames, so its lists keep a
+    /// renamed folder expanded (`ListTree.willRename(_:to:)`, 0148-list-tree.md).
     public func reportRenames(
-        to follower: AnyObject, _ report: @escaping @MainActor (String, String) -> Void
+        to follower: AnyObject, _ report: @escaping @MainActor (RenameReport) -> Void
     ) {
         followers.append((Weak(object: follower), report))
     }
@@ -157,18 +167,18 @@ public final class UndoHistory {
         let renames = operation.renames
         guard !renames.isEmpty else { return }
         announced[id] = renames
-        report(renames)
+        report(renames.map { .willRename(from: $0.from, to: $0.to) })
     }
 
-    private func report(_ renames: [(from: String, to: String)]) {
+    private func report(_ reports: [RenameReport]) {
         followers.removeAll { $0.follower.object == nil }
         for follower in followers {
-            for rename in renames { follower.report(rename.from, rename.to) }
+            for report in reports { follower.report(report) }
         }
     }
 
     /// Takes in `operation`, queued as `id`, which finished in `state`: each rename `willRun`
-    /// reported that it didn't make goes back, and an entry for what it changed, which clears
+    /// reported that it didn't make goes back, each one reported ends, and an entry for what it changed, which clears
     /// Redo. An operation that changed nothing adds nothing, and an undo's own end is taken in
     /// by `undo` and `redo`.
     func record(_ operation: FileOperation, _ state: OperationState, id: FileOperationQueue.ID) {
@@ -178,9 +188,17 @@ public final class UndoHistory {
         if let renames = announced.removeValue(forKey: id) {
             let made = Set(state.record.changes)
             // In reverse, so a chain goes back the way it came.
+            let back = renames.reversed().filter {
+                !made.contains(.moved(from: $0.from, to: $0.to))
+            }
+            .map { (from: $0.to, to: $0.from) }
+            report(back.map { .willRename(from: $0.from, to: $0.to) })
             report(
-                renames.reversed().filter { !made.contains(.moved(from: $0.from, to: $0.to)) }
-                    .map { (from: $0.to, to: $0.from) })
+                renames.map {
+                    .ended(
+                        from: $0.from, to: $0.to,
+                        made: made.contains(.moved(from: $0.from, to: $0.to)))
+                } + back.map { .ended(from: $0.from, to: $0.to, made: false) })
         }
         if case .undo = operation { return }
         let record = state.record

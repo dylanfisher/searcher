@@ -17,8 +17,16 @@ public final class TreeBranch {
     private(set) var name: String
     /// The names this branch's folder had before renames not yet shown by its parent's rows,
     /// oldest first: rows that list one of them, from before a rename, still show this
-    /// branch. Empty once the rows list `name`.
-    var pendingNames: [String] = []
+    /// branch. Empty once rows from after its renames list `name`.
+    private(set) var pendingNames: [String] = []
+    /// The renames announced for this branch's folder that haven't ended.
+    private(set) var renamesRunning = 0
+    /// Whether one of the renames since `pendingNames` was last empty was made.
+    private var madeRename = false
+    /// The parent pane's `stateVersion` at the last rename announced: rows of that version or
+    /// older are from before it, and may list `name` as a name it had before, as a rename
+    /// back does.
+    private(set) var announcedVersion = 0
     /// The depth of this branch's rows: 0 for the root's, one more per level below.
     public let depth: Int
     /// This branch's folder row in its parent's `listing`.
@@ -37,6 +45,9 @@ public final class TreeBranch {
     /// Whether every folder row this branch's rows bring is expanded too, until they show the
     /// whole folder (`ListTree.expandAll(_:in:)`).
     var expandsAll = false
+    /// The pane's `stateVersion` whose rows the tree didn't take, as they missed a folder being
+    /// renamed (`ListTree.finishRemap`); nil when it took the last ones.
+    var skippedVersion: Int?
     /// A remap of this branch's rows is running off the main thread.
     var remapIsRunning = false
     /// Something asked for a remap while one ran, so another runs once it lands.
@@ -56,11 +67,36 @@ public final class TreeBranch {
         mappedVersion = pane.stateVersion
     }
 
-    /// Takes `newName` for a rename about to run, keeping the name it had among its pending
-    /// names.
-    func rename(to newName: String) {
+    /// Takes `newName` for a rename about to run, announced while the parent pane's rows were
+    /// at `version`, keeping the name it had among its pending names.
+    func rename(to newName: String, at version: Int) {
         pendingNames.append(name)
         name = newName
+        renamesRunning += 1
+        announcedVersion = version
+    }
+
+    /// One of its announced renames ended, `made` or not; returns whether none is left
+    /// running. When none of them was made, the folder is where its rows from before show it,
+    /// so its pending names go at once.
+    func renameEnded(made: Bool) -> Bool {
+        madeRename = madeRename || made
+        renamesRunning = max(renamesRunning - 1, 0)
+        guard renamesRunning == 0 else { return false }
+        if !madeRename { dropPendingNames() }
+        return true
+    }
+
+    /// Forgets the names it had: its parent's rows show it under `name`.
+    func dropPendingNames() {
+        pendingNames = []
+        madeRename = false
+    }
+
+    /// Whether rows of the parent pane at `version` that list `name` show the folder as its
+    /// renames left it: none is running and the rows are newer than the last announced.
+    func isSettled(at version: Int) -> Bool {
+        renamesRunning == 0 && version > announcedVersion
     }
 
     /// The rows this branch shows beneath its folder row: its own and every expanded folder's
