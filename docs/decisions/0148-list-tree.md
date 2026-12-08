@@ -26,7 +26,8 @@ offline states and folder monitors are a pane's. The list is a plain `NSTableVie
   as the owner's would). The branch's pane knows its tree (`containingTree`), as a column's knows
   its trail. Its `onChange` belongs to the tree, which reports through the owner's. The owner
   holds the tree; the tree and its root branch hold the owner unowned, so a pane dropped
-  without `close()` is still released.
+  without `close()` is still released. So nothing outside the owner may hold a `ListTree`
+  strongly: TV.4's view reaches it through the pane (`Pane.listTree`) each time.
 - **The row map.** The tree's root is a `TreeBranch` over the owner's own pane. Each branch
   keeps its expanded children in row order and running totals of the rows each shows beneath its
   folder row. `item(atRow:)` is a binary search over the children's start rows per level, down
@@ -42,22 +43,35 @@ offline states and folder monitors are a pane's. The list is a plain `NSTableVie
   with the rows they count. A branch with no expanded or remembered folders takes its rows at
   once, since there is nothing to find. The view reads the listing from the tree, as TV.3's
   `ListingItem` carries one.
-- **Closing.** A branch closes, with every branch below it, when its parent's rows no longer list
-  it as a folder (removed, renamed, hidden, or the parent can't be listed), as a removed folder's
-  column closes ([0103](0103-column-trail-from-the-root.md)); when its volume goes
+- **Closing.** A branch closes and is forgotten, with every branch below it, when its parent's
+  rows tell that it went: a whole, unfiltered listing, or a server's rows, that doesn't list it
+  as a folder (removed, renamed or hidden), as a removed folder's column closes
+  ([0103](0103-column-trail-from-the-root.md)). Rows that can't tell (none while loading, a
+  failure, a first batch or cached rows without it) close its branch but keep it expanded, as a
+  collapse of the parent does, and the rows that tell expand it again. A reload keeps the rows
+  shown until new ones land, slow and offline keep them too, so a refresh, a remount or a sort
+  closes nothing, as Finder keeps a refreshed window's tree. It also closes when its volume goes
   (`VolumeEvents.didUnmount` closes the branch, not the owner,
   [0140](0140-unmount-goes-to-the-root.md)); and the whole tree closes when the owner navigates
   or switches to columns. Closing a branch closes its pane (`Pane.close`), so its load is
   cancelled and its monitor stopped.
+- **A filter shows flat rows.** Filtered rows show no folder's rows, as TV.2 shows the list's
+  filtered rows flat: while the list's filter has text, every branch closes but stays
+  expanded, a name the filter hides counts as still there, and expand does nothing. Clearing
+  the filter expands them again as the rows land, and forgets any that the whole rows then
+  don't list. Closing the branches rather than keeping them open but unshown keeps the row map
+  to one rule (a branch is open only under a row it is shown under) and stops their loads and
+  monitors while hidden; the cost is that they list again when the filter clears, from
+  `RecentListings` when it keeps them.
 - **Collapse keeps what is below.** `collapse` closes the branch and the branches below it but
   keeps the folders expanded below it, by folder and name; expanding it again expands each of
   them as its parent's rows list it. `collapse(_:all:)` with `all` (Collapse All) forgets them,
   on an expanded folder or a collapsed one alike, so Option-← on a collapsed folder and then a
   plain expand shows its rows alone. A branch closing because its row or volume went forgets
   them too, and so does a remembered folder that its parent's rows no longer list once they
-  show the whole folder: removed, renamed or hidden while collapsed is the same as while open. `expand(_:all:)` with `all`
-  (Expand All) expands every folder row each branch's rows bring, until they show the whole
-  folder; a collapse in that branch stops it there.
+  show the whole folder: removed, renamed or hidden while collapsed is the same as while open.
+  `expand(_:all:)` with `all` (Expand All) expands every folder row each branch's rows bring,
+  until they show the whole folder; a collapse in that branch stops it there.
 - **Settings.** The owner's `setSort` sorts every branch. Hidden files and folders first are
   app-wide `Settings`, which every branch's pane observes as any pane does.
 
@@ -92,5 +106,5 @@ to the owner yet; TV.2 does that at the `containingTrail` sites.
 
 Expand All opens a pane, a load and, from TV.4, a folder monitor per folder; TV.7 measures it.
 No bench was run for this step: the lookups are a binary search per level, which the test
-`aRowLookupWithTwentyBranchesDoesNoWorkPerEntry` counts with `ListTree.mainWork`. Benches to run
-once TV.4 shows the tree: B2, B6, B9 and B10 (TV.7).
+`aRowLookupWithTwentyBranchesDoesNoWorkPerEntry` counts with `ListTree.mainWork`. Benches to
+run once TV.4 shows the tree: B2, B6, B9 and B10 (TV.7).

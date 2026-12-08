@@ -362,7 +362,139 @@ func closingAMiddleBranchOfThreeLevelsDropsEveryRowBelowIt(way: MiddleClose) asy
     await settle { released == nil }
 }
 
-// MARK: - Random edits against a naive flattening
+// MARK: - Filters and reloads
+
+/// A filter on the list shows its matching rows flat, and the expanded folders come back as
+/// they were once it clears.
+@MainActor @Test func aFilterShowsTheRootsRowsFlatAndTheTreeComesBackWhenItClears() async {
+    let fixture = await loadedPane()
+    let pane = fixture.pane
+    pane.expand("docs")
+    await settle { tree(pane).count == 5 }
+    branchPane("docs", in: pane, of: pane).expand("sub")
+    await settle { tree(pane).count == 6 }
+
+    pane.setFilter("zzz")
+    await settle { tree(pane).count == 0 }
+    // `docs` matches and stays a flat row: the tree shows no folder's rows while filtered.
+    pane.setFilter("o")
+    await settle { shown(tree(pane)) == ["docs", "other"] }
+    await drainMainQueue()
+    #expect(shown(tree(pane)) == ["docs", "other"])
+    // A filtered list expands nothing.
+    pane.expand("other")
+    #expect(tree(pane).branch(named: "other", in: pane) == nil)
+
+    pane.setFilter("")
+
+    await settle {
+        shown(tree(pane)) == ["a.txt", "docs", "  sub", "    deep.txt", "  x.txt", "other"]
+    }
+    #expect(agreesBothWays(tree(pane)))
+}
+
+/// A folder removed while the list is filtered is forgotten once the filter clears and the full
+/// rows lack it, so a folder made later by that name isn't expanded.
+@MainActor @Test func aFolderRemovedWhileFilteredIsForgottenOnceTheFilterClears() async {
+    let fixture = await loadedPane()
+    let pane = fixture.pane
+    pane.expand("docs")
+    await settle { tree(pane).count == 5 }
+    pane.setFilter("o")
+    await settle { shown(tree(pane)) == ["docs", "other"] }
+
+    pane.apply(.patches([.remove(name: "docs")]), at: pane.location)
+    await settle { shown(tree(pane)) == ["other"] }
+    pane.setFilter("")
+    await settle { shown(tree(pane)) == ["a.txt", "other"] }
+    pane.apply(.patches([.update(folder("docs"))]), at: pane.location)
+
+    await settle { shown(tree(pane)) == ["a.txt", "docs", "other"] }
+    await drainMainQueue()
+    #expect(shown(tree(pane)) == ["a.txt", "docs", "other"])
+}
+
+enum Reload: CaseIterable {
+    case owner, branch, volumeMount, sort, slow, offline, partialListingIt
+}
+
+/// A reload keeps the rows the pane shows until new ones land, so no expanded folder closes:
+/// the same branch panes stay open, as Finder keeps a refreshed window's tree.
+@MainActor @Test(arguments: Reload.allCases)
+func aReloadKeepsTheTreeOpen(way: Reload) async throws {
+    let root = "/tv1-reload-\(way)"
+    let fixture = await threeLevels(at: root)
+    let pane = fixture.pane
+    let docs = branchPane("docs", in: pane, of: pane)
+    let sub = branchPane("sub", in: docs, of: pane)
+    let before = shown(tree(pane))
+    let listing = try #require(pane.state.listing)
+
+    switch way {
+    case .owner:
+        pane.reload()
+    case .branch:
+        docs.reload()
+    case .volumeMount:
+        VolumeEvents.didMount(at: root)
+    case .sort:
+        pane.setSort(.kind, ascending: true)
+    case .slow:
+        pane.state = .slow(.init(listing: listing, listedAt: Date(), isComplete: true))
+        pane.reportChange()
+    case .offline:
+        pane.goOffline()
+        pane.reportChange()
+    case .partialListingIt:
+        pane.state = .partial(listing)
+        pane.reportChange()
+    }
+
+    await settle { tree(pane).count == before.count && !pane.loadIsRunning }
+    await drainMainQueue()
+    #expect(shown(tree(pane)) == before)
+    #expect(branchPane("docs", in: pane, of: pane) === docs && !docs.isClosed)
+    #expect(branchPane("sub", in: docs, of: pane) === sub && !sub.isClosed)
+}
+
+enum Incomplete: CaseIterable {
+    case loading, failed, partialLackingIt, cachedLackingIt
+}
+
+/// Rows that can't tell whether an expanded folder is still there (none, a failure, a first
+/// batch or cached rows without it) close its branch but keep it expanded: full rows that list
+/// it expand it again, with the folders below it.
+@MainActor @Test(arguments: Incomplete.allCases)
+func rowsThatCantTellKeepTheFoldersExpanded(way: Incomplete) async {
+    for inBranch in [false, true] {
+        let fixture = await threeLevels(at: "/tv1-incomplete-\(way)-\(inBranch)")
+        let pane = fixture.pane
+        let before = shown(tree(pane))
+        let target = inBranch ? branchPane("docs", in: pane, of: pane) : pane
+        let lacking = await Task.detached { Listing([folder("other")]) }.value
+        let held = inBranch ? branchPane("sub", in: target, of: pane) : target
+
+        switch way {
+        case .loading:
+            target.state = .loading
+        case .failed:
+            target.state = .failed(ListingError(path: target.location.folderPath, code: EACCES))
+        case .partialLackingIt:
+            target.state = .partial(lacking)
+        case .cachedLackingIt:
+            target.state = .cachedRefreshing(lacking, listedAt: Date())
+        }
+        target.reportChange()
+        await settle { held.isClosed || (!inBranch && tree(pane).count < before.count) }
+        await drainMainQueue()
+        target.reload()
+
+        await settle { shown(tree(pane)) == before }
+        #expect(agreesBothWays(tree(pane)), "\(way), in a branch: \(inBranch)")
+    }
+}
+
+// MARK: - Random edits against the test's own model
 
 /// A four-level tree with hidden files and folders in it.
 private let deepFolders: [String: [DirectoryEntry]] = [
@@ -375,6 +507,10 @@ private let deepFolders: [String: [DirectoryEntry]] = [
     "/q/b": [file("k1"), folder(".hb")],
     "/q/b/.hb": [file("z")],
 ]
+
+/// The names a random step adds.
+private let addedPrefixes = ["0", "g", "n", "zz"]
+private let randomSteps = 150
 
 /// Every branch of `tree`, the root's included.
 @MainActor
@@ -401,97 +537,223 @@ private func isSettled(_ tree: ListTree) -> Bool {
     }
 }
 
-/// The tree's rows walked one by one: each pane's rows, each expanded folder's rows after its
-/// row.
-@MainActor
-private func naiveRows(_ tree: ListTree, in pane: Pane, depth: Int = 0) -> [ListTree.Item] {
-    guard let listing = tree.listing(of: pane) else { return [] }
-    var rows: [ListTree.Item] = []
-    for row in 0..<listing.count {
-        rows.append(ListTree.Item(pane: pane, row: row, depth: depth))
-        if let branch = tree.branch(named: listing[row].name, in: pane) {
-            rows += naiveRows(tree, in: branch.pane, depth: depth + 1)
+/// The test's account of what the tree should show, kept from the steps alone: what each
+/// folder holds, which folders are expanded (open or remembered), the hidden-files setting, the
+/// filter and the sort, as each name's place in it.
+private struct TreeModel {
+    var disk: [String: [DirectoryEntry]]
+    var expanded: Set<String> = []
+    var showsHidden = false
+    var filter = NameFilter()
+    var rank: [String: Int]
+
+    static let root = "/q"
+
+    static func path(of name: String, in folder: String) -> String { "\(folder)/\(name)" }
+
+    /// `folder`'s rows: its entries the hidden-files setting shows, in the sort.
+    func rows(of folder: String) -> [DirectoryEntry] {
+        (disk[folder] ?? []).filter { showsHidden || !$0.name.hasPrefix(".") }
+            .sorted { rank[$0.name]! < rank[$1.name]! }
+    }
+
+    /// The folders whose rows show: the root, and each expanded folder its parent shows, while
+    /// nothing is filtered.
+    var openFolders: [String] {
+        guard filter.isEmpty else { return [Self.root] }
+        var open: [String] = []
+        var waiting = [Self.root]
+        while let folder = waiting.popLast() {
+            open.append(folder)
+            for entry in rows(of: folder) where entry.type == .directory {
+                let path = Self.path(of: entry.name, in: folder)
+                if expanded.contains(path) { waiting.append(path) }
+            }
+        }
+        return open
+    }
+
+    func isOpen(_ path: String) -> Bool { openFolders.contains(path) }
+
+    mutating func forget(under path: String) {
+        expanded = expanded.filter { !isPath($0, atOrUnder: path) }
+    }
+
+    /// Forgets each expanded folder that the full, unfiltered rows of its open parent don't
+    /// list, top down.
+    mutating func forgetUnlisted() {
+        guard filter.isEmpty else { return }
+        var waiting = [Self.root]
+        while let folder = waiting.popLast() {
+            let listed = Set(rows(of: folder).filter { $0.type == .directory }.map(\.name))
+            for path in expanded where Location(path: path).parent?.path == folder {
+                let name = Location(path: path).name
+                if listed.contains(name) {
+                    waiting.append(path)
+                } else {
+                    forget(under: path)
+                }
+            }
         }
     }
-    return rows
+
+    /// The rows the tree should show, as each one's path and depth.
+    func flatRows() -> [String] {
+        guard filter.isEmpty else {
+            return rows(of: Self.root).filter {
+                filter.matches(foldedName: NameSortKey.fold($0.name))
+            }.map { Self.path(of: $0.name, in: Self.root) }
+        }
+        var flat: [String] = []
+        func walk(_ folder: String, _ depth: Int) {
+            for entry in rows(of: folder) {
+                let path = Self.path(of: entry.name, in: folder)
+                flat.append(String(repeating: "  ", count: depth) + path)
+                if entry.type == .directory, expanded.contains(path) { walk(path, depth + 1) }
+            }
+        }
+        walk(Self.root, 0)
+        return flat
+    }
+}
+
+/// Each name's row in a listing of every name the test uses, in each sort.
+private func ranks() async -> [String: [String: Int]] {
+    var entries: [String: DirectoryEntry] = [:]
+    for entry in deepFolders.values.joined() { entries[entry.name] = entry }
+    for prefix in addedPrefixes {
+        for step in 0..<randomSteps { entries["\(prefix)\(step)"] = file("\(prefix)\(step)") }
+    }
+    let all = Array(entries.values)
+    return await Task.detached {
+        var ranks: [String: [String: Int]] = [:]
+        for column in [SortColumn.name, .kind] {
+            for ascending in [true, false] {
+                let listing = Listing(all, column: column, ascending: ascending)
+                ranks["\(column) \(ascending)"] = Dictionary(
+                    uniqueKeysWithValues: (0..<listing.count).map { (listing[$0].name, $0) })
+            }
+        }
+        return ranks
+    }.value
 }
 
 @MainActor @Test(arguments: Array(1...8) as [UInt64])
-func randomEditsKeepTheRowMapEqualToANaiveFlattening(seed: UInt64) async {
+func randomEditsShowWhatTheModelSays(seed: UInt64) async {
     var random = SeededGenerator(seed: seed)
-    let fixture = PaneFixture(at: "/q", folders: deepFolders)
-    let pane = fixture.pane
+    let ranks = await ranks()
+    var model = TreeModel(disk: deepFolders, rank: ranks["\(SortColumn.name) true"]!)
+    let lister = StubLister(deepFolders)
+    let pane = Pane(
+        location: Location(path: TreeModel.root), service: ListingService(lister: lister),
+        systemActions: StubSystemActions(), settings: untouchedSettings())
+    let tab = Tab(pane: pane)
     await settle { pane.state.isLoaded }
     pane.expand("a")
+    model.expanded.insert("/q/a")
     let tree = tree(pane)
     var log: [String] = []
-    for step in 0..<150 {
+
+    /// The pane of the open folder `path`.
+    func openPane(at path: String) -> Pane? {
+        allBranches(tree).first { $0.pane.location == Location(path: path) }?.pane
+    }
+
+    for step in 0..<randomSteps {
         await settle { isSettled(tree) }
-        let branches = allBranches(tree)
-        let target = branches.randomElement(using: &random)!
-        let rows =
-            tree.listing(of: target.pane).map { listing in
-                (0..<listing.count).map { listing[$0] }
-            } ?? []
-        switch Int.random(in: 0..<9, using: &random) {
+        let folder = model.openFolders.randomElement(using: &random)!
+        guard let target = openPane(at: folder) else {
+            Issue.record("no pane at \(folder); seed \(seed), steps: \(log)")
+            return
+        }
+        let folders = model.rows(of: folder).filter { $0.type == .directory }
+        var reloaded: Set<ObjectIdentifier>?
+        switch Int.random(in: 0..<11, using: &random) {
         case 0, 1, 2:
-            let folders = rows.filter {
-                $0.type == .directory && tree.branch(named: $0.name, in: target.pane) == nil
-            }
-            guard let name = folders.randomElement(using: &random)?.name else { continue }
-            log.append("expand \(name) in \(target.pane.location.folderPath)")
-            target.pane.expand(name)
+            guard let entry = folders.randomElement(using: &random) else { continue }
+            let path = TreeModel.path(of: entry.name, in: folder)
+            log.append("expand \(path)")
+            target.expand(entry.name)
+            if model.filter.isEmpty { model.expanded.insert(path) }
         case 3:
-            guard let parent = target.parent else { continue }
+            guard let entry = folders.randomElement(using: &random) else { continue }
+            let path = TreeModel.path(of: entry.name, in: folder)
             let all = Bool.random(using: &random)
-            log.append("collapse \(target.name) all: \(all)")
-            parent.pane.collapse(target.name, all: all)
+            log.append("collapse \(path) all: \(all)")
+            if all {
+                model.forget(under: path)
+            } else if model.isOpen(path) {
+                model.expanded.remove(path)
+            }
+            target.collapse(entry.name, all: all)
         case 4:
-            let name = ["0", "g", "n", "zz"].randomElement(using: &random)! + "\(step)"
-            log.append("add \(name) in \(target.pane.location.folderPath)")
-            target.pane.apply(.patches([.update(file(name))]), at: target.pane.location)
+            let name = addedPrefixes.randomElement(using: &random)! + "\(step)"
+            log.append("add \(name) in \(folder)")
+            let entry = file(name)
+            model.disk[folder] = (model.disk[folder] ?? []).filter { $0.name != name } + [entry]
+            lister.set(folder, to: model.disk[folder]!)
+            target.apply(.patches([.update(entry)]), at: target.location)
         case 5:
-            guard let entry = rows.randomElement(using: &random) else { continue }
-            log.append("remove \(entry.name) in \(target.pane.location.folderPath)")
-            target.pane.apply(.patches([.remove(name: entry.name)]), at: target.pane.location)
+            guard let entry = model.disk[folder]?.randomElement(using: &random) else { continue }
+            log.append("remove \(entry.name) in \(folder)")
+            model.disk[folder]?.removeAll { $0.name == entry.name }
+            lister.set(folder, to: model.disk[folder]!)
+            target.apply(.patches([.remove(name: entry.name)]), at: target.location)
         case 6:
-            guard case .folder(let path) = target.pane.location,
-                let folder = deepFolders[path]?.filter({ $0.type == .directory })
+            guard
+                let entry = deepFolders[folder]?.filter({ $0.type == .directory })
                     .randomElement(using: &random)
             else { continue }
-            log.append("add back \(folder.name) in \(path)")
-            target.pane.apply(.patches([.update(folder)]), at: target.pane.location)
+            log.append("add back \(entry.name) in \(folder)")
+            model.disk[folder] =
+                (model.disk[folder] ?? []).filter { $0.name != entry.name } + [entry]
+            lister.set(folder, to: model.disk[folder]!)
+            target.apply(.patches([.update(entry)]), at: target.location)
         case 7:
             let column = [SortColumn.name, .kind].randomElement(using: &random)!
             let ascending = Bool.random(using: &random)
             log.append("sort \(column) ascending: \(ascending)")
+            model.rank = ranks["\(column) \(ascending)"]!
             pane.setSort(column, ascending: ascending)
+        case 8:
+            log.append("hidden files \(!model.showsHidden)")
+            model.showsHidden.toggle()
+            pane.settings.showHidden = model.showsHidden
+        case 9:
+            let text = ["", "", "a", "1", "zz"].randomElement(using: &random)!
+            log.append("filter \"\(text)\"")
+            model.filter = NameFilter(text)
+            pane.setFilter(text)
         default:
-            log.append("hidden files \(!pane.settings.showHidden)")
-            pane.settings.showHidden.toggle()
+            log.append("reload \(folder)")
+            reloaded = Set(allBranches(tree).map { ObjectIdentifier($0.pane) })
+            target.reload()
         }
         await settle { isSettled(tree) }
-        let naive = naiveRows(tree, in: pane)
+        model.forgetUnlisted()
         let context = "seed \(seed), steps: \(log.joined(separator: "; "))"
-        guard tree.count == naive.count else {
-            Issue.record("count \(tree.count), walked \(naive.count); \(context)")
+        let expected = model.flatRows()
+        let rows = (0..<tree.count).map { flat in
+            let item = tree.item(atRow: flat)
+            let name = tree.listing(of: item.pane).map { $0[item.row].name } ?? "?"
+            return String(repeating: "  ", count: item.depth)
+                + TreeModel.path(of: name, in: item.pane.location.folderPath)
+        }
+        guard rows == expected else {
+            Issue.record("rows \(rows), expected \(expected); \(context)")
             return
         }
-        for (flat, item) in naive.enumerated() {
-            let found = tree.item(atRow: flat)
-            guard found.pane === item.pane, found.row == item.row, found.depth == item.depth,
-                tree.flatRow(of: item.pane, row: item.row) == flat
-            else {
-                Issue.record("row \(flat) disagrees; \(context)")
-                return
-            }
+        guard agreesBothWays(tree) else {
+            Issue.record("lookups disagree; \(context)")
+            return
         }
-        for branch in allBranches(tree) {
+        if let reloaded {
             #expect(
-                tree.listing(of: branch.pane)?.count == branch.pane.state.listing?.count,
-                "\(context)")
+                Set(allBranches(tree).map { ObjectIdentifier($0.pane) }) == reloaded,
+                "a reload closed a branch; \(context)")
         }
     }
+    _ = tab
 }
 
 #if DEBUG

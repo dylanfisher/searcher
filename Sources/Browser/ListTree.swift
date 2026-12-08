@@ -25,9 +25,9 @@ public final class ListTree {
     /// Every branch, the root's included, by its pane.
     private var branches: [ObjectIdentifier: TreeBranch] = [:]
     /// The folders expanded, by name with their locations, under the folder whose rows hold
-    /// them. A collapse keeps
-    /// the ones below the collapsed folder, so expanding it again expands them as its rows list
-    /// them; Collapse All, a folder's row going and its volume going forget them.
+    /// them. A collapse keeps the ones below the collapsed folder, so expanding it again expands
+    /// them as its rows list them; Collapse All, a folder's row going and its volume going
+    /// forget them.
     private var expanded: [Location: [String: Location]] = [:]
     /// Goes up each time the rows the tree shows change, so a view can tell when to reload.
     public private(set) var version = 0
@@ -122,7 +122,8 @@ public final class ListTree {
     /// Expands the folder row `name` in `pane`'s rows: its branch lists the folder at
     /// `ListingLoad.Priority.visible`, and its rows show once they land. With `all`, every
     /// folder below it too, each level as its rows land (Expand All). Does nothing for a name
-    /// the rows don't list as a folder, or a pane that isn't the tree's.
+    /// the rows don't list as a folder, in filtered rows, which show no folder's rows, or for a
+    /// pane that isn't the tree's.
     func expand(_ name: String, in pane: Pane, all: Bool) {
         guard let parent = branches[ObjectIdentifier(pane)] else { return }
         if let child = child(named: name, of: parent) {
@@ -130,7 +131,8 @@ public final class ListTree {
             expandAll(child)
             return
         }
-        guard let listing = parent.listing, let row = listing.row(named: name),
+        guard let listing = parent.listing, listing.filter.isEmpty,
+            let row = listing.row(named: name),
             let location = folder(atRow: row, of: listing, in: parent)
         else { return }
         let child = makeBranch(named: name, atRow: row, at: location, in: parent)
@@ -289,11 +291,11 @@ public final class ListTree {
         let names = open + remembered
         let scans = branch.expandsAll
         let settles = Self.settlesExpandAll(state)
-        let isComplete = state.showsCompleteListing
-        guard let listing = state.listing, !names.isEmpty || scans else {
+        let decides = Self.decides(state, at: branch.pane.location)
+        guard let listing = state.listing, listing.filter.isEmpty, !names.isEmpty || scans else {
             finishRemap(
                 branch, listing: state.listing, at: version, found: [:], folders: [],
-                settles: settles, isComplete: isComplete)
+                settles: settles, decides: decides)
             return
         }
         branch.remapIsRunning = true
@@ -321,7 +323,7 @@ public final class ListTree {
                     guard generation == branch.childrenGeneration else { return self.remap(branch) }
                     self.finishRemap(
                         branch, listing: listing, at: version, found: found, folders: folders,
-                        settles: settles, isComplete: isComplete)
+                        settles: settles, decides: decides)
                     self.owner.reportChange()
                     if branch.remapIsWanted {
                         branch.remapIsWanted = false
@@ -344,28 +346,45 @@ public final class ListTree {
         }
     }
 
+    /// Whether rows in `state` tell for each folder whether it is there: a whole, unfiltered
+    /// listing, or a server's rows, which are its shares as the mount table has them
+    /// (docs/decisions/0115-server-shares.md). A filter hides rows that are still there, and
+    /// no rows, a failure, a first batch or cached rows can't tell.
+    private static func decides(_ state: ListingState, at location: Location) -> Bool {
+        guard let listing = state.listing, listing.filter.isEmpty else { return false }
+        return state.showsCompleteListing || !location.isFolder
+    }
+
     /// Takes `listing` as `branch`'s rows at `version`, with `found` the rows of the folders
-    /// expanded or remembered in it and `folders` its folder rows while it expands all. An
-    /// expanded folder its rows no longer list as a folder closes, and is forgotten with the
-    /// folders below it, as a removed folder's column closes (0103-column-trail-from-the-root.md).
-    /// So is a remembered one that rows showing the whole folder (`isComplete`) don't list, so
-    /// a folder that went, or was hidden, while collapsed doesn't come back expanded.
+    /// expanded or remembered in it and `folders` its folder rows while it expands all.
+    ///
+    /// Filtered rows show no folder's rows, so the tree is flat while a filter is typed. Rows
+    /// that `decides` tell which folders went: an expanded folder they don't list as a folder
+    /// closes and is forgotten with the folders below it, as a removed folder's column closes
+    /// (0103-column-trail-from-the-root.md), and so is a remembered one, so a folder that went,
+    /// or was hidden, while collapsed doesn't come back expanded. Any other rows that don't
+    /// show an expanded folder (filtered, none, a failure, a first batch or cached rows) close
+    /// its branch but keep it expanded, as a collapse of its parent would, so rows that tell
+    /// expand it again.
     private func finishRemap(
         _ branch: TreeBranch, listing: Listing?, at stateVersion: Int, found: [String: Int],
-        folders: [(name: String, row: Int)], settles: Bool, isComplete: Bool
+        folders: [(name: String, row: Int)], settles: Bool, decides: Bool
     ) {
+        let showsFolders = listing?.filter.isEmpty ?? false
         var children: [TreeBranch] = []
         for child in branch.children {
-            if listing != nil, let row = found[child.name] {
+            if showsFolders, let row = found[child.name] {
                 child.row = row
                 children.append(child)
-            } else {
+            } else if decides {
                 expanded[branch.pane.location]?[child.name] = nil
                 forget(under: child.pane.location)
                 close(child)
+            } else {
+                close(child)
             }
         }
-        if listing != nil, isComplete {
+        if decides {
             let open = Set(children.map(\.name))
             for (name, location) in expanded[branch.pane.location] ?? [:]
             where !open.contains(name) && found[name] == nil {
@@ -374,7 +393,7 @@ public final class ListTree {
             }
         }
         var made: [TreeBranch] = []
-        if let listing {
+        if let listing, showsFolders {
             var shown = Set(children.map(\.name))
             let remembered = Set((expanded[branch.pane.location] ?? [:]).keys).subtracting(shown)
             var wanted = remembered.compactMap { name in found[name].map { (name, $0) } }
@@ -388,7 +407,8 @@ public final class ListTree {
             }
         }
         let expandsAll = branch.expandsAll
-        if settles { branch.expandsAll = false }
+        // Filtered rows expand nothing yet; the rows the filter clears to do.
+        if settles, listing?.filter.isEmpty ?? true { branch.expandsAll = false }
         grow(branch, by: branch.map(listing, at: stateVersion, children: children + made))
         version += 1
         // Each remap can grow `branch`, so they start once its children are in row order.
