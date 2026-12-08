@@ -570,6 +570,20 @@ private func failRename(_ from: String, to: String, in pane: Pane) {
     #expect(pane.columnKeptTree?.tree.selection == [other: [ExactName("x.txt")]])
 }
 
+/// In column mode, a made rename onto an expanded folder's name means that folder was gone:
+/// the folders kept below it, the selection in its rows and the cursor there go with it.
+@MainActor @Test func aMadeRenameOntoAKeptFolderInColumnsDropsWhatItHeld() async throws {
+    let (fixture, _) = try await columnsKeepingATree()
+    let pane = fixture.pane
+
+    pane.renameEnded("/r/other", to: "/r/docs", made: true)
+
+    let kept = try #require(pane.columnKeptTree?.tree)
+    #expect(kept.expanded == [Location(path: "/r/docs")])
+    #expect(kept.selection.isEmpty)
+    #expect(kept.cursor == nil && kept.cursorFolder == nil)
+}
+
 /// In column mode, a made rename of the list's own folder moves the folder the list left with
 /// its tree, so the list comes back at the new path expanded as it was.
 @MainActor @Test func aMadeRenameOfTheListsFolderInColumnsMovesTheKeptTree() async throws {
