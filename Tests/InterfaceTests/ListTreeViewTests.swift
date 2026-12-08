@@ -13,7 +13,8 @@ import Testing
 // monitors, and the app's queue (0148-list-tree.md).
 
 /// A window at a temporary folder holding `paths`, a folder's ending in a slash, its list pane
-/// focused, its list and its folders watched. By default: `a.txt`, `docs` with `inner.txt`,
+/// focused, its list and its folders watched, its service keeping recent listings as the app's
+/// does. By default: `a.txt`, `docs` with `inner.txt`,
 /// `sub` holding `deep.txt` and `zeta.txt`, and `other.txt`.
 @MainActor
 private struct TreeView {
@@ -38,8 +39,10 @@ private struct TreeView {
             }
         }
         let settings = untouchedSettings()
+        // Recent listings on, as the app has them, so Back shows a folder's kept rows at once.
         let pane = Pane(
-            location: Location(path: folder.url.path), service: ListingService(),
+            location: Location(path: folder.url.path),
+            service: ListingService(recentListings: RecentListings()),
             systemActions: StubSystemActions(), settings: settings, isFocused: true)
         self.pane = pane
         let queue = FileOperationQueue(prompts: .unexpected) { _ in }
