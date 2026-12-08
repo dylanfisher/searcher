@@ -36,10 +36,10 @@ extension Pane {
     ///
     /// In list mode the pane takes back its folder, selection, expanded folders and filter, and
     /// the history goes back to what it was, so the folders sprung through are no steps of it.
-    /// The folders expand again as their parents' rows list them (`restoreTree`). In column mode each
-    /// column the trail still has takes back its selection, left to right, and the focus goes
-    /// back to its column. Going back is no visit for the palette either. Does nothing when no
-    /// folder sprang open.
+    /// The folders expand again as their parents' rows list them (`restoreTree`). In column
+    /// mode each column the trail still has takes back its selection, left to right, and the
+    /// focus goes back to its column. Going back is no visit for the palette either. Does
+    /// nothing when no folder sprang open.
     public func springBack() {
         let owner = containingTrail?.owner ?? listPane
         guard let origin = owner.springOrigin else { return }

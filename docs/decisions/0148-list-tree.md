@@ -382,10 +382,10 @@ folder renamed by another app shows collapsed.
   restore whose folder is gone shows the others, and one that is a file now is forgotten. There
   is no second path. A saved folder not under the list's folder is dropped. Rows the pane has
   in the turn it moves, the recent listings' kept rows on Back, are mapped at once, so the
-  folders expand from them before the listing lands. Each folder's saved selection waits for its branch and is
-  that pane's selection from the start, so its rows resolve it as they resolve any restored
-  selection, dropping names a whole listing lacks; the part with the cursor gives the tree its
-  cursor. A selection made in the tree before a folder opens drops what is still waiting.
+  folders expand from them before the listing lands. Each folder's saved selection waits for
+  its branch and is that pane's selection from the start, so its rows resolve it as they
+  resolve any restored selection, dropping names a whole listing lacks; the part with the
+  cursor gives the tree its cursor. A selection made in the tree before a folder opens drops what is still waiting.
 - **A server's own shares** expanded in the server's rows aren't kept: a share's row is named
   for the share, and the path of its mount point doesn't give that name back. The folders kept
   below such a share come back as kept below a collapsed folder.
@@ -455,6 +455,16 @@ path. `TabState` reads the same values (`Pane.keptTree`).
   expand at once from those rows as their branches list.
 - **A spring back** keeps the tree with where the pane was at the first spring
   (`SpringOrigin.tree`) and restores it after the move back, before the filter.
+
+- **The anchor comes back too.** `KeptTree` keeps the anchor and its folder as it keeps the
+  cursor, so a selection made with Shift-↓ across levels extends from where it did after a
+  switch to columns and back, a split or a spring back. `TabState` and Back keep no anchor, as
+  before.
+- **A rename in column mode** reaches the kept tree through the announcement every rename,
+  undo and redo makes before it runs (`Pane.willRename(_:to:)`, the path TV.5's
+  `ListTree.willRename` takes), so the folder shows expanded under its new name when the list
+  comes back. A trashed folder needs nothing: the restore forgets a folder its parent's rows
+  don't list.
 
 Known limits: a split of a pane in column mode doesn't copy the kept folders, so the copy
 switched to the list shows nothing expanded. A navigation in column mode keeps them, so a list

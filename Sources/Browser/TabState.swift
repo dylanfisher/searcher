@@ -2,7 +2,8 @@ import Base
 
 /// A tab as plain values: its layout, with ratios, focus, focus history and zoom, and for each
 /// leaf the pane's location, view mode, Back and Forward history, selection by name and sort,
-/// and in list mode its expanded folders with the selection in each. The only `Codable` form of
+/// and its list's expanded folders, with the selection in each in list mode; a pane in column
+/// mode keeps the folders its list comes back with (0148-list-tree.md). The only `Codable` form of
 /// a tab; `Pane` itself isn't. It also keeps each pane's column widths, in list mode too, so they
 /// come back when the pane shows columns again (0098-column-widths-per-window.md). It leaves out
 /// the rows, the filter, hidden files, the scroll offset and the selection history, and, in
@@ -21,7 +22,8 @@ public struct TabState: Codable, Equatable, Sendable {
         public let sortAscending: Bool
         public let columnWidths: ColumnWidths
         /// The folders expanded in the list, by path, those kept below a collapsed one among
-        /// them (0148-list-tree.md). A restore expands each as its parent's rows list it.
+        /// them; in column mode, those the list comes back with (0148-list-tree.md). A restore
+        /// expands each as its parent's rows list it, in column mode at the switch to the list.
         public let expanded: Set<Location>
         /// The selected entries' names in expanded folders' rows, by folder; no folder with
         /// nothing selected.
