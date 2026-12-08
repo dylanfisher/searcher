@@ -83,8 +83,11 @@ public final class UndoHistory {
     /// The last press made; the next one starts once it ends.
     private var lastPress: Task<OperationState?, Never>?
     private let log: @Sendable (String) -> Void
-    /// What `reportRecords(to:_:)` was given: each follower, held weakly, and its report.
-    private var followers: [(follower: Weak, report: @MainActor (OperationRecord) -> Void)] = []
+    /// What `reportRenames(to:_:)` was given: each follower, held weakly, and its report.
+    private var followers: [(follower: Weak, report: @MainActor (String, String) -> Void)] = []
+    /// The renames `willRun` reported for each operation still running, so its end can take
+    /// back those it didn't make.
+    private var announced: [FileOperationQueue.ID: [(from: String, to: String)]] = [:]
 
     private struct Weak {
         weak var object: AnyObject?
@@ -135,26 +138,50 @@ public final class UndoHistory {
         }
     }
 
-    /// Gives `report` the record of every operation taken in from now on, an undo's and a
-    /// redo's included, in the order they finished, while `follower` is there: the one place
-    /// a window learns what any window's operations changed, as its lists keep a renamed
-    /// folder expanded (`ListTree.itemsDidMove(in:)`). Each record is reported before a
-    /// `catchUp` waiting for it returns.
-    public func reportRecords(
-        to follower: AnyObject, _ report: @escaping @MainActor (OperationRecord) -> Void
+    /// Gives `report` each rename an operation is about to make, its item's path and the
+    /// new one in the same folder, while `follower` is there: a rename's, and its undo's and
+    /// redo's, from any window (`FileOperation.renames`). One the operation ended without
+    /// making is reported back the other way once the history takes the operation in. The one
+    /// place a window learns of renames, so its lists keep a renamed folder expanded
+    /// (`ListTree.willRename(_:to:)`, 0148-list-tree.md).
+    public func reportRenames(
+        to follower: AnyObject, _ report: @escaping @MainActor (String, String) -> Void
     ) {
         followers.append((Weak(object: follower), report))
     }
 
-    /// Takes in `operation`, queued as `id`, which finished in `state`: its record goes to
-    /// every follower, and an entry for what it changed, which clears Redo. An operation that
-    /// changed nothing adds nothing, and an undo's own end is taken in by `undo` and `redo`.
+    /// Hears that the queue is about to run `operation`, queued as `id`, before it changes
+    /// anything: each rename it makes goes to every follower. The queue waits for this
+    /// (`FileOperationQueue.init`'s `willRun`).
+    public func willRun(_ operation: FileOperation, id: FileOperationQueue.ID) {
+        let renames = operation.renames
+        guard !renames.isEmpty else { return }
+        announced[id] = renames
+        report(renames)
+    }
+
+    private func report(_ renames: [(from: String, to: String)]) {
+        followers.removeAll { $0.follower.object == nil }
+        for follower in followers {
+            for rename in renames { follower.report(rename.from, rename.to) }
+        }
+    }
+
+    /// Takes in `operation`, queued as `id`, which finished in `state`: each rename `willRun`
+    /// reported that it didn't make goes back, and an entry for what it changed, which clears
+    /// Redo. An operation that changed nothing adds nothing, and an undo's own end is taken in
+    /// by `undo` and `redo`.
     func record(_ operation: FileOperation, _ state: OperationState, id: FileOperationQueue.ID) {
         precondition(state.phase.isFinished, "\(operation) is recorded before it finished")
         takenIn += 1
         defer { resumeWaiters() }
-        followers.removeAll { $0.follower.object == nil }
-        for follower in followers { follower.report(state.record) }
+        if let renames = announced.removeValue(forKey: id) {
+            let made = Set(state.record.changes)
+            // In reverse, so a chain goes back the way it came.
+            report(
+                renames.reversed().filter { !made.contains(.moved(from: $0.from, to: $0.to)) }
+                    .map { (from: $0.to, to: $0.from) })
+        }
         if case .undo = operation { return }
         let record = state.record
         for key in presses.keys {

@@ -137,6 +137,9 @@ private struct TreeDisk {
             onAnyFinish: { snapshot in
                 states.add(snapshot.state)
                 feed.yield(snapshot)
+            },
+            willRun: { [weak history] id, operation in
+                await history?.willRun(operation, id: id)
             })
         let mounts = MountTable(read: {
             [
@@ -290,6 +293,13 @@ private struct TreeDisk {
         try folderContents(root)
     }
 
+    /// Holds the tree's remaps, so its rows stay as they are, until the result is released.
+    func holdRemaps() throws -> HeldRemaps {
+        let held = HeldRemaps()
+        try tree.remapQueue = held.queue
+        return held
+    }
+
     /// Waits until the history has taken in every operation queued so far and every branch of
     /// the tree has mapped its pane's rows.
     func quiesce() async {
@@ -302,6 +312,30 @@ private struct TreeDisk {
         pane.monitor?.stop()
         for branch in pane.listTree?.branchPanes ?? [] { branch.monitor?.stop() }
     }
+}
+
+/// A suspended queue for a tree's remaps, resumed once, by `release` or as it goes.
+private final class HeldRemaps {
+    let queue = DispatchQueue(label: "ListTreeAcrossFoldersTests.remap")
+    private var isHeld = true
+
+    init() {
+        queue.suspend()
+    }
+
+    func release() {
+        guard isHeld else { return }
+        isHeld = false
+        queue.resume()
+    }
+
+    deinit { release() }
+}
+
+/// Whether `branch` and every branch below it keep no pending name.
+@MainActor
+private func pendingNamesAreEmpty(_ branch: TreeBranch) -> Bool {
+    branch.pendingNames.isEmpty && branch.children.allSatisfy { pendingNamesAreEmpty($0) }
 }
 
 /// Whether `branch` and every branch below it have mapped their panes' rows as they are.
@@ -540,6 +574,7 @@ private func selectedNames(_ pane: Pane) -> Set<String> {
 
         #expect(disk.rows == collapsed("box"))
         #expect(try disk.tree.branch(named: "box", in: disk.pane) == nil)
+        #expect(try pendingNamesAreEmpty(disk.tree.root))
         disk.stop()
         try await image.detach(force: true)
     }
@@ -578,35 +613,175 @@ private func selectedNames(_ pane: Pane) -> Set<String> {
         try await image.detach(force: true)
     }
 
-    /// Once a rename, a trash and another app's rename of an expanded folder have settled, the
-    /// tree keeps nothing waiting for any of them.
-    @Test func nothingWaitsOnceMovesOfExpandedFoldersSettle() async throws {
+    /// The rows of the default image with the folder `docs` had renamed to `folder`, expanded
+    /// with `sub` expanded in it.
+    fileprivate static func expandedRows(_ folder: String) -> [TreeDisk.Row] {
+        [
+            .init(name: "a.txt", depth: 0), .init(name: folder, depth: 0),
+            .init(name: "inner.txt", depth: 1), .init(name: "sub", depth: 1),
+            .init(name: "deep.txt", depth: 2), .init(name: "zeta.txt", depth: 1),
+            .init(name: "other.txt", depth: 0),
+        ]
+    }
+
+    /// Waits until the default image's list shows `docs`, renamed to `folder`, expanded with
+    /// `sub` expanded in it, and the tree has settled with no branch keeping a pending name.
+    fileprivate func expectExpanded(_ disk: TreeDisk, as folder: String) async throws {
+        await settle { exists(disk.path(folder)) && disk.rows == Self.expandedRows(folder) }
+        await disk.quiesce()
+        #expect(disk.rows == Self.expandedRows(folder))
+        #expect(try pendingNamesAreEmpty(disk.tree.root))
+    }
+
+    /// Two renames, then two Undos, then two Redos, each pair run while the tree's rows are
+    /// held back, keep the folder expanded with the folder expanded in it at every step.
+    @Test func twoRenamesAndTheirUndosAndRedosKeepTheFolderExpanded() async throws {
         let image = try await DiskImage("ListTreeAcrossFoldersTests")
         let disk = try await TreeDisk(
             at: image.mountPoint, device: try #require(image.device),
             expanding: ["docs", "docs/sub"])
+
+        var held = try disk.holdRemaps()
+        defer { held.release() }
+        #expect(await disk.queue.perform(.rename(disk.path("docs"), to: "box")).phase == .done)
+        #expect(await disk.queue.perform(.rename(disk.path("box"), to: "crate")).phase == .done)
+        held.release()
+        try await expectExpanded(disk, as: "crate")
+
+        held = try disk.holdRemaps()
+        #expect(await disk.history.undo(with: disk.queue).value?.phase == .done)
+        #expect(await disk.history.undo(with: disk.queue).value?.phase == .done)
+        held.release()
+        try await expectExpanded(disk, as: "docs")
+
+        held = try disk.holdRemaps()
+        #expect(await disk.history.redo(with: disk.queue).value?.phase == .done)
+        #expect(await disk.history.redo(with: disk.queue).value?.phase == .done)
+        held.release()
+        try await expectExpanded(disk, as: "crate")
+        disk.stop()
+        try await image.detach(force: true)
+    }
+
+    /// Eight renames in a row, none waiting for the rows, keep the folder expanded under the
+    /// last name.
+    @Test func eightRenamesInARowKeepTheFolderExpanded() async throws {
+        let image = try await DiskImage("ListTreeAcrossFoldersTests")
+        let disk = try await TreeDisk(
+            at: image.mountPoint, device: try #require(image.device),
+            expanding: ["docs", "docs/sub"])
+        var name = "docs"
+
+        for number in 1...8 {
+            let next = "n\(number)"
+            #expect(await disk.queue.perform(.rename(disk.path(name), to: next)).phase == .done)
+            name = next
+        }
+
+        try await expectExpanded(disk, as: "n8")
+        disk.stop()
+        try await image.detach(force: true)
+    }
+
+    /// A rename and its rename back, run while the rows still list the first name, keep the
+    /// folder expanded under it.
+    @Test func aRenameAndBackKeepTheFolderExpanded() async throws {
+        let image = try await DiskImage("ListTreeAcrossFoldersTests")
+        let disk = try await TreeDisk(
+            at: image.mountPoint, device: try #require(image.device),
+            expanding: ["docs", "docs/sub"])
+        let held = try disk.holdRemaps()
+        defer { held.release() }
+
+        #expect(await disk.queue.perform(.rename(disk.path("docs"), to: "box")).phase == .done)
+        #expect(await disk.queue.perform(.rename(disk.path("box"), to: "docs")).phase == .done)
+        held.release()
+
+        try await expectExpanded(disk, as: "docs")
+        disk.stop()
+        try await image.detach(force: true)
+    }
+
+    /// Rows that miss a folder being renamed under every name it had, as rows read during the
+    /// rename can, close it but keep it remembered: rows that list it under its new name show
+    /// it expanded. Here, with the tree's rows held back, the folder goes elsewhere, a rename
+    /// to `box` is announced, and the folder comes back as `box`: the tree maps the rows
+    /// without it, then the rows with `box`.
+    @Test func rowsMissingAFolderBeingRenamedKeepItRemembered() async throws {
+        let image = try await DiskImage("ListTreeAcrossFoldersTests")
+        let disk = try await TreeDisk(
+            at: image.mountPoint, device: try #require(image.device),
+            expanding: ["docs", "docs/sub"])
+        let held = try disk.holdRemaps()
+        defer { held.release() }
+
+        try FileManager.default.moveItem(atPath: disk.path("docs"), toPath: disk.path("zzz"))
+        await settle { disk.pane.state.listing?.row(named: "zzz") != nil }
+        try disk.tree.willRename(disk.path("docs"), to: disk.path("box"))
+        try FileManager.default.moveItem(atPath: disk.path("zzz"), toPath: disk.path("box"))
+        await settle { disk.pane.state.listing?.row(named: "box") != nil }
+        held.release()
+
+        try await expectExpanded(disk, as: "box")
+        disk.stop()
+        try await image.detach(force: true)
+    }
+
+    /// A rename that fails, to a name too long for a file, leaves the folder expanded under
+    /// its name.
+    @Test func aRenameThatFailsLeavesTheFolderExpanded() async throws {
+        let image = try await DiskImage("ListTreeAcrossFoldersTests")
+        let disk = try await TreeDisk(
+            at: image.mountPoint, device: try #require(image.device),
+            expanding: ["docs", "docs/sub"])
+
+        let renamed = await disk.queue.perform(
+            .rename(disk.path("docs"), to: String(repeating: "x", count: 300)))
+
+        #expect(renamed.phase != .done)
+        try await expectExpanded(disk, as: "docs")
+        disk.stop()
+        try await image.detach(force: true)
+    }
+
+    /// A rename to the name of another expanded folder fails, and both folders stay expanded
+    /// under their own names.
+    @Test func aRenameOntoAnotherExpandedFolderLeavesBoth() async throws {
+        let image = try await DiskImage("ListTreeAcrossFoldersTests")
+        let disk = try await TreeDisk(
+            at: image.mountPoint, device: try #require(image.device),
+            files: TreeDisk.sameNames.files + ["out/x.txt"],
+            expanding: TreeDisk.sameNames.expanding + ["out"])
+        let before = disk.rows
+
+        let renamed = await disk.queue.perform(.rename(disk.path("docs"), to: "out"))
+
+        #expect(renamed.phase != .done)
+        await disk.quiesce()
+        #expect(disk.rows == before)
         let tree = try disk.tree
-        let isEmpty = { tree.departed.isEmpty && tree.arriving.isEmpty }
+        #expect(tree.branch(named: "out", in: disk.pane) != nil)
+        #expect(try tree.branch(named: "sub", in: disk.docs) != nil)
+        #expect(pendingNamesAreEmpty(tree.root))
+        disk.stop()
+        try await image.detach(force: true)
+    }
 
-        _ = await FileCommands.rename("docs", to: "box", in: disk.pane, queue: disk.queue)
-        await settle { disk.rows.count == 7 && disk.rows[1].name == "box" }
-        await disk.quiesce()
-        await settle { isEmpty() }
+    /// A folder renamed while a filter shows the list flat comes back expanded under its new
+    /// name once the filter clears.
+    @Test func aRenameUnderAFilterKeepsTheFolderExpanded() async throws {
+        let image = try await DiskImage("ListTreeAcrossFoldersTests")
+        let disk = try await TreeDisk(
+            at: image.mountPoint, device: try #require(image.device),
+            expanding: ["docs", "docs/sub"])
+        disk.pane.setFilter("o")
+        await settle { disk.rows.map(\.name) == ["docs", "other.txt"] }
 
-        try disk.select("box")
-        try disk.run(FileCommands.moveToTrash)
-        await settle { !exists(disk.path("box")) && disk.rows.count == 2 }
-        await disk.quiesce()
-        await settle { isEmpty() }
+        #expect(await disk.queue.perform(.rename(disk.path("docs"), to: "box")).phase == .done)
+        await settle { disk.rows.map(\.name) == ["box", "other.txt"] }
+        disk.pane.setFilter("")
 
-        try disk.run(UndoCommands.undo)
-        await settle { exists(disk.path("box")) && disk.rows.count == 3 }
-        disk.pane.expand("box")
-        await settle { disk.rows.count == 6 }
-        try FileManager.default.moveItem(atPath: disk.path("box"), toPath: disk.path("crate"))
-        await settle { disk.rows.map(\.name) == ["a.txt", "crate", "other.txt"] }
-        await disk.quiesce()
-        await settle { isEmpty() }
+        try await expectExpanded(disk, as: "box")
         disk.stop()
         try await image.detach(force: true)
     }
@@ -637,6 +812,10 @@ private func selectedNames(_ pane: Pane) -> Set<String> {
         await settle { exists(disk.path("docs")) && shows("docs") }
         try disk.run(UndoCommands.redo)
         await settle { exists(disk.path("box")) && shows("box") }
+        await disk.quiesce()
+        #expect(shows("box"))
+        #expect(pendingNamesAreEmpty(try #require(view.pane.listTree).root))
+        #expect(try pendingNamesAreEmpty(disk.tree.root))
         view.pane.monitor?.stop()
         for branch in view.pane.listTree?.branchPanes ?? [] { branch.monitor?.stop() }
         other.close()
@@ -734,6 +913,9 @@ private func selectedNames(_ pane: Pane) -> Set<String> {
 
         try disk.run(FileCommands.compress)
 
+        // The command queues the compress once its own task has run, so the finish is waited
+        // for before the history is caught up with.
+        await settle { !disk.finished.all.isEmpty }
         await disk.quiesce()
         #expect(try disk.contents() == before)
         #expect(!disk.history.canUndo)
@@ -744,8 +926,8 @@ private func selectedNames(_ pane: Pane) -> Set<String> {
         try await image.detach(force: true)
     }
 
-    /// Cut, then Paste, moves each item from its own folder into the list's folder, and Undo
-    /// puts each back.
+    /// Cut, then Paste, moves each item from its own folder into the list's folder; Undo puts
+    /// each back and Redo moves them again.
     @Test func cutAndPasteMovesEachItemFromItsOwnFolder() async throws {
         let image = try await DiskImage("ListTreeAcrossFoldersTests")
         let disk = try await TreeDisk(
@@ -754,17 +936,19 @@ private func selectedNames(_ pane: Pane) -> Set<String> {
         let before = try disk.contents()
         try disk.select(rows: [3, 6])
 
+        let after = [
+            "a.txt: a.txt", "b.txt: docs/b.txt", "c.txt: docs/sub/c.txt", "docs/",
+            "docs/a.txt: docs/a.txt", "docs/sub/", "docs/sub/a.txt: docs/sub/a.txt", "out/",
+        ]
+
         try disk.run(ClipboardCommands.cut)
         try disk.run(ClipboardCommands.paste)
 
-        await settle {
-            (try? disk.contents()) == [
-                "a.txt: a.txt", "b.txt: docs/b.txt", "c.txt: docs/sub/c.txt", "docs/",
-                "docs/a.txt: docs/a.txt", "docs/sub/", "docs/sub/a.txt: docs/sub/a.txt", "out/",
-            ]
-        }
+        await settle { (try? disk.contents()) == after }
         try disk.run(UndoCommands.undo)
         await settle { (try? disk.contents()) == before }
+        try disk.run(UndoCommands.redo)
+        await settle { (try? disk.contents()) == after }
         disk.stop()
         try await image.detach(force: true)
     }
@@ -815,7 +999,8 @@ private func selectedNames(_ pane: Pane) -> Set<String> {
         try await image.detach(force: true)
     }
 
-    /// A tag toggled on items of one name in three folders tags each of them.
+    /// A tag toggled on items of one name in three folders tags each of them; Undo takes the
+    /// tag off each and Redo puts it back.
     @Test func aTagTagsEachItemInItsOwnFolder() async throws {
         let image = try await DiskImage("ListTreeAcrossFoldersTests")
         let disk = try await TreeDisk(
@@ -830,6 +1015,10 @@ private func selectedNames(_ pane: Pane) -> Set<String> {
         await disk.quiesce()
         #expect(await TagCommands.tags(of: paths) == [[tag.name], [tag.name], [tag.name]])
         #expect(await TagCommands.tags(of: [disk.path("docs/b.txt")]) == [[]])
+        #expect(await disk.history.undo(with: disk.queue).value?.phase == .done)
+        #expect(await TagCommands.tags(of: paths) == [[], [], []])
+        #expect(await disk.history.redo(with: disk.queue).value?.phase == .done)
+        #expect(await TagCommands.tags(of: paths) == [[tag.name], [tag.name], [tag.name]])
         disk.stop()
         try await image.detach(force: true)
     }

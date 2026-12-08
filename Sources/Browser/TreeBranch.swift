@@ -12,8 +12,13 @@ public final class TreeBranch {
     private unowned let unownedPane: Pane
     /// The branch whose rows hold this one's folder row; nil for the root.
     private(set) weak var parent: TreeBranch?
-    /// The name of this branch's folder row in its parent's rows; empty for the root.
-    let name: String
+    /// The name of this branch's folder row in its parent's rows; empty for the root. A rename
+    /// about to run gives it the new name (`ListTree.willRename(_:to:)`).
+    private(set) var name: String
+    /// The names this branch's folder had before renames not yet shown by its parent's rows,
+    /// oldest first: rows that list one of them, from before a rename, still show this
+    /// branch. Empty once the rows list `name`.
+    var pendingNames: [String] = []
     /// The depth of this branch's rows: 0 for the root's, one more per level below.
     public let depth: Int
     /// This branch's folder row in its parent's `listing`.
@@ -49,6 +54,13 @@ public final class TreeBranch {
         depth = parent.map { $0.depth + 1 } ?? 0
         listing = pane.state.listing
         mappedVersion = pane.stateVersion
+    }
+
+    /// Takes `newName` for a rename about to run, keeping the name it had among its pending
+    /// names.
+    func rename(to newName: String) {
+        pendingNames.append(name)
+        name = newName
     }
 
     /// The rows this branch shows beneath its folder row: its own and every expanded folder's

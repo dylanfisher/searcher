@@ -123,6 +123,26 @@ public enum FileOperation: Equatable, Sendable {
     /// source, an archive from its sources and a new folder empty; a drop's file comes back from the Trash, since its app
     /// can't be asked again. A replace is listed before the change that put the new item at its
     /// path, so the new item leaves before the original comes back.
+    /// The renames the operation makes, each item's path and the one it takes in the same
+    /// folder: a rename's, and an undo's moves back within a folder, as of a rename's undo and
+    /// redo. A move into another folder isn't one (0148-list-tree.md).
+    public var renames: [(from: String, to: String)] {
+        switch self {
+        case .rename(let path, let name):
+            return [(path, Self.renamed(path, to: name))]
+        case .undo(let record, _, _):
+            return Self.steps(undoing: record).compactMap { step in
+                guard case .move(let from, let to) = step,
+                    parentPath(of: from) == parentPath(of: to)
+                else { return nil }
+                return (from, to)
+            }
+        case .copy, .move, .trash, .newFolder, .duplicate, .compress, .deleteImmediately, .receive,
+            .toggleTag:
+            return []
+        }
+    }
+
     static func steps(undoing record: OperationRecord) -> [UndoStep] {
         record.changes.reversed().map { change in
             switch change {

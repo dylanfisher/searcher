@@ -209,6 +209,9 @@ public actor FileOperationQueue {
     let prompts: Prompts
     private let onChange: @Sendable ([Snapshot]) -> Void
     private let onAnyFinish: @Sendable (Snapshot) -> Void
+    /// Runs as each operation starts, before it changes anything, and the operation waits for
+    /// it: the undo history hears of the renames it is about to make (`UndoHistory.willRun`).
+    private let willRun: @Sendable (ID, FileOperation) async -> Void
     /// Time since the queue was made, on its clock.
     private let elapsed: @Sendable () -> Duration
     /// Sleeps until the given time since the queue was made.
@@ -295,22 +298,25 @@ public actor FileOperationQueue {
     /// unmount.
     public init(
         prompts: Prompts, onChange: @escaping @Sendable ([Snapshot]) -> Void,
-        onAnyFinish: @escaping @Sendable (Snapshot) -> Void = { _ in }
+        onAnyFinish: @escaping @Sendable (Snapshot) -> Void = { _ in },
+        willRun: @escaping @Sendable (ID, FileOperation) async -> Void = { _, _ in }
     ) {
         self.init(
             fileSystem: .real, prompts: prompts, clock: ContinuousClock(), onChange: onChange,
-            onAnyFinish: onAnyFinish)
+            onAnyFinish: onAnyFinish, willRun: willRun)
     }
 
     init<C: Clock<Duration>>(
         fileSystem: FileSystem, prompts: Prompts, clock: C,
         onChange: @escaping @Sendable ([Snapshot]) -> Void,
-        onAnyFinish: @escaping @Sendable (Snapshot) -> Void = { _ in }
+        onAnyFinish: @escaping @Sendable (Snapshot) -> Void = { _ in },
+        willRun: @escaping @Sendable (ID, FileOperation) async -> Void = { _, _ in }
     ) {
         self.fileSystem = fileSystem
         self.prompts = prompts
         self.onChange = onChange
         self.onAnyFinish = onAnyFinish
+        self.willRun = willRun
         let start = clock.now
         elapsed = { start.duration(to: clock.now) }
         sleepUntil = { offset in
@@ -856,6 +862,7 @@ public actor FileOperationQueue {
         guard let entry = unfinished(id), let plan = entry.plan else {
             preconditionFailure("\(id) started without a plan")
         }
+        await willRun(id, entry.operation)
         var leftBehind: FileOperationError?
         var wasCancelled = false
         let isTrash = if case .trash = entry.operation { true } else { false }

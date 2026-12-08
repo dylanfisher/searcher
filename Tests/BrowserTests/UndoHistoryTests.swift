@@ -1045,6 +1045,33 @@ func aPressWaitingItsTurnWhileANewChangeIsMadeDoesNothing() async throws {
         try await image.detach(force: true)
     }
 
+    /// Three items of one name copied into one folder ask about the second and the third, each
+    /// about the first, the one there for both once Skip is answered.
+    @Test func threeItemsOfOneNameIntoOneFolderAskAboutTheFirst() async throws {
+        let image = try await DiskImage("UndoHistoryTests")
+        let root = image.mountPoint
+        for folder in ["A", "B", "C", "D"] { try makeFolder(root + "/" + folder) }
+        try write("A", to: root + "/A/a.txt")
+        try write("BB", to: root + "/B/a.txt")
+        try write("CCC", to: root + "/C/a.txt")
+        let harness = Harness()
+        for _ in 0..<2 {
+            harness.prompter.answer(ConflictResolution(choice: .skip, appliesToAll: false))
+        }
+        let sources = [root + "/A/a.txt", root + "/B/a.txt", root + "/C/a.txt"]
+
+        let state = await harness.perform(.copy(sources, into: root + "/D"))
+
+        #expect(state.phase == .done)
+        #expect(
+            harness.prompter.conflicts.all.map(\.source.path) == [
+                root + "/B/a.txt", root + "/C/a.txt",
+            ])
+        #expect(harness.prompter.conflicts.all.map(\.existing.bytes) == [1, 1])
+        #expect(try read(root + "/D/a.txt") == "A")
+        try await image.detach(force: true)
+    }
+
     /// Undo Copy trashes the items the copy made and nothing else in the folder: an item already
     /// there, and one whose name the copy skipped, stay. Redo copies from the sources again.
     @Test func undoingACopyTrashesOnlyWhatItMadeAndRedoCopiesAgain() async throws {

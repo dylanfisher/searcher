@@ -202,9 +202,13 @@ public final class WorkspaceWindows {
         // after one ends undoes it.
         let (finished, finishedFeed) = AsyncStream.makeStream(of: FileOperationQueue.Snapshot.self)
         self.finishedFeed = finishedFeed
+        let history = undoHistory
         fileOperations = FileOperationQueue(
             prompts: prompter.prompts, onChange: { feed.yield($0) },
-            onAnyFinish: { finishedFeed.yield($0) })
+            onAnyFinish: { finishedFeed.yield($0) },
+            willRun: { [weak history] id, operation in
+                await history?.willRun(operation, id: id)
+            })
         undoHistory.follow(finished)
         prompter.queue = fileOperations
         prompter.window = { [weak self] id in self?.questionWindow(for: id) }

@@ -260,9 +260,9 @@ public final class BrowserWindowController: NSWindowController, NSWindowDelegate
         super.init(window: window)
         // Any window's rename, and its undo and redo, keeps the folder expanded in this one's
         // lists too.
-        undoHistory?.reportRecords(to: self) { [weak workspace] record in
+        undoHistory?.reportRenames(to: self) { [weak workspace] from, to in
             for tab in workspace?.tabs ?? [] {
-                for pane in tab.panes.values { pane.listTree?.itemsDidMove(in: record) }
+                for pane in tab.panes.values { pane.listTree?.willRename(from, to: to) }
             }
         }
         toolbar.run = { [weak self] id in self?.runToolbarCommand(id) }

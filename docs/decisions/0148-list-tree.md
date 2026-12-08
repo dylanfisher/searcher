@@ -289,28 +289,36 @@ tree open. The scroll path adds a binary search per level to each row filled, an
   highlights the folder the drop goes into; what it drops is selected there. A drop on a nested
   folder goes into it, and one on a nested app opens with it, as at the top level
   ([0071](0071-drag-and-drop.md), amended).
-- **Renaming an expanded folder keeps it expanded**, in every window. Every record the undo
-  history takes in, an undo's and a redo's included, goes to each window
-  (`UndoHistory.reportRecords(to:_:)`, which each `BrowserWindowController` follows), and from
-  there to each list's tree (`itemsDidMove(in:)`). Each `.moved` folder that is expanded and
-  stays in its folder, a rename, is remembered under its new name in place of its old one, with
-  the folders expanded below it at their new paths, and expands when its folder's rows list it.
-  A move into another folder keeps nothing, whether it is a drop, a paste, Move to Other Pane,
-  or the undo or redo of one, so an expanded folder moved within the tree shows collapsed where
-  it lands. The rule is renames only because a rename's new name is told from rows that
-  haven't caught up by the old name still being listed in the same rows; a move's two folders
-  have rows of their own, which catch up separately, so keeping a moved folder expanded would
-  need a version per folder's rows to tell its arrival from stale rows.
-- **What a rename keeps lives for that rename alone.** The rows can show a folder gone before its
-  record comes. A folder still remembered when its rows show it gone, so no record has moved it
-  yet, is kept in `departed`, by path, until the history has taken in every operation queued
-  until then (`Pane.recordsCaughtUp`, which waits on `UndoHistory.catchUp(with:)`); a record
-  takes it when it comes. So a trash, or another app's rename, keeps nothing past its own
-  records, and a folder collapsed, trashed or renamed by another app never comes back expanded
-  under a later rename. A new name waits in `arriving` while its folder's rows still list the
-  old name, and goes when they list the new one or neither, or the branch closes; a folder
-  with none left has no entry. Where there is no history, as a pane in a test shows on its own,
-  nothing is kept, since no record would come.
+- **Renaming an expanded folder keeps it expanded**, in every window, announced before it runs.
+  The queue hands each operation, as it starts and before it changes anything, to the undo
+  history (`FileOperationQueue`'s `willRun`, `UndoHistory.willRun(_:id:)`), the one place a
+  rename, its Undo and its Redo all pass: the history tells each window the renames it is
+  about to make (`FileOperation.renames`, `reportRenames(to:_:)`, which each
+  `BrowserWindowController` follows), and each window tells every list's tree
+  (`ListTree.willRename(_:to:)`). A folder remembered as expanded is remembered under its new
+  name in place of its old one, with the folders expanded below it at their new paths; its
+  branch, when open, takes the new name and keeps the old one among its pending names
+  (`TreeBranch.pendingNames`). A branch stays while its folder's rows list its name or a
+  pending name; its pending names go once they list its name, when a branch at the new path
+  takes its place; rows that decide and list none of them close it and forget it, except
+  while it has pending names, as rows read during a rename can miss the folder under every
+  name: then it stays remembered under its name until the next rows that decide list it or
+  forget it. An operation that ends without making an announced rename, failed, cancelled or
+  refused, is announced the other way once the history takes it in, latest first, so a chain
+  goes back the way it came; a chain of renames is several announcements. A rename onto a
+  name that is expanded, remembered, or listed by another item is not announced, since it
+  will fail. External renames, by another app, are announced by no one and keep nothing.
+- **Renames only.** A move into another folder keeps nothing, whether it is a drop, a paste,
+  Move to Other Pane, or the undo or redo of one, so an expanded folder moved within the tree
+  shows collapsed where it lands. The rule is renames only because a rename's old and new names
+  are in the same folder's rows, which list one or the other as they catch up; a move's two
+  folders have rows of their own, which catch up separately, so keeping a moved folder
+  expanded would need a version per folder's rows to tell its arrival from stale rows.
+- **Invariants.** The tree holds no rename state of its own: pending names live on the branch
+  they belong to, and go with it. A branch's pending names are empty once its folder's rows
+  list its current name. A collapsed folder is never expanded by a rename, an undo or a redo,
+  since only a folder remembered as expanded is announced. The announcement path holds windows
+  and trees weakly: the history holds each follower weakly, and the queue the history.
 - **The cursor inside a selected folder.** A cursor on a row inside a selected expanded folder,
   itself unselected, goes past the folder's rows after a trash, as it would from the folder's
   row.
@@ -331,4 +339,6 @@ Finder is believed to select every copy; Copy of a folder and a row inside it pu
 alone on the clipboard; the cursor after trashing a whole expanded folder lands on the row
 after its rows; an expanded folder dragged into another folder of the same window shows
 collapsed there, and after Undo, where only a rename keeps it expanded; two items of one name
-moved into one folder ask about the second.
+moved into one folder ask about the second; an expanded folder renamed several times quickly,
+then undone and redone, stays expanded with its expanded folders, in both of two windows; a
+folder renamed by another app shows collapsed.

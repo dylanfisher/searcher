@@ -323,7 +323,9 @@ public struct OperationPlan: Equatable, Sendable {
                 failures.append(error)
                 continue
             }
-            earlier[FileOperation.comparable(destination, foldsCase: false)] = source
+            // The first item of a name is the one there for each later one.
+            let spelled = FileOperation.comparable(destination, foldsCase: false)
+            if earlier[spelled] == nil { earlier[spelled] = source }
             items.append(
                 Item(
                     source: source, destination: destination, size: size,
