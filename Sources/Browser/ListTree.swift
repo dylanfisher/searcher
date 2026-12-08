@@ -57,9 +57,6 @@ public final class ListTree {
     /// Goes up with each change of a pane's selection, so `choose(by:_:)` tells whether a
     /// choice changed anything.
     private var selectionChanges = 0
-    /// Set while `choose(by:_:)` runs a choice, so the changes it makes record no step of
-    /// their own.
-    private var isChoosing = false
     /// A restored selection waiting for the expanded folders it names to open, as a restore at
     /// launch or Back brings it before their rows: `choices` when it was made, and each
     /// folder's part (`restore(expanded:selecting:)`).
@@ -1248,11 +1245,10 @@ public final class ListTree {
     /// Runs `change`, a choice of the selection in the tree's rows made by `source`, and keeps
     /// the tree's selection before it as a step of the tab's selection history when it changed
     /// any pane's selection, the cursor's pane or the anchor's; nil records nothing, as for a
-    /// step the history restores. A choice made inside another is part of it.
+    /// step the history restores. The changes `change` makes pass no source, so they record
+    /// nothing of their own.
     func choose(by source: SelectionHistory.Source?, _ change: () -> Void) {
-        guard let source, !isChoosing, let tab = owner.tab else { return change() }
-        isChoosing = true
-        defer { isChoosing = false }
+        guard let source, let tab = owner.tab else { return change() }
         let before = position(in: tab.id(of: owner))
         let mark = selectionMark
         change()
