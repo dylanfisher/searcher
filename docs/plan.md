@@ -987,6 +987,26 @@ stream per folder, and a cap would differ from Finder; TV.7 measures it first.
 - **Depends on:** TV.6.
 - **Runs:** alone (bench step)
 
+#### CP.1 — Copy and Duplicate of a read-only folder that holds something
+- **Found:** 2026-12-07, by ZP.1's builder and confirmed by its reviewer on 06f1907.
+- **Today:** `FileCopier.copy` fails `permissionDenied` at the first item inside a folder whose
+  mode has no owner write bit (0555 `sub` holding `file`). The recursive `copyfile` sets the
+  folder's mode before it fills it. Copy, Duplicate, a drop that copies, and Compress off APFS
+  (0146) all fail on such a tree. Finder copies it.
+- **Goal:** a tree with read-only folders copies whole, each folder ending with its own mode,
+  flags and dates. A cancel or failure partway leaves nothing, read-only copies included
+  (`Trasher.deleteMadeItem`, 0146). Undo of the copy trashes it.
+- **Probe first, and record it:** what Finder leaves for a 0555 folder, a `uchg` folder and a
+  0000 folder (which can't be read at all); whether `clonefile` first, as Compress does, is the
+  route for one volume, and what the copy does across volumes.
+- **Files:** `Sources/Base/FileCopier.swift`, `Sources/Browser/FileOperationQueue.swift`, their
+  tests.
+- **Test:** on a temp folder and on a non-APFS `DiskImage`: a tree with a 0555 folder holding a
+  file copies to an equal tree with the mode kept; a cancel partway leaves nothing; Undo trashes
+  the copy; Compress of several items holding it works off APFS, and 0146's consequence goes.
+- **Amends:** 0146, and the copy record `FileCopier` follows.
+- **Runs:** subagent
+
 #### PT.1 — A title at the top of every pane
 - **Dylan, 2026-12-07:** "each window/panel gets its own title that is always visible, at the
   top of each panel. right now only the overall window title updates when a panel is focused,
