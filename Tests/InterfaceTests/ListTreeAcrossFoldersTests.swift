@@ -786,6 +786,31 @@ private func selectedNames(_ pane: Pane) -> Set<String> {
         try await image.detach(force: true)
     }
 
+    /// A collapsed folder renamed with a filter on shows collapsed once the filter is cleared:
+    /// rows that don't decide, as filtered ones, forget nothing, so only the rename's own rule
+    /// keeps it collapsed.
+    @Test func aCollapsedFolderRenamedUnderAFilterStaysCollapsed() async throws {
+        let image = try await DiskImage("ListTreeAcrossFoldersTests")
+        // `out` is expanded, so the list has a tree to hear the rename.
+        let disk = try await TreeDisk(
+            at: image.mountPoint, device: try #require(image.device),
+            files: TreeDisk.sameNames.files + ["out/x.txt"], expanding: ["out"])
+        let rows = ["a.txt", "box", "out", "x.txt"]
+        disk.pane.setFilter("o")
+        await settle { disk.rows.map(\.name) == ["docs", "out"] }
+
+        #expect(await disk.queue.perform(.rename(disk.path("docs"), to: "box")).phase == .done)
+        await settle { disk.rows.map(\.name) == ["box", "out"] }
+        disk.pane.setFilter("")
+
+        await settle { disk.rows.map(\.name) == rows }
+        await disk.quiesce()
+        #expect(disk.rows.map(\.name) == rows)
+        #expect(try disk.tree.branch(named: "box", in: disk.pane) == nil)
+        disk.stop()
+        try await image.detach(force: true)
+    }
+
     /// A rename pressed in one window, and its Undo and Redo, keep the folder expanded in
     /// another window's list too.
     @Test func aRenameKeepsTheFolderExpandedInEveryWindow() async throws {
