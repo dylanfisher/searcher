@@ -640,7 +640,8 @@ private func shownRows(_ pane: Pane) -> [String] {
 }
 
 /// A restore whose expanded folder is gone shows the rest expanded, and forgets the gone one
-/// with the folders kept below it. A folder not under the list's is dropped.
+/// with the folders kept below it. A folder not under the list's is dropped, and one that is a
+/// file now is forgotten.
 @MainActor @Test func aRestoreWhoseExpandedFolderIsGoneShowsTheRest() async throws {
     let lister = GatedLister(treeFolders)
     lister.releaseAll()
@@ -649,7 +650,7 @@ private func shownRows(_ pane: Pane) -> [String] {
         cursor: nil, sortColumn: .name, sortAscending: true, columnWidths: ColumnWidths(),
         expanded: [
             Location(path: "/r/docs"), Location(path: "/r/gone"), Location(path: "/r/gone/in"),
-            Location(path: "/elsewhere/r"), Location(path: "/r"),
+            Location(path: "/elsewhere/r"), Location(path: "/r"), Location(path: "/r/a.txt"),
         ])
     let pane = restored(state, lister: lister)
 

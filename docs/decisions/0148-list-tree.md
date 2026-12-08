@@ -149,13 +149,13 @@ run once TV.4 shows the tree: B2, B6, B9 and B10 (TV.7).
   Folder, Paste and Move Items Here put items in the list pane's folder
   (`FileCommands.destination`), as Finder makes them in the window's folder; Same Folder in
   Other Pane shows the list pane's folder. History and `TabState` keep the list pane's own
-  cursor and selection, never a branch's names under the list's folder: TV.6 keeps a tree's.
+  cursor and selection, and each expanded folder's under its own folder (TV.6 amendment).
   Open Terminal, a user command's folder and Calculate Sizes act on the command pane, as they
   act on the focused column in column view: the folder holding the selection.
-- **No selection step in a tree.** A pane with a tree, or in one, records no step of the
-  selection history ([0077](0077-selection-history.md)) until TV.6 keeps a step per folder.
-  Undo Selection still restores the steps recorded before the first expand, into the list
-  pane, which makes the selection the list pane's alone.
+- **Selection steps in a tree.** A step in a tree holds each folder's part of the selection
+  ([0077](0077-selection-history.md), TV.6 amendment). Undo Selection restores a step
+  recorded before the first expand into the list pane, which makes the selection the list
+  pane's alone.
 - **Rows that go take their selection.** A branch that closes, by a collapse, a filter, its row
   or its volume going, drops the part of the selection in its rows and the rows below, as
   Finder's collapse deselects what it hides. A cursor or anchor in them moves to the branch's
@@ -373,13 +373,16 @@ folder renamed by another app shows collapsed.
   rows hold the cursor (`cursorFolder`, nil for the list's own rows); a Back entry keeps its
   cursor's entry with its folder the same way. Each is stored sorted and left out when empty,
   so a tab with no tree stores what it stored before ([0080](0080-restore-at-launch.md),
-  amended).
+  amended). A folder stored twice, among the expanded folders or the nested selections, fails
+  to decode.
 - **Restoring them is the remembered-folder path.** A restore at launch, Back and Forward make
   the list's tree as the pane starts listing and remember each saved folder under its parent
   folder (`ListTree.restore(expanded:selecting:)`). Each expands as its parent's rows list it,
   and rows that tell forget the rest, as they forget a remembered folder that went or hid, so a
-  restore whose folder is gone shows the others. There is no second path. A saved folder not
-  under the list's folder is dropped. Each folder's saved selection waits for its branch and is
+  restore whose folder is gone shows the others, and one that is a file now is forgotten. There
+  is no second path. A saved folder not under the list's folder is dropped. Rows the pane has
+  in the turn it moves, the recent listings' kept rows on Back, are mapped at once, so the
+  folders expand from them before the listing lands. Each folder's saved selection waits for its branch and is
   that pane's selection from the start, so its rows resolve it as they resolve any restored
   selection, dropping names a whole listing lacks; the part with the cursor gives the tree its
   cursor. A selection made in the tree before a folder opens drops what is still waiting.
@@ -411,7 +414,8 @@ folder renamed by another app shows collapsed.
   Rows that have the folder's entry under its current name but give it no row now count as
   telling: the folder is there and hidden, so it is forgotten as any folder that hides is.
   Rows that still have it under an old name are from before the rename, and its change brings
-  newer ones, so they are still skipped (`aRenamedHiddenFolderHiddenBeforeItsNewNameListsIsForgotten`).
+  newer ones, so they are still skipped
+  (`aRenamedHiddenFolderHiddenBeforeItsNewNameListsIsForgotten`).
 
 Known limits: a step names its folders by path, so after a folder in it is renamed, its part
 is left out, as a step's entries renamed since are left out in one folder. A split's copy, a

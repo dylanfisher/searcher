@@ -352,6 +352,52 @@ private let docsOpen: [TreeView.Row] = [
     #expect(middle < visible.maxY - visible.height / 4)
 }
 
+/// The rows of `docsOpen` with `sub` expanded too.
+private let subOpen: [TreeView.Row] = [
+    .init(name: "a.txt", depth: 0), .init(name: "docs", depth: 0),
+    .init(name: "inner.txt", depth: 1), .init(name: "sub", depth: 1),
+    .init(name: "deep.txt", depth: 2), .init(name: "zeta.txt", depth: 1),
+    .init(name: "other.txt", depth: 0),
+]
+
+/// Expands `docs` and `sub` in `view`'s list and selects `deep.txt` alone in `sub`'s rows.
+@MainActor
+private func openTwoLevels(in view: TreeView) async throws {
+    view.pane.expand("docs")
+    await settle { view.rows.count == 6 }
+    try view.docs.expand("sub")
+    await settle { view.rows == subOpen }
+    let sub = try #require(view.pane.listTree?.branch(named: "sub", in: try view.docs)).pane
+    selectAlone("deep.txt", in: sub)
+    await settle { view.table.selectedRowIndexes == [4] }
+}
+
+/// Back and Forward through their commands to a folder left with two levels expanded show both
+/// levels again, the nested row under the cursor selected in the table.
+@MainActor @Test func backAndForwardShowTheFoldersExpandedAndTheNestedCursor() async throws {
+    let view = try await TreeView()
+    defer { view.stop() }
+    let sub = Location(path: view.url("docs/sub").path)
+    view.pane.navigate(to: sub)
+    await settle { view.pane.state.isLoaded && view.rows.map(\.name) == ["deep.txt"] }
+    view.pane.navigate(to: Location(path: view.folder.url.path))
+    await settle { view.pane.state.isLoaded && view.rows.count == 3 }
+    try await openTwoLevels(in: view)
+
+    view.table.run(NavigationCommands.back.id)
+    await settle { view.pane.location == sub && view.rows.map(\.name) == ["deep.txt"] }
+    view.table.run(NavigationCommands.forward.id)
+
+    await settle { view.rows == subOpen }
+    await settle { view.table.selectedRowIndexes == [4] }
+    #expect(view.pane.listTree?.cursorPane.location == sub)
+    view.pane.navigate(to: sub)
+    await settle { view.pane.location == sub && view.rows.map(\.name) == ["deep.txt"] }
+    view.table.run(NavigationCommands.back.id)
+    await settle { view.rows == subOpen }
+    await settle { view.table.selectedRowIndexes == [4] }
+}
+
 /// Back in the list from column view, the rows are the folder's own, with nothing expanded.
 @MainActor @Test func switchingToColumnsAndBackShowsAFlatList() async throws {
     let view = try await TreeView()
