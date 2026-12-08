@@ -779,13 +779,13 @@ private func selectedNames(_ pane: Pane) -> Set<String> {
     }
 
     /// A rename to the name of another expanded folder fails, and both folders stay expanded
-    /// under their own names.
+    /// under their own names, each with the folder expanded in it.
     @Test func aRenameOntoAnotherExpandedFolderLeavesBoth() async throws {
         let image = try await DiskImage("ListTreeAcrossFoldersTests")
         let disk = try await TreeDisk(
             at: image.mountPoint, device: try #require(image.device),
-            files: TreeDisk.sameNames.files + ["out/x.txt"],
-            expanding: TreeDisk.sameNames.expanding + ["out"])
+            files: TreeDisk.sameNames.files + ["out/x.txt", "out/deep/y.txt"],
+            expanding: TreeDisk.sameNames.expanding + ["out", "out/deep"])
         let before = disk.rows
 
         let renamed = await disk.queue.perform(.rename(disk.path("docs"), to: "out"))

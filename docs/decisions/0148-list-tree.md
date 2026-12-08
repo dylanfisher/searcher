@@ -303,10 +303,13 @@ tree open. The scroll path adds a binary search per level to each row filled, an
   announced rename, with none of its renames still running, as the history reports each one
   ended when it takes the operation in; a branch at the new path then takes its place. Rows
   from before, or during, a rename back list a name the folder had as its name, so only newer
-  rows can tell. Rows that decide and list none of its names close it and forget it, except
-  while it has pending names, as rows read during a rename can miss the folder under every
-  name: then it stays remembered under its name until the next rows that decide list it or
-  forget it. An operation that ends without making an announced rename, failed, cancelled or
+  rows can tell; when none of its renames was made, as when they failed, nothing on disk
+  changed, so its pending names go as the last one ends. Rows read during a rename can miss
+  the folder under every name, as many times as it runs, so rows that decide and miss a
+  folder whose rename is running aren't taken at all, and the rename's end maps the rows
+  again (`TreeBranch.skippedVersion`). Rows that decide and list none of its names close it
+  and forget it, except while it has pending names: then it stays remembered under its name
+  until the next rows that decide list it or forget it. An operation that ends without making an announced rename, failed, cancelled or
   refused, is announced the other way once the history takes it in, latest first, so a chain
   goes back the way it came; a chain of renames is several announcements. A rename onto a
   name that is expanded, remembered, or listed by another item is not announced, since it
