@@ -122,6 +122,7 @@ public final class Pane {
     var onTabChange: (@MainActor () -> Void)?
 
     func reportChange() {
+        listTree?.ownerDidChange()
         onChange?()
         onTabChange?()
     }
@@ -133,6 +134,11 @@ public final class Pane {
     /// For a column's pane, the trail it is in. Its Open, Go to parent, Back and Forward act on
     /// the trail and its owner, and it never navigates itself.
     public internal(set) weak var containingTrail: ColumnTrail?
+    /// The list's expanded folders: nil until the first expand, and in column mode, so the
+    /// list without one shows its own rows alone (0148-list-tree.md).
+    public private(set) var listTree: ListTree?
+    /// For an expanded folder's pane, the tree it is a branch of.
+    public internal(set) weak var containingTree: ListTree?
     /// The pane keys and commands act on: this one in list mode, the focused column's in column
     /// mode. Its rows, selection, sort and filter are the ones a key changes.
     public var commandPane: Pane { columnTrail?.focused.pane ?? self }
@@ -218,6 +224,7 @@ public final class Pane {
             for column in columnTrail?.columns ?? [] {
                 column.pane.isVisible = isVisible
             }
+            listTree?.ownerVisibilityDidChange()
             updateLoadPriority()
             if isVisible {
                 startSizeScan()
@@ -331,6 +338,16 @@ public final class Pane {
             ascending: Self.columnSort.ascending, isFocused: false,
             selection: Selection([name], cursor: name), viewMode: .list, rows: nil,
             listsNow: false)
+    }
+
+    /// An expanded folder's pane at `location`, in `owner`'s list sort, listing it right away
+    /// behind the focused pane's loads. `ListTree` makes it, as `ColumnTrail` makes a column's
+    /// (0148-list-tree.md).
+    convenience init(branchAt location: Location, of owner: Pane) {
+        self.init(
+            location: location, service: owner.service, systemActions: owner.systemActions,
+            settings: owner.settings, sortedBy: owner.sortColumn, ascending: owner.sortAscending,
+            isFocused: false, selection: Selection(), viewMode: .list, rows: nil)
     }
 
     /// Starts the first load of a pane made `waitingAt` its folder, unless one started already.
@@ -591,6 +608,7 @@ public final class Pane {
         stopShareMount()
         switch mode {
         case .column:
+            closeListTree()
             stopListing()
             // The columns hold the rows now. The pane's own would only be sorted again on each
             // settings change and read by a view that should show the columns instead.
@@ -608,6 +626,31 @@ public final class Pane {
             viewMode = .list
             move(to: focused.location, selection: focused.selectionByName)
         }
+    }
+
+    // MARK: - Expanded folders
+
+    /// Expands the folder row `name` in this pane's rows into a branch of the list's tree,
+    /// making the tree at the first expand; with `all`, every folder below it too, each level as
+    /// its rows land. Does nothing for a row that isn't a folder (0148-list-tree.md).
+    public func expand(_ name: String, all: Bool = false) {
+        if let tree = containingTree { return tree.expand(name, in: self, all: all) }
+        precondition(
+            viewMode == .list && containingTrail == nil, "only a list pane expands folders")
+        if listTree == nil { listTree = ListTree(owner: self) }
+        listTree?.expand(name, in: self, all: all)
+    }
+
+    /// Collapses the expanded folder row `name` in this pane's rows, keeping the folders
+    /// expanded below it for the next expand unless `all` forgets them.
+    public func collapse(_ name: String, all: Bool = false) {
+        (containingTree ?? listTree)?.collapse(name, in: self, all: all)
+    }
+
+    /// Closes every expanded folder's pane and drops the tree.
+    private func closeListTree() {
+        listTree?.close()
+        listTree = nil
     }
 
     /// The trail's focus or a column changed. The pane is in the focused column's folder, so the
@@ -730,9 +773,11 @@ public final class Pane {
         isClosed = true
         stopShareMount()
         stopListing()
+        closeListTree()
         columnTrail?.close()
         columnTrail = nil
         containingTrail = nil
+        containingTree = nil
         onChange = nil
         onTabChange = nil
         holdingTab = nil
@@ -889,6 +934,7 @@ public final class Pane {
     /// (`isNavigation`).
     private func leave(for location: Location, selection: Selection, isNavigation: Bool = true) {
         if isNavigation, !isSpringing { tab?.paneDidNavigate(self) }
+        closeListTree()
         cancelGoToFolder()
         stopShareMount()
         loadedAt = nil
@@ -1303,6 +1349,7 @@ public final class Pane {
     public func setSort(_ column: SortColumn, ascending: Bool) {
         sortColumn = column
         sortAscending = ascending
+        listTree?.setSort(column, ascending: ascending)
         startSortIfNeeded()
         reportChange()
     }

@@ -1,0 +1,135 @@
+/// One level of a `ListTree`: a folder's pane and the rows the tree shows of it, with the
+/// folders expanded under them. The tree's root is the list pane itself; every other branch is
+/// an expanded folder row, whose pane, made by `Pane(branchAt:of:)`, lists, patches, sorts and is
+/// watched exactly as a list pane is, as a column's is (0041-column-model.md,
+/// 0148-list-tree.md).
+@MainActor
+public final class TreeBranch {
+    public let pane: Pane
+    /// The branch whose rows hold this one's folder row; nil for the root.
+    private(set) weak var parent: TreeBranch?
+    /// The name of this branch's folder row in its parent's rows; empty for the root.
+    let name: String
+    /// The depth of this branch's rows: 0 for the root's, one more per level below.
+    public let depth: Int
+    /// This branch's folder row in its parent's `listing`.
+    var row = -1
+    /// The rows the tree shows of `pane`: its listing when the tree last mapped it, so the row
+    /// map always agrees with the rows it maps. Nil while the pane has no rows: loading, denied
+    /// or failed.
+    private(set) var listing: Listing?
+    /// `pane.stateVersion` when `listing` was taken.
+    private(set) var mappedVersion: Int
+    /// The expanded folders in `listing`, in row order.
+    private(set) var children: [TreeBranch] = []
+    /// `totals[i]` is the rows the first `i` children show beneath their folder rows, so a flat
+    /// row's place among them is a binary search; one more element than `children`.
+    private(set) var totals: [Int] = [0]
+    /// Whether every folder row this branch's rows bring is expanded too, until they show the
+    /// whole folder (`ListTree.expandAll(_:in:)`).
+    var expandsAll = false
+    /// A remap of this branch's rows is running off the main thread.
+    var remapIsRunning = false
+    /// Something asked for a remap while one ran, so another runs once it lands.
+    var remapIsWanted = false
+    /// Goes up each time `children` changes other than by a remap landing, so a remap that
+    /// started from other children is dropped.
+    private(set) var childrenGeneration = 0
+
+    init(pane: Pane, parent: TreeBranch?, name: String, row: Int) {
+        self.pane = pane
+        self.parent = parent
+        self.name = name
+        self.row = row
+        depth = parent.map { $0.depth + 1 } ?? 0
+        listing = pane.state.listing
+        mappedVersion = pane.stateVersion
+    }
+
+    /// The rows this branch shows beneath its folder row: its own and every expanded folder's
+    /// below it.
+    var shownRows: Int { (listing?.count ?? 0) + totals[children.count] }
+
+    /// The index of the child whose folder row is `row`, or of the first child after it.
+    func childIndex(atOrAfter row: Int, work: inout Int) -> Int {
+        var low = 0
+        var high = children.count
+        while low < high {
+            work += 1
+            let middle = (low + high) / 2
+            if children[middle].row < row { low = middle + 1 } else { high = middle }
+        }
+        return low
+    }
+
+    /// The flat row, counted from this branch's first row, of its own row `row`.
+    func offset(ofRow row: Int, work: inout Int) -> Int {
+        row + totals[childIndex(atOrAfter: row, work: &work)]
+    }
+
+    /// The flat row, counted from this branch's first row, at which `children[index]`'s rows
+    /// start.
+    func start(ofChild index: Int) -> Int {
+        children[index].row + 1 + totals[index]
+    }
+
+    /// Takes `listing`, the pane's rows at `version`, with `children` the folders expanded in
+    /// them, each with its row in `listing`, and returns how many rows more the branch shows.
+    func map(_ listing: Listing?, at version: Int, children: [TreeBranch]) -> Int {
+        let before = shownRows
+        self.listing = listing
+        mappedVersion = version
+        self.children = children.sorted { $0.row < $1.row }
+        totals = [Int](repeating: 0, count: children.count + 1)
+        recount(from: 0)
+        return shownRows - before
+    }
+
+    /// Adds `child`, whose row isn't one of the children's yet, and returns how many rows more
+    /// the branch shows.
+    func add(_ child: TreeBranch) -> Int {
+        var work = 0
+        let index = childIndex(atOrAfter: child.row, work: &work)
+        children.insert(child, at: index)
+        totals.insert(totals[index], at: index + 1)
+        childrenGeneration += 1
+        recount(from: index)
+        return child.shownRows
+    }
+
+    /// Removes `child` and returns how many rows fewer the branch shows.
+    func remove(_ child: TreeBranch) -> Int {
+        guard let index = children.firstIndex(where: { $0 === child }) else { return 0 }
+        let shown = child.shownRows
+        children.remove(at: index)
+        totals.remove(at: index + 1)
+        childrenGeneration += 1
+        recount(from: index)
+        return shown
+    }
+
+    /// `child` shows `delta` rows more: the totals after it move.
+    func childDidGrow(_ child: TreeBranch, by delta: Int) {
+        var work = 0
+        let index = childIndex(atOrAfter: child.row, work: &work)
+        precondition(children[index] === child, "\(child.name) isn't a child of \(name)")
+        for later in (index + 1)...children.count { totals[later] += delta }
+    }
+
+    /// Recounts the totals after the first `index` children.
+    private func recount(from index: Int) {
+        guard index < children.count else { return }
+        for at in index..<children.count {
+            totals[at + 1] = totals[at] + children[at].shownRows
+        }
+    }
+
+    /// Closes this branch's pane and the branches below it, so their loads and monitors stop.
+    /// The root's pane is the list pane, which stays.
+    func close() {
+        for child in children { child.close() }
+        children = []
+        totals = [0]
+        if depth > 0 { pane.close() }
+    }
+}

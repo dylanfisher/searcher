@@ -32,10 +32,12 @@ extension Pane {
     /// lets Back return to the folder left, which then lists what is at that path now: usually
     /// nothing, as for any missing folder. Its walks stop first, local ones too, since their
     /// folders are gone. A trail whose focused column is already at `/` starts again there with
-    /// no history step, which closes the columns right of it. A closed pane ignores it.
+    /// no history step, which closes the columns right of it. An expanded folder's pane closes
+    /// alone instead (0148-list-tree.md). A closed pane ignores it.
     func volumeDidUnmount() {
         precondition(containingTrail == nil, "a column leaves a volume through its trail's owner")
         guard !isClosed else { return }
+        if let tree = containingTree { return tree.volumeDidUnmount(under: self) }
         cancelSizeWalks()
         let root = Location.root
         if location == root {
