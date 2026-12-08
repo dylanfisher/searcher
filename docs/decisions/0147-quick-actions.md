@@ -107,15 +107,18 @@ Each probe left no `automator`, runner, helper or shell running.
   the Services rules read as no limit; or a dictionary whose only key is
   `NSApplicationIdentifier`, a string or an array of strings, naming `com.apple.finder` in any
   case; or an array holding such a dictionary, since an array's dictionaries are
-  alternatives. Anything else is dropped: another app's ID (a Preview-only workflow), a text
+  alternatives. `NSServiceCategory` is left out of the check, since it groups the service and
+  doesn't limit it: alone it is no limit, and beside Finder's ID it doesn't hide it. Anything
+  else is dropped, `{NSTextContent = FilePath}` among them: another app's ID (a Preview-only workflow), a text
   context such as `Show Map`'s `{NSTextContent = Address}`, or Finder's ID beside a text key,
   since a dictionary's keys must all be met. The shapes on this Mac: Finder-only workflows
   (`{NSApplicationIdentifier = com.apple.finder}`), `Show Map`, TextEdit's
   `{NSTextContent = FilePath}`, Safari's array of two text and link dictionaries, and an
   empty dictionary in Hammerspoon.
-- **One per name.** A workflow's file name listed in an earlier folder hides the same name in
-  a later one: the user's over the Mac's over the system's, the order of every domain search.
-  How `pbs` itself picks between two wasn't checked.
+- **One per name.** A workflow's file name read in an earlier folder hides the same name, in
+  any case, in a later one: the user's over the Mac's over the system's, the order of every
+  domain search. A workflow that can't be read hides nothing, so a broken copy in the user's
+  folder leaves the system's listed. How `pbs` itself picks between two wasn't checked.
 - **Which are listed.** An action is listed when each selected item's type conforms to one of
   its types, the types coming from the rows' kinds as Open With finds them
   (`OpenWith.types(in:)`), so no file is read. `public.item` takes everything. The conformance
@@ -149,8 +152,11 @@ Each probe left no `automator`, runner, helper or shell running.
   for any run, and that ends only the wait. So a Quick Action's run is started with
   `outlivesStop`: once stopped and ended it doesn't leave the panel but stays, `stopped`,
   reading "Stopped waiting for “Mark”" over "It may still finish."
-  (`CommandRunRowView.mayStillFinish`), with Clear, until the user clears it. Nothing claims
-  the action ended.
+  (`CommandRunRowView.mayStillFinish`), with Clear, until the user clears it, and doesn't
+  bring the panel up. Nothing claims the action ended. A stopped run reports nothing more: if
+  the action later fails or finishes, the panel doesn't learn of it. A stop before the run's
+  process is registered removes the row at once, and the process is terminated as it starts,
+  so `automator` may already have handed the workflow to the runner with nothing shown.
 - **No undo.** A Quick Action is the user's program: it does what it does, which the app can't
   see or reverse, as for a config command. The pane learns of the files it changes from
   `FolderMonitor`, as for any change.

@@ -49,7 +49,7 @@ public struct QuickActions: Sendable {
     }
 
     /// Every action in the folders, by title, then path, a workflow's name listed from the
-    /// first folder that has it. A folder that isn't there has none.
+    /// first folder where it can be read. A folder that isn't there has none.
     private func read() -> [QuickAction] {
         BlockingCallThread.requireCurrent()
         let files = FileManager.default
@@ -65,13 +65,17 @@ public struct QuickActions: Sendable {
                 log("Quick Actions in \(folder) couldn't be listed: \(error.localizedDescription)")
                 continue
             }
-            // A name in an earlier folder hides it in the later ones: the user's over the
-            // Mac's over the system's, the order every domain search goes in.
-            for name in names where name.hasSuffix(".workflow") && listed.insert(name).inserted {
+            // A name read in an earlier folder, in any case, hides it in the later ones: the
+            // user's over the Mac's over the system's, the order every domain search goes in.
+            // One that can't be read hides nothing.
+            for name in names where name.hasSuffix(".workflow") {
+                let key = name.lowercased()
+                guard !listed.contains(key) else { continue }
                 let path = URL(fileURLWithPath: folder, isDirectory: true).appending(path: name)
                     .path
                 do {
                     actions += try QuickAction.actions(inWorkflowAt: path)
+                    listed.insert(key)
                 } catch {
                     log("the Quick Action \(path) couldn't be read: \(error)")
                 }

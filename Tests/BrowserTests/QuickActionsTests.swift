@@ -125,6 +125,13 @@ private func setContext(_ context: Any?, of workflow: URL) throws {
         ),
         ("Text In Array", [["NSTextContent": "URL"]]),
         ("Not A Context", "com.apple.finder"),
+        // A category says where the service is grouped, not where it is offered.
+        ("Category", ["NSServiceCategory": "Pictures"]),
+        (
+            "Finder Category",
+            ["NSApplicationIdentifier": "com.apple.finder", "NSServiceCategory": "Pictures"]
+        ),
+        ("File Path", ["NSTextContent": "FilePath"]),
     ]
     for (title, context) in contexts {
         try setContext(
@@ -134,24 +141,33 @@ private func setContext(_ context: Any?, of workflow: URL) throws {
     #expect(
         await quickActions([folder.url]).actions(taking: [.mp3]).map(\.title)
             == [
-                "Any App", "Empty", "Finder", "Finder Among Apps", "Finder Cased",
-                "Finder In Array",
+                "Any App", "Category", "Empty", "Finder", "Finder Among Apps", "Finder Cased",
+                "Finder Category", "Finder In Array",
             ])
 }
 
-/// A workflow of one name in two Services folders is listed once, from the first folder: the
-/// user's over the Mac's over the system's.
+/// A workflow of one name in two Services folders, in any case, is listed once, from the first
+/// folder that has one that can be read: the user's over the Mac's over the system's.
 @Test func aWorkflowInTwoFoldersIsListedFromTheFirst() async throws {
     let user = try TemporaryFolder("QuickActionsTests")
     let system = try TemporaryFolder("QuickActionsTests")
-    let mine = try makeWorkflow(titled: "Encode", types: ["public.audio"], in: user.url)
+    let mine = try makeWorkflow(
+        titled: "Encode", types: ["public.audio"], in: user.url, name: "encode")
     try makeWorkflow(titled: "Encode", types: ["public.audio"], in: system.url)
     try makeWorkflow(titled: "Encode Again", types: ["public.audio"], in: system.url, name: "Other")
+    // The user's copy can't be read, so the system's is listed.
+    let broken = try makeWorkflow(titled: "Fix", types: ["public.audio"], in: user.url)
+    try Data("not a plist".utf8).write(to: broken.appending(path: "Contents/Info.plist"))
+    let good = try makeWorkflow(titled: "Fix", types: ["public.audio"], in: system.url)
+    let log = LogLines()
 
-    let actions = await quickActions([user.url, system.url]).actions(taking: [.mp3])
+    let actions = await quickActions([user.url, system.url], log: log).actions(taking: [.mp3])
 
     #expect(
-        actions.map(\.workflow) == [mine.path, system.url.appending(path: "Other.workflow").path])
+        actions.map(\.workflow) == [
+            mine.path, system.url.appending(path: "Other.workflow").path, good.path,
+        ])
+    #expect(log.all.count == 1)
 }
 
 @Test func theTitleIsLocalizedFromTheWorkflowsServicesMenuStrings() async throws {

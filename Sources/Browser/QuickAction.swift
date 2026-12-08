@@ -74,14 +74,16 @@ public struct QuickAction: Hashable, Sendable {
     /// file selection, so Finder lists it: there is none, or it is an empty dictionary, or a
     /// dictionary whose only key, `NSApplicationIdentifier`, names Finder, alone or among other
     /// apps, or an array holding such a dictionary, since an array's dictionaries are
-    /// alternatives. Any other key, such as `NSTextContent`, is about text and isn't met by
-    /// files.
+    /// alternatives. `NSServiceCategory` says where the service is grouped, not where it is
+    /// offered, so it is left out of the check. Any other key, such as `NSTextContent`, is
+    /// about text and isn't met by files.
     static func takesFinder(_ context: Any?) -> Bool {
         guard let context else { return true }
         if let alternatives = context as? [Any] {
             return alternatives.contains { $0 is [String: Any] && takesFinder($0) }
         }
-        guard let context = context as? [String: Any] else { return false }
+        guard var context = context as? [String: Any] else { return false }
+        context["NSServiceCategory"] = nil
         guard let apps = context["NSApplicationIdentifier"] else { return context.isEmpty }
         guard context.count == 1 else { return false }
         let ids = apps as? [String] ?? (apps as? String).map { [$0] } ?? []
