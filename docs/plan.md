@@ -1011,6 +1011,19 @@ stream per folder, and a cap would differ from Finder; TV.7 measures it first.
 - **Files:** `Tests/InterfaceTests/RealPress.swift`, `BeepGuard`, the tests named, `TestSupport`.
 - **Runs:** subagent + Dylan (the run at the Mac)
 
+#### SI.1 — A share's icon on macOS 27.2
+- **Found:** 2026-12-08, by TS.1's builder and confirmed by its reviewer on 7be3a21.
+- **Today:** `TypeIconCache.shareIcon` reads `GenericSharepoint.icns` from `CoreTypes.bundle` by
+  name (`TypeIconCache.swift:14`). macOS 27.2 ships no such file, so a server's share rows show
+  the volume icon, and `aWindowAtAServerReadsTheShareIconFromTheSystem` fails for that reason.
+- **Goal:** a share row shows the icon Finder shows for it on every supported macOS, read from a
+  source that doesn't name a file the system may drop; a missing source fails loudly once.
+- **Probe first, and record it:** what Finder draws for a share row on 27.2 and on macOS 14;
+  whether `NSWorkspace` gives it for the share's URL or type; `SidebarServerDrive.icns` and
+  `GenericNetworkIcon.icns` are the nearest files left in the bundle.
+- **Files:** `Sources/Interface/TypeIconCache.swift`, `ServerListingTests.swift`.
+- **Runs:** subagent + Dylan (Finder's share rows on 27.2)
+
 #### TS.2 — Tests that bound real time fail in a parallel run
 - **Found:** 2026-12-08, hunting `cancelAllReturnsAtOnceWhenOnlyAPlanningCopyIsLeft`, which
   failed once in the gate on 4e6513c and passes alone. A sample 12 s into a parallel run showed
