@@ -129,6 +129,11 @@ public struct Listing: Sendable {
         return rowPosition(of: index)
     }
 
+    /// Whether the listing has an entry named `name`, with a row or hidden.
+    public func hasEntry(named name: String) -> Bool {
+        index(named: name, key: NameSortKey(name)).found != nil
+    }
+
     /// The row of the entry named `name`. For an entry the listing has but hides, the row of the
     /// first shown entry after it, or the last row when none follows. Nil when the listing has no
     /// entry named `name` or no rows.

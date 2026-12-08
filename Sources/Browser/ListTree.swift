@@ -437,10 +437,13 @@ public final class ListTree {
                     found[name] = row
                 }
             }
+            // Rows that have the folder under its name but give it no row hide it, as hidden
+            // files turned off do: it is there, hidden, so the rows tell, whatever is on disk.
             let isStale =
                 decides
                 && renamed.contains { names in
                     names.allSatisfy { found[$0.name] == nil }
+                        && !listing.hasEntry(named: names[0].name)
                         && names.contains { Self.isFolder(at: $0.path) }
                 }
             var folders: [(name: String, row: Int)] = []

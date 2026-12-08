@@ -348,6 +348,44 @@ func closingAMiddleBranchOfThreeLevelsDropsEveryRowBelowIt(way: MiddleClose) asy
     }
 }
 
+/// An expanded hidden folder renamed to another hidden name, with hidden files turned off
+/// before rows list its new name, is hidden, not read mid-rename: the rows that miss it are
+/// taken, though it is on disk under its new name, and it is forgotten as any folder that
+/// hides is. The rows are a stub's; only the new name is a folder on disk.
+@MainActor @Test func aRenamedHiddenFolderHiddenBeforeItsNewNameListsIsForgotten() async throws {
+    let disk = try TemporaryFolder("ListTreeTests")
+    let root = disk.url.path
+    try makeFolder(root + "/.new")
+    let settings = untouchedSettings()
+    settings.showHidden = true
+    let fixture = PaneFixture(
+        at: root,
+        folders: [
+            root: [folder(".old"), file("a.txt")], root + "/.old": [file("x")],
+            root + "/.new": [file("x")],
+        ], settings: settings)
+    let pane = fixture.pane
+    await settle { pane.state.isLoaded }
+    pane.expand(".old")
+    await settle { shown(tree(pane)) == [".old", "  x", "a.txt"] }
+    let tree = tree(pane)
+
+    tree.willRename(root + "/.old", to: root + "/.new")
+    settings.showHidden = false
+    tree.renameEnded(root + "/.old", to: root + "/.new", made: true)
+    pane.apply(
+        .patches([.remove(name: ".old"), .update(folder(".new")), .update(file("b.txt"))]),
+        at: pane.location)
+
+    await settle { shown(tree) == ["a.txt", "b.txt"] }
+    #expect(shown(tree) == ["a.txt", "b.txt"])
+    #expect(tree.root.skippedVersion == nil)
+    settings.showHidden = true
+    await settle { shown(tree) == [".new", "a.txt", "b.txt"] }
+    await drainMainQueue()
+    #expect(shown(tree) == [".new", "a.txt", "b.txt"])
+}
+
 /// The tree holds its list pane weakly: a pane with folders expanded, dropped without
 /// `close()`, is released.
 @MainActor @Test func aPaneWithAnExpandedTreeIsReleased() async {
