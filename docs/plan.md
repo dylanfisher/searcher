@@ -1061,6 +1061,20 @@ stream per folder, and a cap would differ from Finder; TV.7 measures it first.
 - **Files:** the three tests and their helpers; `TestSupport`.
 - **Runs:** subagent
 
+#### TS.3 — Window tests list folders as the app does
+- **Found:** 2026-12-08, TV.6's review. `Sources/Searcher/main.swift` builds its
+  `ListingService` with `RecentListings()`; the window fixtures in InterfaceTests build it
+  without, so a pane in a test never gets kept rows in the turn it starts loading. TV.6 as first
+  built crashed the app on Back over kept rows and no window test saw it. 122804e gave
+  `ListTreeViewTests` the app's setup.
+- **Goal:** one shared helper builds the service as `main.swift` does, and every window fixture
+  uses it: first `ListTreeAcrossFoldersTests` and `ListTreeCommandsTests`, then
+  `BrowserWindowControllerTests`, `WorkspaceWindowsTests`, `WorkspaceWindowsRestoreTests`,
+  `WorkspaceWindowsHistoryTests`, `PaneViewControllerTests`, `ListingViewControllerTests`,
+  `ColumnViewControllerTests` and `SpringLoaderTests`. A test that needs no kept rows says so.
+- **Test:** the suites pass; any test that fails with kept rows is a finding to fix or record.
+- **Runs:** subagent
+
 #### CP.1 — Copy and Duplicate of a read-only folder that holds something
 - **Found:** 2026-12-07, by ZP.1's builder and confirmed by its reviewer on 06f1907.
 - **Today:** `FileCopier.copy` fails `permissionDenied` at the first item inside a folder whose
