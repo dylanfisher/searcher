@@ -375,10 +375,11 @@ public final class ListTree {
     /// and keeps nothing (0148-list-tree.md).
     public func willRename(_ from: String, to: String) {
         let old = Location(path: from)
-        guard let parent = old.parent,
-            Self.renameMoves(expanded.values.lazy.flatMap(\.values), from: from, to: to)
-        else { return }
         let new = Location(path: to)
+        guard let parent = old.parent, new.parent == parent, expanded[parent]?[old.name] != nil,
+            !expanded.keys.contains(where: { $0.path.map { isPath($0, atOrUnder: to) } ?? false }),
+            expanded[parent]?[new.name] == nil
+        else { return }
         let branch = branches.values.first { $0.pane.location == parent }
         let child = branch?.children.first { $0.name == old.name }
         // An item its rows list by the new name, other than the folder itself under a name it
@@ -430,25 +431,6 @@ public final class ListTree {
         var isFolder: ObjCBool = false
         return FileManager.default.fileExists(atPath: path, isDirectory: &isFolder)
             && isFolder.boolValue
-    }
-
-    /// Whether the rename of `from` to `to` moves `folders`, folders remembered as expanded:
-    /// the two are in one folder, `from` is one of them, and none is at or under `to`, where it
-    /// would be in the way, as a rename onto an item fails. A rename refused here moves nothing,
-    /// so its announcement back, of `to` to `from` when it ends without renaming, is refused
-    /// too: `from` is still there, at its old path. A rename let through and then failing comes
-    /// back exactly: nothing was under `to`, so all that is there came from `from`.
-    nonisolated static func renameMoves(
-        _ folders: some Sequence<Location>, from: String, to: String
-    ) -> Bool {
-        let old = Location(path: from)
-        guard let parent = old.parent, Location(path: to).parent == parent else { return false }
-        var hasOld = false
-        for folder in folders {
-            if folder == old { hasOld = true }
-            if let path = folder.path, isPath(path, atOrUnder: to) { return false }
-        }
-        return hasOld
     }
 
     /// `location`, at or under `from`, at the same place under `to`; any other as it is.

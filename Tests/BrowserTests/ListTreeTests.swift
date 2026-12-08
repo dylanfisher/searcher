@@ -455,78 +455,149 @@ private func columnsKeepingATree() async throws -> (PaneFixture, Pane.KeptTree) 
     return (fixture, try #require(pane.columnKeptTree?.tree))
 }
 
-/// In column mode, a rename onto an expanded sibling is refused, and so is its announcement
-/// back when it fails: both folders stay expanded where they were.
-@MainActor @Test func aRenameOntoAnExpandedSiblingInColumnsMovesNothing() async throws {
-    let (fixture, before) = try await columnsKeepingATree()
-    let pane = fixture.pane
-    #expect(before.expanded.contains(Location(path: "/r/other")))
-
-    pane.willRename("/r/docs", to: "/r/other")
-    #expect(pane.columnKeptTree?.tree == before)
-    pane.willRename("/r/other", to: "/r/docs")
-
-    #expect(pane.columnKeptTree?.tree == before)
+/// Selects `docs` and the `sub` row under it in `pane`'s tree, from `docs`, as Shift-↓
+/// selects them: the anchor on `docs` in the list's own rows, the cursor on `sub` in `docs`'s.
+@MainActor
+private func selectDocsAndSub(in pane: Pane) {
+    tree(pane).select(rows: [1], cursorRow: 1, keepsAnchor: false, as: .once)
+    tree(pane).select(rows: [1, 2], cursorRow: 2, keepsAnchor: true, as: .once)
 }
 
-/// In column mode, a rename onto a name the folder lists unexpanded moves the kept tree, as
-/// the kept tree has no rows to see the name in; the rename fails, and its announcement back
-/// puts the tree back exactly. One that succeeds moves the folders below it and its cursor.
-@MainActor @Test func aFailedRenameInColumnsPutsTheKeptTreeBack() async throws {
-    let (fixture, before) = try await columnsKeepingATree()
-    let pane = fixture.pane
-
-    pane.willRename("/r/docs", to: "/r/a.txt")
-    #expect(pane.columnKeptTree?.tree.expanded.contains(Location(path: "/r/a.txt/sub")) == true)
-    pane.willRename("/r/a.txt", to: "/r/docs")
-    #expect(pane.columnKeptTree?.tree == before)
-
-    pane.willRename("/r/docs", to: "/r/box")
-    let box = Location(path: "/r/box")
-    let after = try #require(pane.columnKeptTree?.tree)
-    #expect(
-        after.expanded == [box, Location(path: "/r/box/sub"), Location(path: "/r/other")])
-    #expect(after.selection == [box: [ExactName("x.txt")]])
-    #expect(after.cursorFolder == box)
-}
-
-/// In column mode, the rename of a folder the kept tree doesn't have, gone or never
-/// expanded, changes nothing.
-@MainActor @Test func aRenameOfAFolderNotKeptInColumnsChangesNothing() async throws {
-    let (fixture, before) = try await columnsKeepingATree()
-    let pane = fixture.pane
-
-    pane.willRename("/r/gone", to: "/r/back")
-    pane.willRename("/r/a.txt", to: "/r/b.txt")
-
-    #expect(pane.columnKeptTree?.tree == before)
-}
-
-/// In column mode, a selected expanded folder renamed keeps its name in the selection: the
-/// list's own, and in its parent's rows when that is an expanded folder, as the cursor's.
-@MainActor @Test func aSelectedFolderRenamedInColumnsKeepsItsSelection() async throws {
+/// The pane of `columnsKeepingATree` back in the list, its folders open, with `docs` and `sub`
+/// selected as `selectDocsAndSub` selects them, switched to columns again.
+@MainActor
+private func columnsKeepingASelectionAcrossLevels() async throws -> PaneFixture {
     let (fixture, _) = try await columnsKeepingATree()
     let pane = fixture.pane
     pane.setViewMode(.list)
     await settle { pane.listTree?.count == 7 }
-    let docs = branchPane("docs", in: pane, of: pane)
-    // `docs` and the `sub` row under it, from `docs`, as Shift-↓ selects them.
-    tree(pane).select(rows: [1], cursorRow: 1, keepsAnchor: false, as: .once)
-    tree(pane).select(rows: [1, 2], cursorRow: 2, keepsAnchor: true, as: .once)
+    selectDocsAndSub(in: pane)
     #expect(pane.selection.anchor == ExactName("docs"))
-    #expect(docs.selection.cursor == ExactName("sub"))
+    #expect(branchPane("docs", in: pane, of: pane).selection.cursor == ExactName("sub"))
     pane.setViewMode(.column)
+    return fixture
+}
 
-    pane.willRename("/r/docs/sub", to: "/r/docs/low")
-    pane.willRename("/r/docs", to: "/r/box")
+/// A rename that ends unmade, as the undo history reports one that failed: its end, then its
+/// announcement back's end.
+@MainActor
+private func failRename(_ from: String, to: String, in pane: Pane) {
+    pane.renameEnded(from, to: to, made: false)
+    pane.renameEnded(to, to: from, made: false)
+}
+
+/// In column mode, renames that fail change nothing the list comes back with: onto an
+/// expanded sibling, and of an item never expanded onto one (whose end back names the
+/// sibling as the item renamed).
+@MainActor @Test func aFailedRenameInColumnsLeavesTheKeptTree() async throws {
+    let (fixture, before) = try await columnsKeepingATree()
+    let pane = fixture.pane
+    let selection = pane.columnKeptTree?.selection
+    #expect(before.expanded.contains(Location(path: "/r/other")))
+
+    failRename("/r/docs", to: "/r/other", in: pane)
+    failRename("/r/a.txt", to: "/r/other", in: pane)
+
+    #expect(pane.columnKeptTree?.tree == before)
+    #expect(pane.columnKeptTree?.selection == selection)
+}
+
+/// In column mode, a failed rename of a selected folder onto another selected item's name
+/// leaves both selected.
+@MainActor @Test func aFailedRenameOntoASelectedNameInColumnsLeavesTheSelection() async throws {
+    let (fixture, before) = try await columnsKeepingATree()
+    let pane = fixture.pane
+    pane.setViewMode(.list)
+    await settle { pane.listTree?.count == 7 }
+    tree(pane).select(rows: [0, 1], cursorRow: 1, keepsAnchor: false, as: .once)
+    pane.setViewMode(.column)
+    let selection = try #require(pane.columnKeptTree?.selection)
+    #expect(selection.members == .only([ExactName("a.txt"), ExactName("docs")]))
+
+    failRename("/r/docs", to: "/r/a.txt", in: pane)
+
+    #expect(pane.columnKeptTree?.selection == selection)
+    #expect(pane.columnKeptTree?.tree.expanded == before.expanded)
+}
+
+/// In column mode, a made rename moves the tree the list comes back with: the folders at and
+/// under it, the selection in them by folder, and its name in its folder's selection, under
+/// the cursor and the anchor. The undos of those renames, made the other way, put it all back.
+@MainActor @Test func aMadeRenameInColumnsMovesTheKeptTreeAndItsUndoPutsItBack() async throws {
+    let fixture = try await columnsKeepingASelectionAcrossLevels()
+    let pane = fixture.pane
+    let before = try #require(pane.columnKeptTree)
+
+    pane.renameEnded("/r/docs/sub", to: "/r/docs/low", made: true)
+    pane.renameEnded("/r/docs", to: "/r/box", made: true)
 
     let kept = try #require(pane.columnKeptTree)
+    let box = Location(path: "/r/box")
+    #expect(kept.tree.expanded == [box, Location(path: "/r/box/low"), Location(path: "/r/other")])
     #expect(kept.selection.members == .only([ExactName("box")]))
     #expect(kept.selection.anchor == ExactName("box"))
-    let box = Location(path: "/r/box")
-    #expect(kept.tree.selection[box] == [ExactName("low")])
+    #expect(kept.tree.selection == [box: [ExactName("low")]])
     #expect(kept.tree.cursor == ExactName("low"))
     #expect(kept.tree.cursorFolder == box)
+    pane.renameEnded("/r/box", to: "/r/docs", made: true)
+    pane.renameEnded("/r/docs/low", to: "/r/docs/sub", made: true)
+    #expect(pane.columnKeptTree?.tree == before.tree)
+    #expect(pane.columnKeptTree?.selection == before.selection)
+}
+
+/// In column mode, a chain of made renames moves the kept tree along it. A made rename onto a
+/// name the kept tree holds means that item was gone: what it held there is dropped.
+@MainActor @Test func aChainOfMadeRenamesInColumnsMovesTheKeptTreeAlong() async throws {
+    let (fixture, _) = try await columnsKeepingATree()
+    let pane = fixture.pane
+
+    pane.renameEnded("/r/docs", to: "/r/box", made: true)
+    pane.renameEnded("/r/box", to: "/r/cab", made: true)
+
+    let cab = Location(path: "/r/cab")
+    #expect(
+        pane.columnKeptTree?.tree.expanded
+            == [cab, Location(path: "/r/cab/sub"), Location(path: "/r/other")])
+    #expect(pane.columnKeptTree?.tree.cursorFolder == cab)
+    pane.renameEnded("/r/cab", to: "/r/other", made: true)
+    let other = Location(path: "/r/other")
+    #expect(pane.columnKeptTree?.tree.expanded == [other, Location(path: "/r/other/sub")])
+    #expect(pane.columnKeptTree?.tree.selection == [other: [ExactName("x.txt")]])
+}
+
+/// In column mode, a made rename of the list's own folder moves the folder the list left with
+/// its tree, so the list comes back at the new path expanded as it was.
+@MainActor @Test func aMadeRenameOfTheListsFolderInColumnsMovesTheKeptTree() async throws {
+    let (fixture, _) = try await columnsKeepingATree()
+    let pane = fixture.pane
+
+    pane.renameEnded("/r", to: "/q", made: true)
+
+    let kept = try #require(pane.columnKeptTree)
+    #expect(kept.location == Location(path: "/q"))
+    let docs = Location(path: "/q/docs")
+    #expect(
+        kept.tree.expanded == [docs, Location(path: "/q/docs/sub"), Location(path: "/q/other")])
+    #expect(kept.tree.selection == [docs: [ExactName("x.txt")]])
+}
+
+/// Back in the list from columns whose cursor moved but whose names selected are the ones
+/// they opened on, the list takes back its whole selection as it left it.
+@MainActor @Test func aCursorMovedInColumnsKeepsTheListsSelection() async throws {
+    let fixture = try await columnsKeepingASelectionAcrossLevels()
+    let pane = fixture.pane
+    let column = try #require(pane.columnTrail?.focused.pane)
+    await settle { column.state.isLoaded }
+    column.select(Selection([ExactName("docs")], cursor: ExactName("docs")))
+    await settle { column.selection.isSettled && column.selection.cursor == ExactName("docs") }
+
+    pane.setViewMode(.list)
+
+    await settle { pane.listTree?.count == 7 && pane.listTree?.selectedRows == [1, 2] }
+    let docs = branchPane("docs", in: pane, of: pane)
+    #expect(tree(pane).cursorPane === docs)
+    #expect(pane.selection.cursor == nil)
+    #expect(pane.selection.anchor == ExactName("docs"))
 }
 
 /// The tree holds its list pane weakly: a pane with folders expanded, dropped without

@@ -264,9 +264,9 @@ public final class BrowserWindowController: NSWindowController, NSWindowDelegate
             for tab in workspace?.tabs ?? [] {
                 for pane in tab.panes.values {
                     switch report {
-                    case .willRename(let from, let to): pane.willRename(from, to: to)
+                    case .willRename(let from, let to): pane.listTree?.willRename(from, to: to)
                     case .ended(let from, let to, let made):
-                        pane.listTree?.renameEnded(from, to: to, made: made)
+                        pane.renameEnded(from, to: to, made: made)
                     }
                 }
             }

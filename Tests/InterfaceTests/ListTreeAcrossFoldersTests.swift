@@ -546,6 +546,11 @@ private func selectedNames(_ pane: Pane) -> Set<String> {
         let renamed = await FileCommands.rename("docs", to: "box", in: column, queue: disk.queue)
 
         #expect(renamed.phase == .done)
+        // Undo and Redo report their renames made, each its own way round.
+        try disk.run(UndoCommands.undo)
+        await settle { exists(disk.path("docs")) }
+        try disk.run(UndoCommands.redo)
+        await settle { exists(disk.path("box")) }
         await settle { column.state.listing?.row(named: "box") != nil }
         disk.pane.setViewMode(.list)
         await settle {
