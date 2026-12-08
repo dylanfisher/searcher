@@ -729,5 +729,101 @@ detail. These questions were still open in them:
 - **Amends:** 0026, 0131, 0132/0133 (the path bar's row). **New record.**
 - **Runs:** subagent + Dylan (a look by hand)
 
+### Finder parity: open, compress, Quick Actions, tree (Dylan 2026-12-07)
+
+Built on branch `finder-parity`, made from `main` at 7cac1c1. The local `m1-base` is an older,
+unrelated history, so builders use `finder-parity` wherever `docs/agent-rules.md` says `m1-base`.
+
+#### OP.1 — Open on several items works as Finder's
+- **Dylan, 2026-12-07:** "opening multiple files should work like finder (like open all on a
+  bunch of zip files unzips all those files)".
+- **Today:** `Pane.openSelection(foldersIn:)` sends each file to `SystemActions.openFile` alone,
+  one `NSWorkspace.open(url)` per file, and skips every folder of a selection of several. Ten
+  zips reach Archive Utility as ten events, and it drops some while it starts or quits.
+- **Goal:** Open (Cmd-O, Cmd-↓, double-click, the row menu) on several items does what Finder
+  does. The files go to their default apps as one open per app, each with all of that app's
+  files in the selection's row order, so ten zips are one event to Archive Utility. Each selected
+  folder opens in a new tab of the window, in row order, with the pane left where it is
+  (0056's `Pane.newPane(at:)` route). Packages go to the system as files do. A link in a
+  selection of several goes to the system with the files. A file no app opens gets the system's
+  own alert, once per file, as today.
+- **How:** `SystemActions.openFiles(_:)` replaces `openFile`. `WorkspaceSystemActions` asks
+  `NSWorkspace.urlForApplication(toOpen:)` for each URL off the main thread (it reads the file's
+  type, 0035 "Main thread"), groups by app, and calls `open(_:withApplicationAt:)` once per app.
+  One selected file keeps today's path. Column view opens folders of a selection of several in
+  tabs too.
+- **Files:** `Sources/Browser/SystemActions.swift`, `Pane.swift`,
+  `Sources/Interface/WorkspaceSystemActions.swift`, `Sources/BrowserTestSupport/StubSystemActions.swift`,
+  `Sources/Bench/BenchCase+ViewSettings.swift` (its stub), their tests.
+- **Test:** a window-level test: three files of one type and two of another selected, Open sends
+  two opens whose URL lists are in row order; two folders and a file selected, Open adds two tabs
+  and opens the file, and the pane's folder is unchanged.
+- **Amends:** 0035. **New record:** 0145.
+- **Runs:** subagent
+
+#### ZP.1 — Compress
+- **Dylan, 2026-12-07:** "right click needs a zip button (use the best archive method the
+  machine has access to)".
+- **Goal:** `FileCommands.compress`, "Compress", in the row menu after Duplicate and in the File
+  menu, makes a zip of the selection beside it, as Finder's Compress does: one item makes an archive named
+  after it (check Finder's exact name for a file with an extension and for a folder, and match
+  it); several items make `Archive.zip`; a taken name gets Finder's ` 2`, ` 3`. The archive opens in
+  Finder and Archive Utility to the same items, with links kept as links and extended attributes
+  and resource forks kept the way Archive Utility keeps them (`__MACOSX`).
+- **Probe first, and record it:** which tool on the Mac makes that archive for one item and for
+  several: `ditto -c -k --sequesterRsrc --keepParent` (what Archive Utility's output matches for
+  one item; it takes one source), `bsdtar --format zip`, `/usr/bin/zip -r -y`, a staging folder.
+  Compare each with Archive Utility's own archive of the same items: entry list, links, modes,
+  `__MACOSX` entries, and that Archive Utility expands it back to equal items. Pick the one that
+  matches for both cases; no third-party tool, and no zip writer of our own.
+- **How:** a `FileOperation.compress([String])` that runs in the queue (0065) as a `ChildProcess`
+  (0115, "The subprocess, exactly") on a `BlockingCallThread`, writing to a hidden temporary name
+  in the destination folder and renaming once whole, so a cancel or failure leaves nothing.
+  Cancel stops the process. The operations panel shows it; progress can be indeterminate. The
+  archive is a made item: Undo trashes it and Redo makes it again (0072, "Made items record how
+  they were made"). The pane learns of it through `FolderMonitor`, and the new archive is
+  selected when it lands, as Finder selects it. A folder that can't be written fails loudly in
+  the panel.
+- **Files:** `Sources/Browser/FileCommands.swift`, `FileOperation.swift`, `FileOperationQueue.swift`,
+  `OperationPlan.swift`, `OperationRecord.swift`, a new Base or Browser file for the archiver,
+  `Sources/Interface/ContextMenuBuilder.swift`, `MainMenuBuilder.swift`, their tests.
+- **Test:** on a temp folder, Compress of one folder and of three items makes archives that
+  `ditto -x -k` expands to equal trees (names, bytes, a link, an extended attribute); a second
+  run makes ` 2`; a cancel leaves no file; Undo trashes the archive on a `DiskImage`; a
+  window-level test runs it from the row menu.
+- **Amends:** 0065, 0070, 0072. **New record:** 0146.
+- **Runs:** subagent
+
+#### QA.1 — Quick Actions from `~/Library/Services` in the row menu
+- **Dylan, 2026-12-07:** "if a user registers quick actions in finder, those should be available
+  in searcher (like my convert mp3 320 action)".
+- **Goal:** the row menu has a Quick Actions submenu, where Finder has it, listing the Automator
+  Quick Action workflows whose file types every selected item conforms to. Choosing one runs it
+  on the selection.
+- **Listing:** read `Contents/Info.plist` of each `*.workflow` in `~/Library/Services`,
+  `/Library/Services` and `/System/Library/Services`, off the main thread, through Browser. Each
+  `NSServices` entry with `NSMessage` `runWorkflowAsService` and `NSSendFileTypes` is an action:
+  its title is `NSMenuItem.default`, its types are the `NSSendFileTypes` UTIs. These are the
+  documented Services keys, not the workflow's private format (0070's M4.16 amendment rejected
+  parsing `document.wflow`; this doesn't). The list is read again when the menu opens, so a
+  workflow saved a moment ago shows; the menu never waits on the read.
+- **Probe first, and record it:** how to run one from outside Finder, on a fixture workflow kept
+  in the test bundle: `AMWorkflow.run(at:withInput:)` in Automator.framework off the main thread,
+  `/usr/bin/automator -i`, and `NSPerformService` (which 0070 expects `NSRequiredContext` to
+  refuse). The run must pass the files as files, give the workflow's errors back, and not block
+  the main thread. Prefer a child process, shown and stoppable in the panel as `CommandRuns`
+  shows config commands (0141).
+- **Not built, and recorded:** action extensions (Markup, Rotate, Create PDF) and Shortcuts
+  marked Use as Quick Action still have no public list (0070). Say in the record what would show
+  for a Shortcut that is also in the Services menu.
+- **Files:** new Browser files for the list and the run, `Sources/Interface/ContextMenuBuilder.swift`,
+  `ListingViewController.swift`, their tests.
+- **Test:** a fixture workflow folder with an Info.plist for `public.audio`: an mp3 selection
+  lists it, an mp3 and a text file don't; a window-level test builds the row menu with the
+  submenu and runs the item through a stub runner; the real runner runs the fixture workflow on
+  a temp file.
+- **Amends:** 0070 (Quick Actions). **New record:** 0147.
+- **Runs:** subagent + Dylan (his own action; it is on no Mac the builder can reach)
+
 ### Ideas to explore
 - More ways to show which pane in Searcher is active (mute other panes, optional focus outline, etc)
