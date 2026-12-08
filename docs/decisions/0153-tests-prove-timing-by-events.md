@@ -28,7 +28,9 @@ column"), which ended the test process.
 `Task.detached` from a thread of its own every 10 ms and timed how long the task took to start.
 Configuration B also skipped the five suites, which is as much as either remedy could gain.
 Another builder was running tests on the Mac at the same time: load averages were 11 to 23 on
-10 cores throughout, so the numbers are of a loaded machine, which is when the tests failed.
+10 cores throughout, so the numbers are of a loaded machine, which is when the tests failed. Each
+configuration ran twice, and the two differ by less than one run differs from the next, so a
+small effect would not show.
 
 | Run | Tests | Task start p50 | p99 | max | starts over 100 ms | tests reporting over 5 s | wall |
 |---|---|---|---|---|---|---|---|
