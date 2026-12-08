@@ -45,15 +45,15 @@ public final class TreeBranch {
     /// Whether every folder row this branch's rows bring is expanded too, until they show the
     /// whole folder (`ListTree.expandAll(_:in:)`).
     var expandsAll = false
-    /// The pane's `stateVersion` whose rows the tree didn't take, as they missed a folder being
-    /// renamed (`ListTree.finishRemap`); nil when it took the last ones.
+    /// The pane's `stateVersion` whose rows the tree didn't take, as they missed a renamed
+    /// folder that is on disk (`ListTree.finishRemap`); nil when it took the last ones.
     var skippedVersion: Int?
     /// A remap of this branch's rows is running off the main thread.
     var remapIsRunning = false
     /// Something asked for a remap while one ran, so another runs once it lands.
     var remapIsWanted = false
-    /// Goes up each time `children` changes other than by a remap landing, so a remap that
-    /// started from other children is dropped.
+    /// Goes up each time `children` changes other than by a remap landing, or one of them is
+    /// renamed, so a remap that started from other children is dropped.
     private(set) var childrenGeneration = 0
 
     init(pane: Pane, parent: TreeBranch?, name: String, row: Int) {
@@ -72,6 +72,7 @@ public final class TreeBranch {
     func rename(to newName: String, at version: Int) {
         pendingNames.append(name)
         name = newName
+        parent?.childrenGeneration += 1
         renamesRunning += 1
         announcedVersion = version
     }

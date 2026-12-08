@@ -359,6 +359,15 @@ public final class ListTree {
         remap(branch)
     }
 
+    /// Whether a folder is at `path`; false for no path, as a server's share has none. Read off
+    /// the main thread.
+    private nonisolated static func isFolder(at path: String?) -> Bool {
+        guard let path else { return false }
+        var isFolder: ObjCBool = false
+        return FileManager.default.fileExists(atPath: path, isDirectory: &isFolder)
+            && isFolder.boolValue
+    }
+
     /// `location`, at or under `from`, at the same place under `to`.
     private static func moved(_ location: Location, from: String, to: String) -> Location {
         guard let path = location.path, isPath(path, atOrUnder: from) else { return location }
@@ -406,10 +415,17 @@ public final class ListTree {
         let scans = branch.expandsAll
         let settles = Self.settlesExpandAll(state)
         let decides = Self.decides(state)
+        // Each renamed folder's names, with their paths, to look for on disk when the rows
+        // miss it (`finishRemap`).
+        let renamed = branch.children.filter { !$0.pendingNames.isEmpty }.map { child in
+            ([child.name] + child.pendingNames).map {
+                (name: $0, path: branch.pane.location.folderChild(named: $0).path)
+            }
+        }
         guard let listing = state.listing, listing.filter.isEmpty, !names.isEmpty || scans else {
             finishRemap(
                 branch, listing: state.listing, at: version, looked: [], found: [:],
-                folders: [], settles: settles, decides: decides)
+                folders: [], settles: settles, decides: decides, isStale: false)
             return
         }
         branch.remapIsRunning = true
@@ -421,6 +437,12 @@ public final class ListTree {
                     found[name] = row
                 }
             }
+            let isStale =
+                decides
+                && renamed.contains { names in
+                    names.allSatisfy { found[$0.name] == nil }
+                        && names.contains { Self.isFolder(at: $0.path) }
+                }
             var folders: [(name: String, row: Int)] = []
             if scans {
                 for row in 0..<listing.count where listing[row].type == .directory {
@@ -437,7 +459,7 @@ public final class ListTree {
                     guard generation == branch.childrenGeneration else { return self.remap(branch) }
                     self.finishRemap(
                         branch, listing: listing, at: version, looked: Set(names), found: found,
-                        folders: folders, settles: settles, decides: decides)
+                        folders: folders, settles: settles, decides: decides, isStale: isStale)
                     self.owner.reportChange()
                     if branch.remapIsWanted {
                         branch.remapIsWanted = false
@@ -479,10 +501,9 @@ public final class ListTree {
     /// An expanded folder stays while the rows list its name or one of its pending names, rows
     /// from before a rename; once rows newer than its last rename, with none running, list its
     /// name, its pending names go, and a renamed branch, whose pane lists the old path, gives
-    /// way to one at the new path (`TreeBranch.isSettled(at:)`). Rows that
-    /// decide and list none of its names close a branch with pending names but keep it
-    /// remembered, as rows read during the rename can miss it; the next rows that decide list
-    /// it or forget it.
+    /// way to one at the new path (`TreeBranch.isSettled(at:)`). Rows that decide and list
+    /// none of its names, while a folder is on disk under one of them (`isStale`), were read
+    /// during a rename and aren't taken; otherwise the folder went, and is forgotten.
     ///
     /// Filtered rows show no folder's rows, so the tree is flat while a filter is typed. Rows
     /// that `decides` tell which folders went: an expanded folder they don't list as a folder
@@ -494,24 +515,19 @@ public final class ListTree {
     /// expand it again.
     private func finishRemap(
         _ branch: TreeBranch, listing: Listing?, at stateVersion: Int, looked: Set<String>,
-        found: [String: Int], folders: [(name: String, row: Int)], settles: Bool, decides: Bool
+        found: [String: Int], folders: [(name: String, row: Int)], settles: Bool, decides: Bool,
+        isStale: Bool
     ) {
         let showsFolders = listing?.filter.isEmpty ?? false
-        // Rows read while a rename runs can miss the folder under every name, and the next
-        // rows can too: they aren't taken, and the rename's end maps the rows again.
-        if decides,
-            branch.children.contains(where: { child in
-                child.renamesRunning > 0
-                    && ([child.name] + child.pendingNames).allSatisfy { found[$0] == nil }
-            })
-        {
+        // Rows read during a rename can miss the folder under every name, as many times as it
+        // runs: rows that miss a renamed folder that is on disk under one of them aren't taken,
+        // and the rename's change to the folder brings newer ones.
+        if isStale {
             branch.skippedVersion = stateVersion
             return
         }
         branch.skippedVersion = nil
         var children: [TreeBranch] = []
-        // Renamed folders the rows miss, read while a rename was under way.
-        var missed: Set<String> = []
         for child in branch.children {
             if showsFolders, let row = found[child.name] {
                 if !child.pendingNames.isEmpty, !child.isSettled(at: stateVersion) {
@@ -534,11 +550,6 @@ public final class ListTree {
                 // Rows from before the rename.
                 child.row = row
                 children.append(child)
-            } else if decides, !child.pendingNames.isEmpty {
-                // Rows read during a rename can miss the folder under every name, so it stays
-                // remembered under its name until rows that decide list it or don't.
-                missed.insert(child.name)
-                close(child)
             } else if decides {
                 let location =
                     child.pane.location.name == child.name
@@ -550,7 +561,7 @@ public final class ListTree {
             }
         }
         if decides {
-            let open = Set(children.map(\.name)).union(missed)
+            let open = Set(children.map(\.name))
             for (name, location) in expanded[branch.pane.location] ?? [:]
             where !open.contains(name) && looked.contains(name) && found[name] == nil {
                 depart(name, at: location, from: branch)

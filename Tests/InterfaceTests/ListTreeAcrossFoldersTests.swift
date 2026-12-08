@@ -705,12 +705,12 @@ private func selectedNames(_ pane: Pane) -> Set<String> {
         try await image.detach(force: true)
     }
 
-    /// Rows that miss a renamed folder under every name it had, as rows read during the rename
-    /// can, close it but keep it remembered once the rename has ended: rows that list it under
-    /// its new name show it expanded. Here, with the tree's rows held back, the folder goes
-    /// elsewhere, a rename to `box` is announced and ends, and the folder comes back as `box`:
-    /// the tree maps the rows without it, then the rows with `box`.
-    @Test func rowsMissingAFolderAfterItsRenameKeepItRemembered() async throws {
+    /// Rows that miss a renamed folder under every name it had while it is on disk under one
+    /// of them, as rows read during the rename can, aren't taken: rows that list it under its
+    /// new name show it expanded. Here, with the tree's rows held back, the folder goes
+    /// elsewhere, a rename to `box` is announced and ends, and the folder comes back as `box`
+    /// before the tree maps the rows without it.
+    @Test func staleRowsMissingARenamedFolderAreNotTaken() async throws {
         let image = try await DiskImage("ListTreeAcrossFoldersTests")
         let disk = try await TreeDisk(
             at: image.mountPoint, device: try #require(image.device),
@@ -732,31 +732,34 @@ private func selectedNames(_ pane: Pane) -> Set<String> {
         try await image.detach(force: true)
     }
 
-    /// Rows that miss a folder whose rename is running aren't taken, however many come, so the
-    /// folder stays expanded: here the folder is elsewhere under two names in turn, each rows
-    /// taken or not before the next, while a rename to `box` runs, then comes back as `box`.
-    @Test func rowsMissingAFolderWhileItsRenameRunsAreNotTaken() async throws {
+    /// A renamed folder the rows miss, and that is on disk under none of its names, went: it is
+    /// forgotten, so it shows collapsed under the name it was announced to take when it comes
+    /// back under it.
+    @Test func aRenamedFolderThatWentIsForgotten() async throws {
         let image = try await DiskImage("ListTreeAcrossFoldersTests")
         let disk = try await TreeDisk(
             at: image.mountPoint, device: try #require(image.device),
             expanding: ["docs", "docs/sub"])
-        let tree = try disk.tree
-        let root = tree.root
-        let isTaken = {
-            !root.remapIsRunning
-                && [root.mappedVersion, root.skippedVersion].contains(root.pane.stateVersion)
+        let collapsed = { (folder: String) in
+            [
+                TreeDisk.Row(name: "a.txt", depth: 0), .init(name: folder, depth: 0),
+                .init(name: "other.txt", depth: 0),
+            ].sorted { $0.name < $1.name }
         }
+        let tree = try disk.tree
 
         tree.willRename(disk.path("docs"), to: disk.path("box"))
         try FileManager.default.moveItem(atPath: disk.path("docs"), toPath: disk.path("zzz"))
-        await settle { disk.pane.state.listing?.row(named: "zzz") != nil && isTaken() }
-        try FileManager.default.moveItem(atPath: disk.path("zzz"), toPath: disk.path("yyy"))
-        await settle { disk.pane.state.listing?.row(named: "yyy") != nil && isTaken() }
-        try FileManager.default.moveItem(atPath: disk.path("yyy"), toPath: disk.path("box"))
-        await settle { disk.pane.state.listing?.row(named: "box") != nil && isTaken() }
+        await settle { disk.rows == collapsed("zzz") }
         tree.renameEnded(disk.path("docs"), to: disk.path("box"), made: true)
+        await disk.quiesce()
+        #expect(disk.rows == collapsed("zzz"))
+        try FileManager.default.moveItem(atPath: disk.path("zzz"), toPath: disk.path("box"))
+        await settle { disk.rows.map(\.name).contains("box") }
+        await disk.quiesce()
 
-        try await expectExpanded(disk, as: "box")
+        #expect(disk.rows == collapsed("box"))
+        #expect(tree.branch(named: "box", in: disk.pane) == nil)
         disk.stop()
         try await image.detach(force: true)
     }
