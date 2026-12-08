@@ -330,6 +330,15 @@ tree open. The scroll path adds a binary search per level to each row filled, an
   expanded by a rename, an undo or a redo, since only a folder remembered as expanded is
   announced. The announcement path holds windows and trees weakly: the history holds each
   follower weakly, and the queue the history.
+- **Known limits.** Each shows a renamed folder collapsed, or its rows late; none loses data.
+  A folder remembered as expanded whose rows haven't listed it yet has no branch, so no pending
+  names, and rows from before its rename forget it. A server share's location has no path, so
+  the look on disk finds nothing there, and rows that miss a renamed folder forget it unless a
+  rename is running. A match of an ended rename is by name, so the end of a rename the tree
+  refused can lower the count of another rename of the same folder early. Not reproduced, from
+  review: a hidden folder renamed, with hidden files then turned off before newer rows list its
+  new name, is on disk and never listed, so its folder's rows may be skipped until the next
+  rename or collapse; TV.6 tests it.
 - **The cursor inside a selected folder.** A cursor on a row inside a selected expanded folder,
   itself unselected, goes past the folder's rows after a trash, as it would from the folder's
   row.

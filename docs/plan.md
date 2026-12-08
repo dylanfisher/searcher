@@ -971,7 +971,10 @@ stream per folder, and a cap would differ from Finder; TV.7 measures it first.
   `Pane+SelectionUndo.swift`, `Pane.swift`, `ListTree.swift`, their tests.
 - **Test:** an encode and decode round trip; a window-level restore shows two levels expanded
   with a nested row selected; a restore whose expanded folder is gone shows the rest; Back
-  restores the tree; Undo Selection after a Shift-↓ across levels.
+  restores the tree; Undo Selection after a Shift-↓ across levels. From TV.5's review
+  ([0148](decisions/0148-list-tree.md), known limits): an expanded hidden folder renamed, with
+  hidden files turned off before newer rows list its new name, must not leave its folder's rows
+  skipped for good; fix it if the test shows it.
 - **Budget:** B1.
 - **Amends:** 0077, 0080. Record that Finder remembers per folder on disk and this is per pane.
 - **Depends on:** TV.5.
