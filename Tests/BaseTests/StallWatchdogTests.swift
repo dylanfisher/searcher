@@ -1,5 +1,6 @@
 import Base
 import Foundation
+import TestSupport
 import Testing
 
 @Suite(.serialized) struct StallWatchdogTests {
@@ -28,20 +29,29 @@ import Testing
         }
     }
 
+    /// The watchdog reads a clock that moves only by hand, so the pass takes 30 ms however long
+    /// the thread is kept off a core under load.
     @Test func blockUnderTheThresholdIsNotReported() {
-        let stalls = watch { loop in loop.perform { blockRunLoop(for: .milliseconds(30)) } }
+        let clock = ManualClock()
+        let start = ContinuousClock.now
+        let stalls = watch(now: { start + clock.now.offset }) { loop in
+            loop.perform { clock.advance(by: .milliseconds(30)) }
+        }
         #expect(stalls.isEmpty)
     }
 }
 
 /// Runs `body` against a thread with its own run loop, watched with a 50 ms threshold, and returns
 /// every stall reported.
-private func watch(_ body: (RunLoopThread) -> Void) -> [Stall] {
+private func watch(
+    now: @escaping @Sendable () -> ContinuousClock.Instant = { .now },
+    _ body: (RunLoopThread) -> Void
+) -> [Stall] {
     let loop = RunLoopThread()
     let reports = Reports()
     let watchdog = StallWatchdog(
         runLoop: loop.runLoop, thread: loop.stack, threshold: .milliseconds(50),
-        onStall: reports.append)
+        onStall: reports.append, now: now)
     watchdog.start()
     body(loop)
     // `perform` returns from the helper's own observer, which runs before the watchdog's end
