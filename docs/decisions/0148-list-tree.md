@@ -292,39 +292,43 @@ tree open. The scroll path adds a binary search per level to each row filled, an
 - **Renaming an expanded folder keeps it expanded**, in every window, announced before it runs.
   The queue hands each operation, as it starts and before it changes anything, to the undo
   history (`FileOperationQueue`'s `willRun`, `UndoHistory.willRun(_:id:)`), the one place a
-  rename, its Undo and its Redo all pass: the history tells each window the renames it is
-  about to make (`FileOperation.renames`, `reportRenames(to:_:)`, which each
-  `BrowserWindowController` follows), and each window tells every list's tree
-  (`ListTree.willRename(_:to:)`). A folder remembered as expanded is remembered under its new
-  name in place of its old one, with the folders expanded below it at their new paths; its
-  branch, when open, takes the new name and keeps the old one among its pending names
-  (`TreeBranch.pendingNames`). A branch stays while its folder's rows list its name or a
-  pending name. Its pending names go once rows list its name that are newer than its last
-  announced rename, with none of its renames still running, as the history reports each one
-  ended when it takes the operation in; a branch at the new path then takes its place. Rows
-  from before, or during, a rename back list a name the folder had as its name, so only newer
-  rows can tell; when none of its renames was made, as when they failed, nothing on disk
-  changed, so its pending names go as the last one ends. Rows read during a rename can miss
-  the folder under every name, as many times as it runs, so rows that decide and miss a
-  folder whose rename is running aren't taken at all, and the rename's end maps the rows
-  again (`TreeBranch.skippedVersion`). Rows that decide and list none of its names close it
-  and forget it, except while it has pending names: then it stays remembered under its name
-  until the next rows that decide list it or forget it. An operation that ends without making an announced rename, failed, cancelled or
-  refused, is announced the other way once the history takes it in, latest first, so a chain
-  goes back the way it came; a chain of renames is several announcements. A rename onto a
-  name that is expanded, remembered, or listed by another item is not announced, since it
-  will fail. External renames, by another app, are announced by no one and keep nothing.
+  rename, its Undo and its Redo all pass: the history tells each window the renames it is about
+  to make (`FileOperation.renames`, `reportRenames(to:_:)`, which each `BrowserWindowController`
+  follows), and each window tells every list's tree (`ListTree.willRename(_:to:)`). A folder
+  remembered as expanded is remembered under its new name in place of its old one, with the
+  folders expanded below it at their new paths; its branch, when open, takes the new name and
+  keeps the old one among its pending names (`TreeBranch.pendingNames`). Once the history takes
+  the operation in, a rename it didn't make, failed, cancelled or refused, is announced the
+  other way, latest first, so a chain goes back the way it came, and every rename announced is
+  reported ended (`ListTree.renameEnded(_:to:made:)`). A chain of renames is several
+  announcements. A rename onto a name that is expanded, remembered, or listed by another item is
+  not announced, since it will fail. External renames, by another app, are announced by no one
+  and keep nothing.
+- **Which rows show a renamed folder.** A branch stays while its folder's rows list its name or
+  a pending name. Its pending names go once rows list its name that are newer than its last
+  announced rename, with none of its renames still running (`TreeBranch.isSettled(at:)`), and a
+  branch at the new path then takes its place: rows from before a rename back, or during one,
+  list a name the folder had as its name, so only newer rows can tell. When none of its renames
+  was made, nothing on disk changed, so its pending names go as the last one ends. Rows read
+  during a rename can miss the folder under every name, as many times as the renames run, before
+  or after one ends, so no count tells them from rows of a folder that went: when rows that
+  decide miss a renamed folder, the remap looks on disk, off the main thread, under each of its
+  names. Rows that miss a folder that is there aren't taken (`TreeBranch.skippedVersion`), and
+  the change the rename made brings newer ones; a folder that is under none of them went, and is
+  forgotten. A rename drops a remap begun before it, as an expand or collapse does, so every
+  remap that finishes looked for the names the branch has.
 - **Renames only.** A move into another folder keeps nothing, whether it is a drop, a paste,
   Move to Other Pane, or the undo or redo of one, so an expanded folder moved within the tree
   shows collapsed where it lands. The rule is renames only because a rename's old and new names
   are in the same folder's rows, which list one or the other as they catch up; a move's two
-  folders have rows of their own, which catch up separately, so keeping a moved folder
-  expanded would need a version per folder's rows to tell its arrival from stale rows.
-- **Invariants.** The tree holds no rename state of its own: pending names live on the branch
-  they belong to, and go with it, with its count of renames running. A branch's pending names
-  are empty once rows newer than its renames list its current name. A collapsed folder is never expanded by a rename, an undo or a redo,
-  since only a folder remembered as expanded is announced. The announcement path holds windows
-  and trees weakly: the history holds each follower weakly, and the queue the history.
+  folders have rows of their own, which catch up separately, so keeping a moved folder expanded
+  would need a version per folder's rows to tell its arrival from stale rows.
+- **Invariants.** The tree holds no rename state of its own: pending names, and the count of
+  renames running, live on the branch they belong to, and go with it. A branch's pending names
+  are empty once rows newer than its renames list its current name. A collapsed folder is never
+  expanded by a rename, an undo or a redo, since only a folder remembered as expanded is
+  announced. The announcement path holds windows and trees weakly: the history holds each
+  follower weakly, and the queue the history.
 - **The cursor inside a selected folder.** A cursor on a row inside a selected expanded folder,
   itself unselected, goes past the folder's rows after a trash, as it would from the folder's
   row.

@@ -707,25 +707,30 @@ private func selectedNames(_ pane: Pane) -> Set<String> {
 
     /// Rows that miss a renamed folder under every name it had while it is on disk under one
     /// of them, as rows read during the rename can, aren't taken: rows that list it under its
-    /// new name show it expanded. Here, with the tree's rows held back, the folder goes
-    /// elsewhere, a rename to `box` is announced and ends, and the folder comes back as `box`
-    /// before the tree maps the rows without it.
+    /// new name show it expanded. Here a rename to `box` is announced while the tree's rows are
+    /// held back, the folder goes elsewhere and the pane lists that, then, with the pane no
+    /// longer watching, the folder comes back as `box`: the tree is left with rows that miss
+    /// it until the pane lists again.
     @Test func staleRowsMissingARenamedFolderAreNotTaken() async throws {
         let image = try await DiskImage("ListTreeAcrossFoldersTests")
         let disk = try await TreeDisk(
             at: image.mountPoint, device: try #require(image.device),
             expanding: ["docs", "docs/sub"])
+        let tree = try disk.tree
+        let root = tree.root
         let held = try disk.holdRemaps()
         defer { held.release() }
 
+        tree.willRename(disk.path("docs"), to: disk.path("box"))
         try FileManager.default.moveItem(atPath: disk.path("docs"), toPath: disk.path("zzz"))
         await settle { disk.pane.state.listing?.row(named: "zzz") != nil }
-        let tree = try disk.tree
-        tree.willRename(disk.path("docs"), to: disk.path("box"))
-        tree.renameEnded(disk.path("docs"), to: disk.path("box"), made: true)
+        disk.pane.monitor?.stop()
         try FileManager.default.moveItem(atPath: disk.path("zzz"), toPath: disk.path("box"))
-        await settle { disk.pane.state.listing?.row(named: "box") != nil }
+        tree.renameEnded(disk.path("docs"), to: disk.path("box"), made: true)
         held.release()
+        await settle { !root.remapIsRunning && root.skippedVersion == disk.pane.stateVersion }
+        #expect(root.skippedVersion == disk.pane.stateVersion)
+        disk.pane.reload()
 
         try await expectExpanded(disk, as: "box")
         disk.stop()
@@ -800,6 +805,14 @@ private func selectedNames(_ pane: Pane) -> Set<String> {
         #expect(tree.branch(named: "out", in: disk.pane) != nil)
         #expect(try tree.branch(named: "sub", in: disk.docs) != nil)
         #expect(pendingNamesAreEmpty(tree.root))
+        // What each remembers below it is kept too: each expands as it was once collapsed.
+        for folder in ["docs", "out"] {
+            disk.pane.collapse(folder)
+            disk.pane.expand(folder)
+        }
+        await settle { disk.rows == before }
+        await disk.quiesce()
+        #expect(disk.rows == before)
         disk.stop()
         try await image.detach(force: true)
     }
