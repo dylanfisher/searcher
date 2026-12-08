@@ -557,6 +557,9 @@ private func selectedNames(_ pane: Pane) -> Set<String> {
         }
         await settle { disk.list.tableView.selectedRowIndexes == [1, 2] }
         #expect(disk.pane.listTree?.cursorPane.location.name == "box")
+        // One cursor: the list's own rows take back theirs as the list left them, with none,
+        // not the one the rename put on the folder's row in its column.
+        #expect(disk.pane.selection.cursor == nil)
         disk.stop()
         try await image.detach(force: true)
     }
