@@ -1,6 +1,7 @@
 import AppKit
 import Browser
 import Foundation
+import TestSupport
 import Testing
 
 @testable import Interface
@@ -251,10 +252,7 @@ private final class CursorRecordingLayoutView: PaneLayoutView {
 /// AppKit converts drag item frames on a background queue, which walks the ancestors' `isFlipped`;
 /// a main-actor override trapped there.
 @MainActor @Test func isFlippedCanBeReadOffTheMainThread() async throws {
-    let flipped = await isFlippedOffTheMainThread(try TwoPanes().view)
+    let view = UncheckedSendable(try TwoPanes().view)
+    let flipped = await Task.detached { view.value.isFlipped }.value
     #expect(flipped)
-}
-
-@concurrent private func isFlippedOffTheMainThread(_ view: PaneLayoutView) async -> Bool {
-    view.isFlipped
 }
