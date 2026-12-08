@@ -7,7 +7,8 @@
   locked file in it can't be removed". [0146](0146-compress.md): "`FileCopier`'s recursive
   `copyfile` sets a folder's mode before filling it, so it fails on a read-only folder that
   holds anything", and its consequence "Off APFS, several items holding a read-only folder with
-  anything in it fail the compress with `permissionDenied`".
+  anything in it fail the compress with `permissionDenied`". [0065](0065-operation-queue.md):
+  "Each item is copied, then its source deleted with `Trasher.deletePermanently`".
 
 ## Context
 
@@ -71,6 +72,26 @@ It returns `EXDEV` across volumes and `ENOTSUP` off APFS, so copies there still 
 - **A replace takes away a staged copy with `deleteMade`.** The copy staged for a replace
   (0065) is ours, and keeps its source's modes, so a cancel, a declined delete or a failure
   before it is in place deletes it as Compress deletes its folder.
+- **A move to another volume deletes its source whole or not at all** (`Trasher.deleteWhole`).
+  Once copies take read-only folders, the source's delete is reached with them in it, and
+  `FileManager.removeItem` deleted part of such a tree and then failed: a probe of `tree`
+  holding `a.txt`, a 0555 `sub` with `file`, and `z.txt` removed `z.txt` only, with `EACCES`.
+  Undo then trashed the copy, and the only `z.txt` was in the Trash. So before anything is
+  deleted, `deleteWhole` walks the source with `fts`, not following links or leaving the
+  volume, and checks that it can all go: no entry carries `UF_IMMUTABLE`, `SF_IMMUTABLE`,
+  `UF_APPEND` or `SF_APPEND`; every folder can be read; every folder without owner read, write
+  or search belongs to the user, so it can be opened; and the folder holding the source can be
+  written and isn't locked. If it can, each closed folder is opened, outermost first, with
+  `fchmodat(AT_SYMLINK_NOFOLLOW)` (no flag is cleared, since the check found none), and the
+  source deleted: the move is a move, and Undo moves the tree back with its modes. If it can't,
+  nothing in the source changes, the copy is kept and recorded as a copy (0116), and the item
+  fails with the error on what blocked it: `EPERM` on a locked item, `EACCES` on a closed
+  folder of another user's. `deleteWhole` and `deleteMadeItem` share one walk and one
+  folder-opening helper in `Trasher`.
+  Finder moves a read-only folder the user owns to another volume when the move is asked for,
+  and copies a locked item rather than moving it. That comes from general knowledge of Finder,
+  not a probe: AppleScript's `move` to another volume copies, so Finder's move couldn't be
+  watched from here.
 - **A folder that can't be read fails the copy** with `permissionDenied` on that folder and
   leaves nothing, as Finder's copy on one volume does. Finder's resumable-copy remains across
   volumes have no counterpart here.
@@ -100,9 +121,16 @@ replace and Compress off APFS all take read-only and locked folders. Each folder
 entry tree above the `lstat` measured within run-to-run noise (0.68-0.80 s with it, 0.70-0.81 s
 without). A cancel of a copy holding locked files now removes it instead of leaving it.
 
-A move to another volume of a tree holding a read-only folder now copies it whole, and then
-its delete of the source (`deletePermanently`, `FileManager.removeItem`) fails partway: a
-probe of `tree` holding `a.txt`, a 0555 `sub` with `file`, and `z.txt` removed `z.txt` only
-and failed with `EACCES`. The move fails with `permissionDenied`, the whole copy is kept and
-recorded as a copy (0116), and part of the source is left. Before this record the copy failed
-first and the source stayed whole. What Finder does there wasn't seen.
+A move to another volume walks its source once more before the delete, one `lstat` per entry.
+On the 5,500 entry tree above an `fts` walk with an `lstat` of each entry (`find -x -ls`) took
+0.03 s, against 0.70-0.81 s for `copyfile` of the same tree on one volume; a copy to another
+volume writes every byte and takes longer still. A move within a volume is a rename and never
+reaches the check.
+
+A delete that fails despite the check can still leave part of a moved source, and fails the
+item loudly with what stopped it. The check doesn't read ACLs, so an entry whose ACL denies
+`delete` or `delete_child`, a sticky folder holding another user's item, or a change made
+between the check and the delete can do that.
+
+A folder whose ACL denies `add_file`, and an append-only (`UF_APPEND`) folder, still fail a copy
+of what holds them, and the copy leaves nothing. Both are as they were before this record.

@@ -231,7 +231,7 @@ final class FakeFiles: @unchecked Sendable {
             }
             self.events.append("move \(source) to \(destination)")
         }
-        // Deleting what the queue made is the same delete, here.
+        // Deleting what the queue made, and a moved source whole, is the same delete here.
         let delete: @Sendable (String) throws(FileOperationError) -> Void = {
             path throws(FileOperationError) in
             if let failure = self.condition.withLock({
@@ -357,7 +357,8 @@ final class FakeFiles: @unchecked Sendable {
                 ])
             },
             sourceHolding: { _, _ throws(FileOperationError) in nil },
-            log: { self.events.append("log \($0)") }, deleteMade: delete)
+            log: { self.events.append("log \($0)") }, deleteMade: delete,
+            deleteWhole: delete)
     }
 
     /// Runs on the copy's thread.
@@ -976,11 +977,7 @@ func pause() async throws {
         defer { reopen(under: image.mountPoint) }
         let source = try makeReadOnlyTree(in: image.mountPoint)
         let history = UndoHistory(log: { _ in })
-        let (finished, feed) = AsyncStream.makeStream(of: FileOperationQueue.Snapshot.self)
-        history.follow(finished)
-        let queue = FileOperationQueue(
-            fileSystem: .real, prompts: .unexpected, clock: ContinuousClock(),
-            onChange: { _ in }, onAnyFinish: { feed.yield($0) })
+        let queue = followedQueue(history)
         #expect(await queue.perform(.duplicate([source])).phase == .done)
         await history.catchUp(with: queue)
 
@@ -994,6 +991,84 @@ func pause() async throws {
         }
         #expect(!exists(source + " copy"))
         #expect(try TreeManifest(trashed.path) == TreeManifest(source))
+        try await image.detach()
+    }
+
+    /// A move to another volume of a tree holding a read-only folder the user owns is a move:
+    /// the source goes whole, and Undo brings it back whole with the folder's mode
+    /// (docs/decisions/0150-copying-read-only-folders.md).
+    @MainActor @Test func aCrossVolumeMoveOfAReadOnlyFolderMovesItAndUndoBringsItBack()
+        async throws
+    {
+        let folder = try TemporaryFolder("FileOperationQueueTests")
+        defer { reopen(under: folder.url.path) }
+        let image = try await DiskImage("FileOperationQueueTests")
+        defer { reopen(under: image.mountPoint) }
+        let source = try makeReadOnlyTree(in: folder.url.path)
+        for name in ["a.txt", "z.txt"] {
+            try Data(name.utf8).write(to: URL(fileURLWithPath: source + "/" + name))
+        }
+        let before = try TreeManifest(source)
+        let moved = image.mountPoint + "/Folder"
+        let history = UndoHistory(log: { _ in })
+        let queue = followedQueue(history)
+
+        let state = await queue.perform(.move([source], into: image.mountPoint))
+        await history.catchUp(with: queue)
+
+        #expect(state.phase == .done)
+        #expect(state.errors == [])
+        #expect(state.record.changes == [.moved(from: source, to: moved)])
+        #expect(!exists(source))
+        #expect(try TreeManifest(moved) == before)
+        #expect(before.items["sub"]?.mode == UInt16(S_IFDIR | 0o555))
+
+        let undone = try #require(await history.undo(with: queue).value)
+
+        #expect(undone.phase == .done)
+        #expect(undone.errors == [])
+        #expect(try TreeManifest(source) == before)
+        #expect(!exists(moved))
+        try await image.detach()
+    }
+
+    /// A move to another volume of a tree holding a locked file keeps the whole source, the
+    /// lock included, and the copy, recorded as a copy; the failure names the locked file.
+    /// Undo trashes the copy and leaves the source whole.
+    @MainActor @Test func aCrossVolumeMoveOfATreeHoldingALockedFileKeepsTheSourceWhole()
+        async throws
+    {
+        let folder = try TemporaryFolder("FileOperationQueueTests")
+        let source = folder.url.path + "/Folder"
+        let locked = source + "/locked.txt"
+        try makeFolder(source)
+        for name in ["a.txt", "locked.txt", "z.txt"] {
+            try Data(name.utf8).write(to: URL(fileURLWithPath: source + "/" + name))
+        }
+        #expect(chflags(locked, UInt32(UF_IMMUTABLE)) == 0)
+        defer { _ = chflags(locked, 0) }
+        let before = try TreeManifest(source)
+        let image = try await DiskImage("FileOperationQueueTests")
+        let copy = image.mountPoint + "/Folder"
+        let history = UndoHistory(log: { _ in })
+        let queue = followedQueue(history)
+
+        let state = await queue.perform(.move([source], into: image.mountPoint))
+        await history.catchUp(with: queue)
+
+        #expect(state.phase == .failed)
+        #expect(state.errors == [FileOperationError(errno: EPERM, path: locked)])
+        #expect(state.record.changes == [.created(copy, from: .copy(of: source))])
+        #expect(try TreeManifest(source) == before)
+        var info = stat()
+        #expect(lstat(locked, &info) == 0 && info.st_flags & UInt32(UF_IMMUTABLE) != 0)
+        #expect(try TreeManifest(copy) == before)
+
+        let undone = try #require(await history.undo(with: queue).value)
+
+        #expect(undone.phase == .done)
+        #expect(!exists(copy))
+        #expect(try TreeManifest(source) == before)
         try await image.detach()
     }
 
@@ -1025,6 +1100,17 @@ func pause() async throws {
         #expect(
             try FileManager.default.contentsOfDirectory(atPath: target + "/Folder") == ["old.txt"])
     }
+}
+
+/// A queue over the real file system whose finished operations `history` follows, as the
+/// app's windows make theirs.
+@MainActor
+private func followedQueue(_ history: UndoHistory) -> FileOperationQueue {
+    let (finished, feed) = AsyncStream.makeStream(of: FileOperationQueue.Snapshot.self)
+    history.follow(finished)
+    return FileOperationQueue(
+        fileSystem: .real, prompts: .unexpected, clock: ContinuousClock(),
+        onChange: { _ in }, onAnyFinish: { feed.yield($0) })
 }
 
 /// In `root`, a folder `Folder` holding a read-only folder `sub` that holds a file; its path.

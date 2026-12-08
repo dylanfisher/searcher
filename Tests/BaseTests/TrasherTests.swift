@@ -175,4 +175,34 @@ import os
         let mode = try FileManager.default.attributesOfItem(atPath: outside)[.posixPermissions]
         #expect(mode as? Int == 0o555)
     }
+
+    /// A tree with a read-only folder of the user's own goes whole; one that also holds a
+    /// locked file stays whole, its folders' modes untouched, and the error names the file.
+    @Test func deleteWholeDeletesEverythingOrNothing() throws {
+        let folder = try TemporaryFolder("TrasherTests")
+        let tree = folder.url.appending(path: "tree").path
+        try makeFolder(tree + "/read-only")
+        for name in ["a", "read-only/file", "z"] {
+            try Data(name.utf8).write(to: URL(fileURLWithPath: tree + "/" + name))
+        }
+        try FileManager.default.setAttributes(
+            [.posixPermissions: 0o555], ofItemAtPath: tree + "/read-only")
+        defer {
+            _ = chflags(tree + "/z", 0)
+            _ = chmod(tree + "/read-only", 0o755)
+        }
+        #expect(chflags(tree + "/z", UInt32(UF_IMMUTABLE)) == 0)
+        let before = try TreeManifest(tree)
+
+        #expect(throws: FileOperationError(errno: EPERM, path: tree + "/z")) {
+            try Trasher.deleteWhole(tree)
+        }
+
+        #expect(try TreeManifest(tree) == before)
+        #expect(chflags(tree + "/z", 0) == 0)
+
+        try Trasher.deleteWhole(tree)
+
+        #expect(!FileManager.default.fileExists(atPath: tree))
+    }
 }

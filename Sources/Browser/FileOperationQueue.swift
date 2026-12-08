@@ -179,6 +179,10 @@ public actor FileOperationQueue {
         /// locked files included (`Trasher.deleteMadeItem`).
         var deleteMade: @Sendable (String) throws(FileOperationError) -> Void =
             Trasher.deleteMadeItem
+        /// Deletes the source of a move to another volume whole or not at all
+        /// (`Trasher.deleteWhole`).
+        var deleteWhole: @Sendable (String) throws(FileOperationError) -> Void =
+            Trasher.deleteWhole
 
         static let real = FileSystem(
             volumeOf: VolumeIdentity.init(path:),
@@ -1208,7 +1212,8 @@ public actor FileOperationQueue {
                     FileOperationError(reason: .changedDuringMove, path: source, errno: nil),
                     copyIsThere: true)
             }
-            try fileSystem.deletePermanently(source)
+            // All or nothing: a locked item keeps the whole source, not part of it.
+            try fileSystem.deleteWhole(source)
         } catch is CancellationError {
             return .cancelled
         } catch let error as FileOperationError {
