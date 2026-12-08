@@ -54,6 +54,10 @@ public final class ListTree {
         )?
     /// Counts the trashes `moveCursorPastSelectionOnceGone` noted.
     private var trashCount = 0
+    /// A restored selection waiting for the expanded folders it names to open, as a restore at
+    /// launch or Back brings it before their rows: `choices` when it was made, and each
+    /// folder's part (`restore(expanded:selecting:)`).
+    private var waitingSelection: (choices: Int, parts: [Location: Selection])?
     /// Where a branch's rows find its expanded folders' rows. Tests suspend a queue of their
     /// own here to hold one.
     var remapQueue = DispatchQueue.global(qos: .userInitiated)
@@ -74,6 +78,41 @@ public final class ListTree {
 
     /// The rows the tree shows: the list's and every expanded folder's.
     public var count: Int { root.shownRows }
+
+    /// The folders expanded, open or not, those kept below a collapsed one among them, as
+    /// `TabState` and Back keep them. A server's shares expanded in the server's own rows are
+    /// left out: a share's row is named for the share, which its mount point's path doesn't
+    /// tell, so the folders kept below it come back as below a collapsed share.
+    public var expandedFolders: Set<Location> {
+        var folders: Set<Location> = []
+        for (parent, children) in expanded where parent.isFolder {
+            folders.formUnion(children.values)
+        }
+        return folders
+    }
+
+    /// Remembers `folders` as expanded, each under its parent folder, as a restore at launch or
+    /// Back brings them, so each expands as its parent's rows list it and is forgotten when rows
+    /// that tell don't, as any remembered folder is; one not under the list pane's folder is
+    /// dropped. Each of `selections` waits for its folder's pane, until a selection is made in
+    /// the tree; the one with a cursor takes the tree's cursor, and the one with an anchor its
+    /// anchor.
+    ///
+    /// - Precondition: the list pane has no rows yet, as it starts listing its folder, so the
+    ///   rows that land are mapped with these folders.
+    func restore(expanded folders: Set<Location>, selecting selections: [Location: Selection]) {
+        precondition(root.listing == nil, "a tree restored over rows it has mapped")
+        for folder in folders {
+            guard let parent = folder.parent, let path = folder.path else { continue }
+            if let root = owner.location.path, !isPath(path, atOrUnder: root) || path == root {
+                continue
+            }
+            expanded[parent, default: [:]][folder.name] = folder
+        }
+        if !selections.isEmpty {
+            waitingSelection = (choices, selections)
+        }
+    }
 
     /// The rows the tree shows of `pane`, a pane of the tree: its listing as the tree last
     /// mapped it, which `item(atRow:)` and `flatRow(of:row:)` count in. Nil while it has none.
@@ -245,7 +284,8 @@ public final class ListTree {
     private func makeBranch(
         named name: String, atRow row: Int, at location: Location, in parent: TreeBranch
     ) -> TreeBranch {
-        let pane = Pane(branchAt: location, of: owner)
+        let restored = takeWaitingSelection(at: location)
+        let pane = Pane(branchAt: location, of: owner, selecting: restored ?? Selection())
         pane.isVisible = owner.isVisible
         pane.containingTree = self
         let branch = TreeBranch(pane: pane, parent: parent, name: name, row: row)
@@ -254,8 +294,27 @@ public final class ListTree {
             self.branchDidChange(branch)
         }
         branches[ObjectIdentifier(pane)] = branch
+        if restored != nil {
+            selecting[ObjectIdentifier(pane)] = branch
+            if pane.selection.cursor != nil { cursorBranch = branch }
+            if pane.selection.anchor != nil { anchorBranch = branch }
+        }
         expanded[parent.pane.location, default: [:]][name] = location
         return branch
+    }
+
+    /// The part of the waiting restored selection for the folder at `location`, taken out of
+    /// it; nil when none waits, or a selection was made in the tree since it was restored.
+    private func takeWaitingSelection(at location: Location) -> Selection? {
+        guard let waiting = waitingSelection else { return nil }
+        guard waiting.choices == choices else {
+            waitingSelection = nil
+            return nil
+        }
+        guard let part = waiting.parts[location] else { return nil }
+        waitingSelection?.parts[location] = nil
+        if waitingSelection?.parts.isEmpty == true { waitingSelection = nil }
+        return part
     }
 
     /// `branch` shows `delta` rows more: each ancestor's totals after it move.

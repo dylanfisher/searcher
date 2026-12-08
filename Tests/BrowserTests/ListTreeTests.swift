@@ -386,6 +386,35 @@ func closingAMiddleBranchOfThreeLevelsDropsEveryRowBelowIt(way: MiddleClose) asy
     #expect(shown(tree) == [".new", "a.txt", "b.txt"])
 }
 
+/// Back to a folder shows its folders expanded again, each as its parent's rows list it, with
+/// the entry under the cursor selected in its own folder's rows; Forward from there shows the
+/// folder Back left, with nothing expanded, as it was left.
+@MainActor @Test func backRestoresTheTreeAndTheNestedCursor() async {
+    let fixture = await loadedPane()
+    let pane = fixture.pane
+    pane.expand("docs")
+    await settle { tree(pane).count == 5 }
+    let docs = branchPane("docs", in: pane, of: pane)
+    docs.expand("sub")
+    await settle { tree(pane).count == 6 }
+    branchPane("sub", in: docs, of: pane).select(
+        Selection([ExactName("deep.txt")], cursor: ExactName("deep.txt")))
+    let before = shown(tree(pane))
+
+    pane.navigate(to: Location(path: "/r/other"))
+    await settle { pane.state.isLoaded && pane.location.name == "other" }
+    #expect(pane.listTree == nil)
+    pane.goBack()
+
+    await settle { pane.listTree.map(shown) == before && tree(pane).cursorRow == 3 }
+    #expect(shown(tree(pane)) == ["a.txt", "docs", "  sub", "    deep.txt", "  x.txt", "other"])
+    #expect(tree(pane).selectedRows == [3])
+    #expect(pane.selection.isEmpty)
+    pane.goForward()
+    await settle { pane.state.isLoaded && pane.location.name == "other" }
+    #expect(pane.listTree == nil)
+}
+
 /// The tree holds its list pane weakly: a pane with folders expanded, dropped without
 /// `close()`, is released.
 @MainActor @Test func aPaneWithAnExpandedTreeIsReleased() async {

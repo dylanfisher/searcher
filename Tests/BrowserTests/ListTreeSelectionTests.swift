@@ -558,9 +558,9 @@ func aClickWhileTheTreeIsAHopBehindSelectsTheRowClicked(_ click: StaleClick) asy
     #expect(docs.selection.isEmpty)
 }
 
-/// A tab's saved state keeps the list's own selection: an expanded folder's names aren't
-/// entries of the list's folder.
-@MainActor @Test func aTabsStateSavesNoNamesOfAnExpandedFolder() async throws {
+/// A tab's saved state keeps the list's own selection apart from each expanded folder's, which
+/// it keeps under the folder, and the cursor with the folder holding it.
+@MainActor @Test func aTabsStateSavesEachFoldersNamesUnderItsFolder() async throws {
     let fixture = await expandedPane()
     let pane = fixture.pane
     let docs = branchPane("docs", in: pane, of: pane)
@@ -568,10 +568,15 @@ func aClickWhileTheTreeIsAHopBehindSelectsTheRowClicked(_ click: StaleClick) asy
 
     var saved = try #require(fixture.tab.state.panes.values.first)
     #expect(saved.selection.isEmpty)
-    #expect(saved.cursor == nil)
+    #expect(saved.nestedSelection == [Location(path: "/t/docs"): [ExactName("x.txt")]])
+    #expect(saved.cursor == ExactName("x.txt"))
+    #expect(saved.cursorFolder == Location(path: "/t/docs"))
+    #expect(saved.expanded == [Location(path: "/t/docs")])
     selectAlone("a.txt", in: pane)
     pane.commandPane.moveSelection(by: 2, extending: true)
     #expect(selected(docs) == ["inner.txt"])
     saved = try #require(fixture.tab.state.panes.values.first)
     #expect(saved.selection == [ExactName("a.txt"), ExactName("docs")])
+    #expect(saved.nestedSelection == [Location(path: "/t/docs"): [ExactName("inner.txt")]])
+    #expect(saved.cursor == ExactName("inner.txt"))
 }

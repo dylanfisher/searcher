@@ -350,13 +350,13 @@ public final class Pane {
     }
 
     /// An expanded folder's pane at `location`, in `owner`'s list sort, listing it right away
-    /// behind the focused pane's loads. `ListTree` makes it, as `ColumnTrail` makes a column's
-    /// (0148-list-tree.md).
-    convenience init(branchAt location: Location, of owner: Pane) {
+    /// behind the focused pane's loads, with `selection` to be selected once it's listed: a
+    /// restored one. `ListTree` makes it, as `ColumnTrail` makes a column's (0148-list-tree.md).
+    convenience init(branchAt location: Location, of owner: Pane, selecting selection: Selection) {
         self.init(
             location: location, service: owner.service, systemActions: owner.systemActions,
             settings: owner.settings, sortedBy: owner.sortColumn, ascending: owner.sortAscending,
-            isFocused: false, selection: Selection(), viewMode: .list, rows: nil)
+            isFocused: false, selection: selection, viewMode: .list, rows: nil)
     }
 
     /// Starts the first load of a pane made `waitingAt` its folder, unless one started already.
@@ -370,7 +370,9 @@ public final class Pane {
     /// rows bring them, and the full listing drops the ones the folder no longer has, as for any
     /// selection made before its rows arrive. In column mode the column at the folder selects
     /// them the same way, with the cursor where it was. A folder that isn't there shows the
-    /// missing state (`ListingState.missingFolder`).
+    /// missing state (`ListingState.missingFolder`). In list mode the saved folders are expanded
+    /// as their parents' rows list them, each selecting its saved names as its rows bring them
+    /// (`restoreTree`).
     public convenience init(
         restoring saved: TabState.PaneState, service: ListingService,
         systemActions: any SystemActions, settings: Settings
@@ -378,10 +380,15 @@ public final class Pane {
         self.init(
             location: saved.location, service: service, systemActions: systemActions,
             settings: settings, sortedBy: saved.sortColumn, ascending: saved.sortAscending,
-            isFocused: false, selection: Selection(saved.selection, cursor: saved.cursor),
+            isFocused: false,
+            selection: Selection(
+                saved.selection, cursor: saved.cursorFolder == nil ? saved.cursor : nil),
             viewMode: saved.viewMode, rows: nil)
         history = saved.history
         columnWidths = saved.columnWidths
+        restoreTree(
+            expanded: saved.expanded, selecting: saved.nestedSelection, cursor: saved.cursor,
+            in: saved.cursorFolder)
     }
 
     /// Returns once the rows the listing cache keeps for the pane's folder, or for each column's
@@ -578,15 +585,27 @@ public final class Pane {
     /// Shows `entry`'s folder, from Back or Forward, recording nothing. In column view a folder
     /// the trail shows is shown as it was left: its column takes the keys with the entry
     /// selected, and nothing is listed again (`ColumnTrail.show`). Any other folder starts the
-    /// trail again at it (0041-column-model.md).
+    /// trail again at it (0041-column-model.md). In list mode the folders expanded there are
+    /// expanded again as their parents' rows list them, with the cursor's entry selected in its
+    /// folder's rows.
     private func show(_ entry: History.Entry) {
-        guard let trail = columnTrail,
-            let column = trail.columns.first(where: { $0.pane.location == entry.location })
-        else { return move(to: entry.location, selecting: entry.selected) }
+        // The entry of the folder's own rows; an expanded folder's is no entry of it.
+        let selected = entry.cursorFolder == nil ? entry.selected : nil
+        guard let trail = columnTrail else {
+            move(to: entry.location, selecting: selected)
+            let nested = entry.cursorFolder.flatMap { folder in
+                entry.selected.map { [folder: Set([$0])] }
+            }
+            return restoreTree(
+                expanded: entry.expanded, selecting: nested ?? [:], cursor: entry.selected,
+                in: entry.cursorFolder)
+        }
+        guard let column = trail.columns.first(where: { $0.pane.location == entry.location })
+        else { return move(to: entry.location, selecting: selected) }
         cancelGoToFolder()
         isSteppingHistory = true
         defer { isSteppingHistory = false }
-        trail.show(column, selecting: entry.selected)
+        trail.show(column, selecting: selected)
     }
 
     /// Set while Back, Forward or Undo and Redo Selection move the trail's focus, which is no
@@ -686,6 +705,25 @@ public final class Pane {
     /// does. A selected row inside an expanded folder doesn't collapse that folder.
     public func collapseSelectedFolders(all: Bool = false) {
         listPane.listTree?.collapseSelectedFolders(all: all)
+    }
+
+    /// Expands `expanded`, the folders a restore at launch or Back brings, each as its parent's
+    /// rows list it (`ListTree.restore(expanded:selecting:)`), with `names` selected in each
+    /// expanded folder's rows as they bring them, and the cursor on `cursor` in
+    /// `cursorFolder`'s; a `cursorFolder` of nil is the list's own, which the pane's selection
+    /// holds. Nothing in column mode, or with no folder expanded.
+    private func restoreTree(
+        expanded: Set<Location>, selecting names: [Location: Set<ExactName>],
+        cursor: ExactName?, in cursorFolder: Location?
+    ) {
+        guard viewMode == .list, !expanded.isEmpty else { return }
+        var selections = names.mapValues { Selection($0, cursor: nil) }
+        if let cursorFolder {
+            selections[cursorFolder] = Selection(names[cursorFolder] ?? [], cursor: cursor)
+        }
+        let tree = ListTree(owner: self)
+        listTree = tree
+        tree.restore(expanded: expanded, selecting: selections)
     }
 
     /// Closes every expanded folder's pane and drops the tree.
@@ -936,11 +974,18 @@ public final class Pane {
         finish(nil)
     }
 
-    /// The pane as it is, as History keeps it: in list mode its own cursor, since an expanded
-    /// folder's rows are no entry of its folder.
+    /// The pane as it is, as History keeps it: the cursor, in column mode the focused column's,
+    /// and in list mode its tree's, with the folder holding it and the folders expanded.
     private var here: History.Entry {
-        History.Entry(
-            location: location, selected: (columnTrail?.focused.pane ?? self).selection.cursor)
+        guard let tree = listTree else {
+            return History.Entry(
+                location: location, selected: (columnTrail?.focused.pane ?? self).selection.cursor)
+        }
+        let cursorPane = tree.cursorPane
+        return History.Entry(
+            location: location, selected: cursorPane.selection.cursor,
+            cursorFolder: cursorPane === self ? nil : cursorPane.location,
+            expanded: tree.expandedFolders)
     }
 
     /// Moves to `location` without touching the history, and lists it: in column mode, in a

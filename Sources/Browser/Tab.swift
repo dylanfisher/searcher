@@ -85,28 +85,34 @@ public final class Tab {
     }
 
     /// The panes' locations, view modes, histories, selections, sorts and column widths with the
-    /// layout, as plain values. A settled selection of names gives them as they are, so one whose
-    /// folder is still loading keeps them; any other, such as Select All's, gives the selected
-    /// rows' names.
+    /// layout, as plain values, and each list's expanded folders with the selection in each. A
+    /// settled selection of names gives them as they are, so one whose folder is still loading
+    /// keeps them; any other, such as Select All's, gives the selected rows' names.
     public var state: TabState {
         checkOpen()
+        func names(_ pane: Pane) -> Set<ExactName> {
+            if pane.selection.isSettled, case .only(let names) = pane.selection.members {
+                return names
+            }
+            return Set(pane.selectedEntries.map { ExactName($0.name) })
+        }
         return TabState(
             layout: layout,
             panes: panes.mapValues { pane in
-                // The list's own selection: an expanded folder's names aren't entries of its
-                // folder, and TV.6 keeps them.
                 let shown = pane.columnTrail?.focused.pane ?? pane
-                let selection: Set<ExactName> =
-                    if shown.selection.isSettled, case .only(let names) = shown.selection.members {
-                        names
-                    } else {
-                        Set(shown.selectedEntries.map { ExactName($0.name) })
-                    }
+                let tree = pane.listTree
+                let cursorPane = tree?.cursorPane ?? shown
+                var nested: [Location: Set<ExactName>] = [:]
+                for branch in tree?.branchPanes ?? [] where !branch.selection.isEmpty {
+                    nested[branch.location] = names(branch)
+                }
                 return TabState.PaneState(
                     location: pane.location, viewMode: pane.viewMode, history: pane.history,
-                    selection: selection, cursor: shown.selection.cursor,
+                    selection: names(shown), cursor: cursorPane.selection.cursor,
                     sortColumn: pane.sortColumn, sortAscending: pane.sortAscending,
-                    columnWidths: pane.columnWidths)
+                    columnWidths: pane.columnWidths, expanded: tree?.expandedFolders ?? [],
+                    nestedSelection: nested,
+                    cursorFolder: cursorPane === shown ? nil : cursorPane.location)
             })
     }
 

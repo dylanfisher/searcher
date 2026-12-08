@@ -19,16 +19,20 @@ private func saveAll(_ windows: WorkspaceWindows) async -> Bool {
     await windows.saveBeforeQuit(by: .now + .seconds(3600))
 }
 
-/// Windows that are never shown, on a lister of `/root` and `/root/docs`, saving to `store`.
+/// `/root` and `/root/docs`, the folders `makeWindows` lists by default.
+private let rootFolders: [String: [DirectoryEntry]] = [
+    "/root": [folder("docs"), file("a.txt"), file("b.txt")],
+    "/root/docs": [file("inside.txt")],
+    "/": [folder("root")],
+]
+
+/// Windows that are never shown, on a lister of `folders`, saving to `store`.
 @MainActor
 private func makeWindows(
-    store: WorkspaceStore?, cache: ListingCache? = nil, settings: Settings = untouchedSettings()
+    store: WorkspaceStore?, cache: ListingCache? = nil, settings: Settings = untouchedSettings(),
+    folders: [String: [DirectoryEntry]] = rootFolders
 ) -> WorkspaceWindows {
-    let lister = StubLister([
-        "/root": [folder("docs"), file("a.txt"), file("b.txt")],
-        "/root/docs": [file("inside.txt")],
-        "/": [folder("root")],
-    ])
+    let lister = StubLister(folders)
     let windows = WorkspaceWindows(
         service: ListingService(lister: lister) { "Test Disk" },
         mountTable: MountTable(), systemActions: StubSystemActions(), settings: settings,
@@ -179,6 +183,42 @@ private func frame(of controller: BrowserWindowController) throws -> CGRect {
 
     #expect(restored.selection.members == .only([ExactName("a.txt"), ExactName("b.txt")]))
     #expect(restored.selection.cursor == ExactName("b.txt"))
+}
+
+/// A list saved with two levels expanded and a nested row selected comes back that way in its
+/// window's list: each folder's rows indented under it, and the nested row highlighted under
+/// the cursor (0148-list-tree.md).
+@MainActor @Test func aRestoredListShowsTwoLevelsExpandedWithTheNestedRowSelected() async throws {
+    let folders = rootFolders.merging([
+        "/root/docs": [folder("sub"), file("inside.txt")], "/root/docs/sub": [file("deep.txt")],
+    ]) { _, new in new }
+    let folder = try TemporaryFolder("WorkspaceWindowsRestoreTests")
+    let saving = makeWindows(store: diskStore(folder), folders: folders)
+    let pane = saving.open(at: Location(path: "/root")).workspace.selectedTab.focusedPane
+    await settle { pane.state.isLoaded }
+    pane.expand("docs")
+    await settle { pane.listTree?.count == 5 }
+    let docs = try #require(pane.listTree?.branch(named: "docs", in: pane)).pane
+    docs.expand("sub")
+    await settle { pane.listTree?.count == 6 }
+    try #require(pane.listTree?.branch(named: "sub", in: docs)).pane.select(
+        Selection([ExactName("deep.txt")], cursor: ExactName("deep.txt")))
+    #expect(await saveAll(saving))
+
+    let restoring = makeWindows(store: nil, folders: folders)
+    let key = try #require(await restoring.restore(diskStore(folder).load()))
+    let tab = key.workspace.selectedTab
+    let list = try #require(key.paneViewController(for: tab.layout.focused)).listingViewController
+    let rows = {
+        (0..<list.tableView.numberOfRows).compactMap { row in
+            list.item(atRow: row).map { String(repeating: "  ", count: $0.depth) + $0.entry.name }
+        }
+    }
+    await settle { rows().count == 6 && list.tableView.selectedRowIndexes == [5] }
+
+    #expect(rows() == ["a.txt", "b.txt", "docs", "  inside.txt", "  sub", "    deep.txt"])
+    #expect(list.tableView.selectedRowIndexes == [5])
+    #expect(tab.focusedPane.listTree?.cursorRow == 5)
 }
 
 @MainActor @Test func restoredPanesCountNoVisitUntilTheyMove() async throws {
