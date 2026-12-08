@@ -5,14 +5,20 @@ import Testing
 /// Sends `press` through the app's event queue, as its event loop takes a press: taken with
 /// `NSApp.nextEvent`, so it is the app's current event while the window hit-tests it, then
 /// `NSApp.sendEvent`. `up`, when given, is queued once the press is taken, so a press a view
-/// tracks ends at once. The queue is left empty, and the current event is replaced by one of no
-/// kind, so a later test's views don't take this press as theirs. The window must be ordered in
-/// on the second display (docs/decisions/0091-test-windows-on-second-display.md), and the window
-/// server must have it there before the press is posted: a posted press is mapped to its window
-/// through the server's copy of the window's frame, and a move or an order-in AppKit hasn't
-/// flushed yet leaves the press at the wrong spot.
+/// tracks ends at once, and is then sent the same way if the press left it in the queue: on
+/// macOS 27.2 a control (a button, a selectable text field) doesn't track a press in a loop of
+/// its own but waits for the up to be sent to the window, as the event loop sends it
+/// (docs/decisions/0151-key-routing-without-an-active-app.md). `whileDown` runs between the two,
+/// with the control still held. The queue is left empty, and the current event is replaced by
+/// one of no kind, so a later test's views don't take this press as theirs. The window must be
+/// ordered in on the second display (docs/decisions/0091-test-windows-on-second-display.md), and
+/// the window server must have it there before the press is posted: a posted press is mapped to
+/// its window through the server's copy of the window's frame, and a move or an order-in AppKit
+/// hasn't flushed yet leaves the press at the wrong spot.
 @MainActor
-func sendThroughTheQueue(_ press: NSEvent, releasedBy up: NSEvent? = nil) throws {
+func sendThroughTheQueue(
+    _ press: NSEvent, releasedBy up: NSEvent? = nil, whileDown: (@MainActor () -> Void)? = nil
+) throws {
     // After `nextEvent`, HIToolbox may stop the outermost main run loop, which would end the
     // test process (`performRealPress`).
     dropStrayMainRunLoopStops()
@@ -28,6 +34,13 @@ func sendThroughTheQueue(_ press: NSEvent, releasedBy up: NSEvent? = nil) throws
     #expect(taken.locationInWindow == press.locationInWindow)
     if let up { NSApp.postEvent(up, atStart: false) }
     NSApp.sendEvent(taken)
+    whileDown?()
+    if up != nil,
+        let left = NSApp.nextEvent(
+            matching: .leftMouseUp, until: .distantPast, inMode: .default, dequeue: true)
+    {
+        NSApp.sendEvent(left)
+    }
     while NSApp.nextEvent(matching: .any, until: .distantPast, inMode: .default, dequeue: true)
         != nil
     {}

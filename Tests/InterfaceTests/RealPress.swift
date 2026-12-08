@@ -71,20 +71,12 @@ extension ListingTableView {
 
 /// Runs `press`, a `mouseDown` on a view, the way a real press runs, with `up` queued first so
 /// any tracking ends at once, and leaves the event queue empty. The one copy of this logic: both
-/// `ListingTableView.realPress` and the tests that press a view without tracking use it. A press
-/// that selects text, `selectsText`, ends its tracking on the mouse up and keeps it. Its up must
-/// not be stamped 0: `NSTextView` takes the up before its tracking starts when the press lands
-/// in the field's selection, and an up with a zero timestamp hangs the press, whatever the
-/// down's stamp is. Stamps of 0/0 and now/0 (down/up) hung; now/now, now/now-0.05 and
-/// now/now+0.05 passed (0090-preview-column.md).
-/// A press on a button, `pressesButton`, keeps its up too. With `whileDown`, the up is queued
-/// only after `whileDown` has run inside the press's tracking loop, so it reads the view while
-/// the button is held.
+/// `ListingTableView.realPress` and the tests that press a view without tracking use it. A
+/// control, a button or a selectable text field, takes a press only through the window on macOS
+/// 27.2, so it is pressed with `sendThroughTheQueue` instead
+/// (docs/decisions/0151-key-routing-without-an-active-app.md).
 @MainActor
-func performRealPress(
-    releasedBy up: NSEvent, selectsText: Bool = false, pressesButton: Bool = false,
-    whileDown: (@MainActor () -> Void)? = nil, _ press: @escaping @MainActor () -> Void
-) throws {
+func performRealPress(releasedBy up: NSEvent, _ press: @escaping @MainActor () -> Void) throws {
     nonisolated(unsafe) let up = up
     // Once events are pulled with `NSApp.nextEvent`, HIToolbox queues blocks that stop the
     // main run loop, at any time after. They run in the outermost main run loop, which keeps
@@ -94,19 +86,7 @@ func performRealPress(
     nonisolated(unsafe) var pressed = false
     CFRunLoopPerformBlock(CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue) {
         MainActor.assumeIsolated {
-            if let whileDown {
-                // Queued from inside this block, so the tracking loop's run loop runs it: the
-                // run loop doesn't run a block queued in the pass it is running.
-                CFRunLoopPerformBlock(CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue) {
-                    MainActor.assumeIsolated {
-                        whileDown()
-                        NSApp.postEvent(up, atStart: false)
-                    }
-                }
-                CFRunLoopWakeUp(CFRunLoopGetMain())
-            } else {
-                NSApp.postEvent(up, atStart: false)
-            }
+            NSApp.postEvent(up, atStart: false)
             press()
             pressed = true
         }
@@ -115,15 +95,11 @@ func performRealPress(
         CFRunLoopRunInMode(.defaultMode, 0, true)
     }
     // The tracking loop put back the mouse up it took, and the press is over, so it is in
-    // the queue now, unless text selection or a button took it. Take it and anything else the press
-    // posted, so the next press starts with an empty queue.
+    // the queue now. Take it and anything else the press posted, so the next press starts with
+    // an empty queue.
     let reposted = NSApp.nextEvent(
         matching: .leftMouseUp, until: .distantPast, inMode: .default, dequeue: true)
-    if selectsText || pressesButton {
-        try #require(reposted == nil, "the press left its mouse up in the queue")
-    } else {
-        try #require(reposted != nil, "the press left no mouse up in the queue")
-    }
+    try #require(reposted != nil, "the press left no mouse up in the queue")
     while NSApp.nextEvent(matching: .any, until: .distantPast, inMode: .default, dequeue: true)
         != nil
     {}

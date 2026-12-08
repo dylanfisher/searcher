@@ -15,6 +15,11 @@ other builds) a different test missed its deadline on each run.
 `scripts/test` runs everything except `InterfaceTests` in parallel, then runs `InterfaceTests`
 with `--no-parallel`. A focused run (any arguments) is a single call. A failure in either fails the script.
 
+The tests also share process-wide AppKit state that a parallel run would mix up: the key
+window a test stands in (`KeyWindowStandIn`,
+[0151](0151-key-routing-without-an-active-app.md)) and the app's event queue, which the press
+helpers empty after each press.
+
 ## Alternatives considered
 
 - **Longer settle deadlines** — rejected: hides slow tests and still fails under heavier load.

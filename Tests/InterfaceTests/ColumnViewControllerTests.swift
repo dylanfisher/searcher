@@ -2531,11 +2531,8 @@ private let gripDrags: [[Double]] = [[-30.37, -60.81, -90.13], [-60.4, -20.77, 4
         func event(_ type: NSEvent.EventType, at time: Double) throws -> NSEvent {
             try mouseEvent(type, at: point, in: window, timestamp: time)
         }
-        nonisolated(unsafe) let down = try event(.leftMouseDown, at: now)
-        try performRealPress(releasedBy: try event(.leftMouseUp, at: now + 0.05), selectsText: true)
-        {
-            field.mouseDown(with: down)
-        }
+        try sendThroughTheQueue(
+            try event(.leftMouseDown, at: now), releasedBy: try event(.leftMouseUp, at: now + 0.05))
     }
     try select(view.nameField)
     #expect(view.textHasKeys)

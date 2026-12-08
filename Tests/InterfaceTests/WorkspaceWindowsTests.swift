@@ -1354,6 +1354,8 @@ private func middle(ofSidebarRow row: Int, of fixture: UndoableWindow) -> NSPoin
     defer { fixture.stop() }
     showSidebar(of: fixture)
     defer { fixture.window.orderOut(nil) }
+    KeyWindowStandIn.begin(fixture.window)
+    defer { KeyWindowStandIn.end() }
     let outline = fixture.controller.sidebar.outlineView
     let row = try sidebarRow("Applications", in: fixture.controller)
     let pane = fixture.controller.workspace.selectedTab.focusedPane

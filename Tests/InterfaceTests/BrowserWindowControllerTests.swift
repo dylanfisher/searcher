@@ -1035,6 +1035,8 @@ private func receiver(of item: NSMenuItem, in window: NSWindow) throws -> NSResp
 
 @MainActor @Test func ctrlTabWithOneTabMovesTheKeyViewLikeAppKitDoes() async throws {
     let fixture = try await Fixture()
+    KeyWindowStandIn.begin(fixture.window)
+    defer { KeyWindowStandIn.end() }
     // A second pane gives the key view loop somewhere to go.
     try fixture.press(try keyEvent("T", modifiers: [.command, .shift]))
     let only = fixture.tab
@@ -2146,6 +2148,8 @@ private func addSidebarRows(to fixture: Fixture) throws {
 
 @MainActor @Test func theSidebarKeepsItsOwnKeys() async throws {
     let fixture = try await Fixture()
+    KeyWindowStandIn.begin(fixture.window)
+    defer { KeyWindowStandIn.end() }
     let pane = fixture.tab.focusedPane
     let paneTable = try fixture.keyTable
     // Rows to move to and type-select, so the list has no cause to beep.
@@ -2391,6 +2395,8 @@ private func twoPanes(_ axis: Axis, in fixture: Fixture) throws -> (PaneID, Pane
 
 @MainActor @Test func tabFromTheSidebarGivesTheFocusedPaneTheKeysAndTheRing() async throws {
     let fixture = try await Fixture()
+    KeyWindowStandIn.begin(fixture.window)
+    defer { KeyWindowStandIn.end() }
     // The first pane has the focus, not the one the split added.
     let (left, _) = try twoPanes(.horizontal, in: fixture)
     let outline = try keysToSidebar(in: fixture)
@@ -2527,7 +2533,8 @@ extension PressFixture {
 
     /// A press at `point`, in `view`'s coordinates, sent to the view hit there, as
     /// `NSWindow.sendEvent` does, with its mouse up queued first so any tracking ends at once.
-    /// `selectsText` says the press lands on selectable text, whose tracking keeps the mouse up.
+    /// `selectsText` says the press lands on selectable text, a text field, which takes a press
+    /// only through the window (`sendThroughTheQueue`), so it goes that way.
     /// The up is stamped 50 ms after the down, as a real click's is. What matters is that it is
     /// not 0: `NSTextView` takes the up before its tracking starts when the press lands in the
     /// field's selection, as on a value no wider than its text, and an up with a zero timestamp
@@ -2546,9 +2553,12 @@ extension PressFixture {
         let hit = try #require(content.hitTest(frameView.convert(location, from: nil)))
         if selectsText {
             try #require(hit is NSTextField, "the press hits \(hit), not selectable text")
+            try sendThroughTheQueue(
+                try event(.leftMouseDown), releasedBy: try event(.leftMouseUp))
+            return
         }
         nonisolated(unsafe) let down = try event(.leftMouseDown)
-        try performRealPress(releasedBy: try event(.leftMouseUp), selectsText: selectsText) {
+        try performRealPress(releasedBy: try event(.leftMouseUp)) {
             hit.mouseDown(with: down)
         }
     }
@@ -2814,19 +2824,20 @@ extension PressFixture {
     let point = bar.convert(NSPoint(x: segment.frame.midX, y: segment.frame.midY), to: nil)
     let content = try #require(window.contentView)
     #expect(content.hitTest(try #require(content.superview).convert(point, from: nil)) === segment)
-    func event(_ type: NSEvent.EventType) throws -> NSEvent {
-        try mouseEvent(type, at: point, in: window, clickCount: type == .mouseMoved ? 0 : 1)
+    let now = ProcessInfo.processInfo.systemUptime
+    func event(_ type: NSEvent.EventType, at time: Double = 0) throws -> NSEvent {
+        try mouseEvent(
+            type, at: point, in: window, timestamp: time,
+            clickCount: type == .mouseMoved ? 0 : 1)
     }
     #expect(bar.highlightFill == nil)
     bar.mouseMoved(with: try event(.mouseMoved))
     #expect(bar.highlightFill == HoverButton.hoverFill)
-    nonisolated(unsafe) let down = try event(.leftMouseDown)
-    nonisolated(unsafe) var held: (fill: NSColor?, frame: NSRect?)?
+    var held: (fill: NSColor?, frame: NSRect?)?
 
-    try performRealPress(
-        releasedBy: try event(.leftMouseUp), pressesButton: true,
-        whileDown: { held = (bar.highlightFill, bar.highlightFrame) },
-        { segment.mouseDown(with: down) })
+    try sendThroughTheQueue(
+        try event(.leftMouseDown, at: now), releasedBy: try event(.leftMouseUp, at: now + 0.05),
+        whileDown: { held = (bar.highlightFill, bar.highlightFrame) })
 
     let shot = try #require(held)
     #expect(shot.fill == HoverButton.pressedFill)
@@ -3160,6 +3171,8 @@ private func columnTable(_ index: Int, in fixture: Fixture) throws -> ListingTab
 /// Escape in the last column, with only a file's preview right of it, changes nothing.
 @MainActor @Test func escapeInTheLastColumnChangesNothing() async throws {
     let (fixture, trail) = try await nestedColumns()
+    KeyWindowStandIn.begin(fixture.window)
+    defer { KeyWindowStandIn.end() }
     let table = try fixture.keyTable
     let preview = trail.preview
 
