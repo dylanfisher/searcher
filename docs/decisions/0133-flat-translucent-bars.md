@@ -3,7 +3,8 @@
 - **Date:** 2026-10-28
 - **Status:** accepted; amended by [0136](0136-sidebar-glass-to-the-top.md) (the toolbar is
   `.unified` again: the compact one keeps the sidebar out of its band), and by
-  [0144](0144-path-in-the-status-bar.md) (the path bar's row is gone; no `pathBarCover`)
+  [0144](0144-path-in-the-status-bar.md) (the path bar's row is gone; no `pathBarCover`), and by
+  [0149](0149-pane-titles.md) (each pane's title row under the bars, in the cover)
 - **Amends:** [0128](0128-finder-window-chrome.md) (the toolbar's style, and content hanging
   below the bar), [0132](0132-glass-path-bar.md) (the floating capsule)
 
@@ -51,6 +52,8 @@ panes hung below it from the content's safe area (0128), so nothing scrolled und
   moves the header and the scroller below the bars, and its clip's top inset to the cover, the
   header and the margin, so at rest the first row is where it was and `scrollRowToVisible` keeps
   a row clear of the bars. A list at its top stays at its top when the cover changes.
+  (2026-12-07: [0149](0149-pane-titles.md) puts the pane's title row at its safe area's top,
+  in this row's material, and adds its 28 points to the cover.)
 - **Dragging up.** The clip's top edge lies under the toolbar, which takes a drag there, so
   AppKit's autoscroll never sees a drag past it. A drag held within a row's height below the bars
   and the header scrolls a covered list up a row each update, as one held over the path bar's

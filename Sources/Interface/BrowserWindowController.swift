@@ -4,7 +4,9 @@ import Quartz
 
 /// One browser window, showing one workspace: a strip of its tabs over the selected tab's panes,
 /// placed by the tab's layout, one `PaneViewController` per pane. Each window owns its own panes,
-/// like a Finder window, and is titled after the focused pane's folder. Under the panes, the
+/// like a Finder window. Each pane shows its own title in a row at its top, the focused pane's
+/// emphasized, and the window is titled with its saved workspace's name, or without one after
+/// the focused pane's folder (docs/decisions/0149-pane-titles.md). Under the panes, the
 /// operations panel lists the file operations queued in the window; Operations shows or hides
 /// it, and it shows itself when one of them runs past a second or fails. With
 /// `Settings.hideEmptyOperationsPanel` on, a panel that showed itself hides once its last row
@@ -15,8 +17,8 @@ import Quartz
 /// docs/decisions/0107-sidebar-favorites.md, docs/decisions/0108-sidebar-locations.md).
 /// Open Quickly shows the command palette over the window, and Esc there gives the keys back to
 /// the focused pane (docs/decisions/0087-palette-window.md). Over it all, the unified toolbar has
-/// Back, Forward, the title and the view mode buttons while `Settings.showsToolbar` is on; the
-/// title follows the focused pane's `titleLocation` (docs/decisions/0128-finder-window-chrome.md).
+/// Back, Forward, the title and the view mode buttons while `Settings.showsToolbar` is on
+/// (docs/decisions/0128-finder-window-chrome.md).
 /// Along the bottom, while `Settings.showsStatusBar` is on, the status bar shows the focused
 /// pane's path, counts its `statusPane` and says the space free on its volume
 /// (docs/decisions/0131-status-bar.md, docs/decisions/0144-path-in-the-status-bar.md).
@@ -393,6 +395,8 @@ public final class BrowserWindowController: NSWindowController, NSWindowDelegate
             self?.showStatusBar()
         }
         freeSpace.observe(for: self) { [weak self] in self?.showStatus() }
+        // A save or rename names the workspace without a command in this window.
+        workspaces.observeSaved(for: self) { [weak self] in self?.showWindowTitle() }
         tabStrip.didChangeTabs = { [weak self] in self?.showWorkspace() }
         window.didChangeFirstResponder = { [weak self] in self?.firstResponderDidChange() }
         workspace.onActiveChange = { [weak self] in self?.markFocusedPane() }
@@ -1064,8 +1068,7 @@ public final class BrowserWindowController: NSWindowController, NSWindowDelegate
         if tabStripHeight.constant != stripHeight { tabStripHeight.constant = stripHeight }
         showTopBars()
         let tab = workspace.selectedTab
-        let title = tab.focusedPane.titleLocation.name
-        if window?.title != title { window?.title = title }
+        showWindowTitle()
         showStatus()
         // A pane's first change reaches here while its view loads, before the window keeps its
         // controller; `showWorkspace` shows the buttons once it does.
@@ -1076,6 +1079,15 @@ public final class BrowserWindowController: NSWindowController, NSWindowDelegate
             canGoBack: table.canRunCommand(NavigationCommands.back.id),
             canGoForward: table.canRunCommand(NavigationCommands.forward.id),
             viewMode: tab.focusedPane.viewMode)
+    }
+
+    /// Titles the window with its saved workspace's name, or the focused pane's title location's
+    /// while it has none. Dylan hasn't chosen what the window's title shows now that each pane
+    /// has its own; this is the default (docs/decisions/0149-pane-titles.md).
+    private func showWindowTitle() {
+        guard isLive else { return }
+        let title = workspace.name ?? workspace.selectedTab.focusedPane.titleLocation.name
+        if window?.title != title { window?.title = title }
     }
 
     /// Runs command `id` for a toolbar button on the focused pane's table, as its menu item does
@@ -1098,6 +1110,9 @@ public final class BrowserWindowController: NSWindowController, NSWindowDelegate
     /// Rings the focused pane while another pane shows and the sidebar doesn't have the keys.
     /// With the keys in the sidebar no pane is ringed, though the focused pane keeps the focus for
     /// the commands and for the keys to go back to (docs/decisions/0089-sidebar-key-routing.md).
+    /// The focused pane's title is emphasized, with one pane too and in a window in the
+    /// background, so it always says which pane the commands act on
+    /// (docs/decisions/0149-pane-titles.md).
     /// The status bar's path, always the focused pane's, is emphasized while the window is key or
     /// main, so under the palette or a sheet too (docs/decisions/0026-path-bar.md,
     /// docs/decisions/0144-path-in-the-status-bar.md).
@@ -1105,6 +1120,7 @@ public final class BrowserWindowController: NSWindowController, NSWindowDelegate
         let marksFocus = tab.layout.panes.count > 1 && !tab.layout.isZoomed && !sidebarHasKeys
         for (id, controller) in views.paneControllers {
             controller.showsFocus = marksFocus && id == tab.layout.focused
+            controller.titleView.isFocusedPane = id == tab.layout.focused
         }
         statusBar.pathBar.isEmphasized = workspace.isActive || isMain
     }

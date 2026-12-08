@@ -676,6 +676,32 @@ private func countExits(of table: ListingTableView) -> () -> Int {
     table.draggingExited(info)
 }
 
+/// A drag held over the pane's title row goes on to the list under it and scrolls it up a row
+/// each update, as a drag over the badge scrolls it down (docs/decisions/0149-pane-titles.md).
+@MainActor @Test func aDragOverTheTitleRowScrollsTheListUp() async throws {
+    let window = await manyRowsWindow(200)
+    let controller = window.paneViewController
+    let table = controller.listingViewController.tableView
+    let scrollView = try #require(controller.listingViewController.view as? NSScrollView)
+    let clip = scrollView.contentView
+    clip.scroll(to: NSPoint(x: 0, y: 40 * table.rowHeight))
+    scrollView.reflectScrolledClipView(clip)
+    let content = controller.titleView.content
+    #expect(Set(content.registeredDraggedTypes) == Set(table.registeredDraggedTypes))
+    let exits = countExits(of: table)
+    let row = controller.titleView.convert(controller.titleView.bounds, to: nil)
+    let (info, pasteboard) = badgeDrag(at: NSPoint(x: row.midX, y: row.midY))
+    defer { pasteboard.releaseGlobally() }
+    let start = clip.bounds.origin.y
+
+    _ = content.draggingEntered(info)
+    _ = content.draggingUpdated(info)
+
+    #expect(clip.bounds.origin.y == start - 2 * table.rowHeight)
+    content.draggingExited(info)
+    #expect(exits() == 1)
+}
+
 /// The columns of `/root` and of its last file's preview, in a window, with the drag's exits
 /// from the `/` and `/root` columns counted.
 @MainActor

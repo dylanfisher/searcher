@@ -3,7 +3,9 @@
 - **Date:** 2026-10-28
 - **Status:** accepted; amended by [0133](0133-flat-translucent-bars.md) (the compact
   toolbar, and the panes running under it) and [0136](0136-sidebar-glass-to-the-top.md) (the
-  unified toolbar again, and the sidebar collapsed only after the window takes the split view)
+  unified toolbar again, and the sidebar collapsed only after the window takes the split view),
+  and by [0149](0149-pane-titles.md) (the window titled with its saved workspace's name; each
+  pane titled in a row of its own)
 - **Amends:** [0086](0086-workspace-sidebar.md) (the sidebar's look),
   [0125](0125-workspace-open-is-a-back-step.md) ("the window has no Back or Forward toolbar
   buttons")
@@ -85,7 +87,9 @@ item (0086), and the title set to the focused pane's folder only when its locati
   `onTitleChange` from the pane's change, before the folder's column opens or lists, so a
   key-made selection waiting out `ColumnTrail.openDelay` titles the window at once too. The tab
   strip titles each tab the same way. With split panes the title and the buttons are the
-  focused pane's.
+  focused pane's. (2026-12-07: [0149](0149-pane-titles.md) titles each pane in a row at its top
+  from the same `titleLocation`, and titles the window with its saved workspace's name while it
+  has one.)
 
 ## Alternatives considered
 

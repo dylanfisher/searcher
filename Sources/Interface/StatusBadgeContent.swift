@@ -5,12 +5,16 @@ import AppKit
 /// list or column under it, so a drop there lands on the row under the badge, as it would with
 /// no badge over it, and each update scrolls that list down a row, as a drag held at the bottom
 /// edge of Finder's list scrolls it (docs/decisions/0132-glass-path-bar.md). The status inside
-/// it takes no drags, so AppKit hands a drag over it to this view.
+/// it takes no drags, so AppKit hands a drag over it to this view. A pane's title row holds one
+/// too, which scrolls the list up instead (`PaneTitleView`, docs/decisions/0149-pane-titles.md).
 @MainActor
 final class StatusBadgeContent: NSView, NSSpringLoadingDestination {
     /// The clip view of the list or column at a point in the window's coordinates; nil where
     /// nothing under the badge takes drops, such as the preview.
     var listClip: @MainActor (NSPoint) -> ListingClipView? = { _ in nil }
+    /// Whether each update scrolls the list up a row rather than down, for a view over the top of
+    /// the list.
+    var scrollsUp = false
     /// The clip the drag in progress was last handed to.
     private weak var current: ListingClipView?
 
@@ -28,8 +32,9 @@ final class StatusBadgeContent: NSView, NSSpringLoadingDestination {
     }
 
     /// Hands the drag to the clip under it, telling the one it left that it went, and scrolls
-    /// that clip down a row. A clip hears `draggingEntered` once as the drag reaches it, even
-    /// when AppKit enters the badge again while it still holds the drag.
+    /// that clip down a row, or up one with `scrollsUp`. A clip hears `draggingEntered` once as
+    /// the drag reaches it, even when AppKit enters the badge again while it still holds the
+    /// drag.
     private func update(_ sender: any NSDraggingInfo) -> NSDragOperation {
         let clip = listClip(sender.draggingLocation)
         let isNew = clip !== current
@@ -38,15 +43,15 @@ final class StatusBadgeContent: NSView, NSSpringLoadingDestination {
         }
         current = clip
         guard let clip else { return [] }
-        Self.scrollDown(clip)
+        Self.scroll(clip, up: scrollsUp)
         return isNew ? clip.draggingEntered(sender) : clip.draggingUpdated(sender)
     }
 
-    /// Scrolls `clip` down a row, or as far as its end lets it.
-    private static func scrollDown(_ clip: NSClipView) {
+    /// Scrolls `clip` down a row, or up one with `up`, or as far as its end lets it.
+    private static func scroll(_ clip: NSClipView, up: Bool) {
         let step = (clip.documentView as? NSTableView)?.rowHeight ?? Margin.standard
         var bounds = clip.bounds
-        bounds.origin.y += step
+        bounds.origin.y += up ? -step : step
         let origin = clip.constrainBoundsRect(bounds).origin
         guard origin != clip.bounds.origin else { return }
         clip.scroll(to: origin)

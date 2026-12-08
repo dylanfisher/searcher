@@ -477,6 +477,57 @@ private func rootURL(_ name: String) -> URL {
     #expect(fixture.window.title == "docs")
 }
 
+/// Each pane shows its own folder in a title row at its top, the focused pane's emphasized; the
+/// list starts below the row, a click on the row focuses its pane, and a window with a saved
+/// workspace is titled with the workspace's name (0149-pane-titles.md).
+@MainActor @Test func eachPaneShowsItsTitleInARowAtItsTop() async throws {
+    let fixture = try await Fixture()
+    let left = fixture.tab.layout.focused
+    let right = try fixture.splitRight()
+    let leftTitle = try fixture.paneController(left).titleView
+    let rightTitle = try fixture.paneController(right).titleView
+    #expect(leftTitle.title == "root" && rightTitle.title == "root")
+    #expect(rightTitle.isFocusedPane && !leftTitle.isFocusedPane)
+    #expect(rightTitle.label.font != leftTitle.label.font)
+
+    // A folder selected in the right pane's column titles that pane at once, before its column
+    // opens.
+    try fixture.press(try keyEvent("3", modifiers: .command))
+    let trail = try #require(fixture.tab.panes[right]?.columnTrail)
+    await settle { trail.focused.pane.state.isLoaded }
+    trail.focused.pane.select(Selection([ExactName("docs")], cursor: ExactName("docs")))
+    #expect(rightTitle.title == "docs")
+    #expect(leftTitle.title == "root")
+    #expect(fixture.window.title == "docs")
+
+    try fixture.press(try arrow(NSLeftArrowFunctionKey, [.command, .option, .shift]))
+    #expect(leftTitle.isFocusedPane && !rightTitle.isFocusedPane)
+
+    // The left pane's list: the row sits under the toolbar, and the header and the first row
+    // below the row.
+    fixture.window.contentView?.layoutSubtreeIfNeeded()
+    let row = leftTitle.convert(leftTitle.bounds, to: nil)
+    #expect(row.height == PaneTitleView.height)
+    #expect(row.maxY <= fixture.window.contentLayoutRect.maxY + 0.5)
+    let table = try fixture.paneController(left).listingViewController.tableView
+    let header = try #require(table.headerView)
+    let headerFrame = header.convert(header.bounds, to: nil)
+    #expect(headerFrame.maxY <= row.minY + 0.5)
+    #expect(table.convert(table.rect(ofRow: 0), to: nil).maxY <= headerFrame.minY + 0.5)
+
+    // A click on the right pane's title gives it the focus.
+    rightTitle.label.mouseDown(
+        with: try mouseEvent(.leftMouseDown, at: NSPoint(x: row.midX, y: row.midY), in: nil))
+    #expect(fixture.tab.layout.focused == right)
+    #expect(rightTitle.isFocusedPane && !leftTitle.isFocusedPane)
+
+    try fixture.controller.saveWorkspace(as: "Photos")
+    #expect(fixture.window.title == "Photos")
+    fixture.tab.panes[left]?.navigate(to: Location(path: "/root/docs"))
+    #expect(leftTitle.title == "docs")
+    #expect(fixture.window.title == "Photos")
+}
+
 /// A volume that unmounts sends every pane on it to `/`, in a background tab too and in column
 /// view, and leaves a split's other pane where it is (0140-unmount-goes-to-the-root.md).
 @MainActor @Test func panesOnAnUnmountedVolumeGoToTheRootAndTheWindowFollows() async throws {
