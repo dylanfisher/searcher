@@ -503,21 +503,26 @@ private func failRename(_ from: String, to: String, in pane: Pane) {
 }
 
 /// In column mode, a failed rename of a selected folder onto another selected item's name
-/// leaves both selected.
+/// leaves both selected; made, it leaves the folder alone under that name.
 @MainActor @Test func aFailedRenameOntoASelectedNameInColumnsLeavesTheSelection() async throws {
     let (fixture, before) = try await columnsKeepingATree()
     let pane = fixture.pane
     pane.setViewMode(.list)
     await settle { pane.listTree?.count == 7 }
-    tree(pane).select(rows: [0, 1], cursorRow: 1, keepsAnchor: false, as: .once)
+    tree(pane).select(rows: [0, 1], cursorRow: 0, keepsAnchor: false, as: .once)
     pane.setViewMode(.column)
     let selection = try #require(pane.columnKeptTree?.selection)
     #expect(selection.members == .only([ExactName("a.txt"), ExactName("docs")]))
+    #expect(selection.cursor == ExactName("a.txt"))
 
     failRename("/r/docs", to: "/r/a.txt", in: pane)
 
     #expect(pane.columnKeptTree?.selection == selection)
     #expect(pane.columnKeptTree?.tree.expanded == before.expanded)
+    // Made, the rename means `a.txt` was gone: its cursor goes, and the name is the folder's.
+    pane.renameEnded("/r/docs", to: "/r/a.txt", made: true)
+    #expect(pane.columnKeptTree?.selection.members == .only([ExactName("a.txt")]))
+    #expect(pane.columnKeptTree?.selection.cursor == nil)
 }
 
 /// In column mode, a made rename moves the tree the list comes back with: the folders at and
