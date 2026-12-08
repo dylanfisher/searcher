@@ -60,6 +60,9 @@ public final class BrowserWindowController: NSWindowController, NSWindowDelegate
     /// The runs of the user's commands, which the operations panel lists; nil in a window the
     /// UI bench opens, where those commands are off.
     let commandRuns: CommandRuns?
+    /// Where the row menu's Quick Actions are found and how they run; nil in a window the UI
+    /// bench opens, whose row menu has none.
+    let quickActions: QuickActions?
     /// The folders the app's panes have visited, for the palette; nil in a window the UI bench
     /// opens, whose palette lists no visited folder.
     let folderVisits: FolderVisits?
@@ -195,9 +198,10 @@ public final class BrowserWindowController: NSWindowController, NSWindowDelegate
     /// window's view controller for a pane that moved into `workspace`. `fileOperations` runs
     /// the file commands, which are off without it; the clipboard commands are off without
     /// `clipboard`, drops without `fileOperations` and `mountTable`, Undo and Redo without
-    /// `undoHistory`, Open With without `openWith`, and the user's commands without
-    /// `commandRuns`. The sidebar and the palette open a saved
-    /// workspace with `openSavedWorkspace`; the palette lists the folders in `folderVisits`.
+    /// `undoHistory`, Open With without `openWith`, the user's commands without `commandRuns`,
+    /// and the row menu's Quick Actions without `quickActions`. The sidebar and the palette open
+    /// a saved workspace with `openSavedWorkspace`; the palette lists the folders in
+    /// `folderVisits`.
     /// The window is made at `frame`, as a restored one is, so it is laid out once, at the size
     /// it shows at; without one it is the size `settings` gives a new window, and centered.
     init(
@@ -206,7 +210,8 @@ public final class BrowserWindowController: NSWindowController, NSWindowDelegate
         fileOperations: FileOperationQueue? = nil,
         clipboard: CutState? = nil,
         mountTable: MountTable? = nil, undoHistory: UndoHistory? = nil, openWith: OpenWith? = nil,
-        commandRuns: CommandRuns? = nil, folderVisits: FolderVisits? = nil, frame: CGRect? = nil,
+        commandRuns: CommandRuns? = nil, quickActions: QuickActions? = nil,
+        folderVisits: FolderVisits? = nil, frame: CGRect? = nil,
         takePaneController: @escaping @MainActor (PaneID, Pane) -> PaneViewController? = {
             _, _ in nil
         },
@@ -228,6 +233,7 @@ public final class BrowserWindowController: NSWindowController, NSWindowDelegate
         self.undoHistory = undoHistory
         self.openWith = openWith
         self.commandRuns = commandRuns
+        self.quickActions = quickActions
         self.folderVisits = folderVisits
         self.settings = settings
         self.freeSpace = freeSpace
@@ -1004,7 +1010,7 @@ public final class BrowserWindowController: NSWindowController, NSWindowDelegate
             showItemPalette: { [weak self] in self?.showItemPalette() },
             fileOperations: fileOperations, clipboard: clipboard, mountTable: mountTable,
             volumes: volumes, undoHistory: undoHistory, openWith: openWith,
-            commandRuns: commandRuns,
+            commandRuns: commandRuns, quickActions: quickActions,
             didRunCommand: { [weak self] in
                 self?.onCommand?()
                 self?.showWorkspace()

@@ -107,6 +107,9 @@ public final class PaneViewController: NSViewController {
         /// The runs of the user's commands; nil where there are none, and those commands are
         /// off then.
         let commandRuns: CommandRuns?
+        /// Where the Quick Actions are found and how they run; nil where there are none, and the
+        /// row menu has no Quick Actions submenu then.
+        let quickActions: QuickActions?
         /// Runs after each command, so the window shows what it changed.
         let didRunCommand: @MainActor () -> Void
     }
@@ -459,11 +462,19 @@ public final class PaneViewController: NSViewController {
         table.commandTitle = { [weak self] id in self?.title(of: id) }
         table.selectTyped = { [weak self] query in self?.selectTyped(query) ?? false }
         table.openWith = { [weak self] in self?.openWithTarget() }
+        table.quickActions = { [weak self] in self?.quickActionsTarget() }
     }
 
     /// Open With acts on the pane commands act on.
     private func openWithTarget() -> OpenWithMenu.Target? {
         windowLink?.openWith.map { OpenWithMenu.Target(openWith: $0, pane: pane.commandPane) }
+    }
+
+    /// Quick Actions run on the selection of the pane commands act on, in its context.
+    private func quickActionsTarget() -> QuickActionsMenu.Target? {
+        windowLink?.quickActions.map {
+            QuickActionsMenu.Target(quickActions: $0, context: context())
+        }
     }
 
     /// Runs command `id`, its file operations tagged with the window's workspace, so the

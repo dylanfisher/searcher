@@ -4,9 +4,9 @@ import Browser
 /// Builds the context menus of the list and of each column, the only place context menus are
 /// built. Each item runs a registered command on the table that was clicked, with the command's
 /// title and first chord from the registry, and the symbol Finder shows on its item of the same
-/// name, except Open With, whose apps `OpenWithMenu` lists, and Share…, which AppKit's sharing
-/// picker fills. As in the main menu, a chord without Command, Control or Option shows no key
-/// equivalent. AppKit adds the services that take the selection when it shows the menu, through
+/// name, except Open With, whose apps `OpenWithMenu` lists, Quick Actions, which
+/// `QuickActionsMenu` lists, and Share…, which AppKit's sharing picker fills. As in the main
+/// menu, a chord without Command, Control or Option shows no key equivalent. AppKit adds the services that take the selection when it shows the menu, through
 /// `ListingViewController`'s `NSServicesMenuRequestor`
 /// (docs/decisions/0070-context-menus-and-services.md).
 @MainActor
@@ -19,6 +19,9 @@ enum ContextMenuBuilder {
         case share
         /// Finder's tag dots for the selection (`TagDotsView`).
         case tags
+        /// The Quick Actions submenu for the selection, left out in a window without Quick
+        /// Actions (docs/decisions/0147-quick-actions.md).
+        case quickActions
         /// A Commands submenu of the user's commands in the registry, left out when there are
         /// none (docs/decisions/0141-config-commands.md).
         case userCommands
@@ -56,6 +59,8 @@ enum ContextMenuBuilder {
         // Where Finder puts its tag dots: after Share….
         .tags,
         .separator,
+        // Where Finder puts its Quick Actions: after the tags.
+        .quickActions,
         .command(SystemCommands.revealInFinder.id),
         .userCommands,
         .separator,
@@ -124,6 +129,10 @@ enum ContextMenuBuilder {
                 menu.addItem(OpenWithMenu(target: { [weak target] in target?.openWith() }).item)
             case .share:
                 menu.addItem(NSSharingServicePicker(items: selection).standardShareMenuItem)
+            case .quickActions:
+                guard target.quickActions() != nil else { continue }
+                menu.addItem(
+                    QuickActionsMenu(target: { [weak target] in target?.quickActions() }).item)
             case .tags:
                 let dots = TagDotsView(
                     isEnabled: { [weak target] id in target?.canRunCommand(id) == true },
