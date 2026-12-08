@@ -18,6 +18,7 @@ public final class StallWatchdog: @unchecked Sendable {
     private let stack: ThreadStack
     private let threshold: Duration
     private let onStall: @Sendable (Stall) -> Void
+    private let now: @Sendable () -> ContinuousClock.Instant
 
     // Everything below is guarded by `condition`.
     private let condition = NSCondition()
@@ -36,14 +37,18 @@ public final class StallWatchdog: @unchecked Sendable {
     ///     capturing an exited thread stops the program.
     ///   - threshold: a pass longer than this is a stall.
     ///   - onStall: called on the watchdog thread once per stall, after the pass ends.
+    ///   - now: the time a pass starts and ends, read on the watched thread and the watchdog
+    ///     thread.
     public init(
         runLoop: CFRunLoop, thread: ThreadStack, threshold: Duration,
-        onStall: @escaping @Sendable (Stall) -> Void
+        onStall: @escaping @Sendable (Stall) -> Void,
+        now: @escaping @Sendable () -> ContinuousClock.Instant = { .now }
     ) {
         self.runLoop = runLoop
         self.stack = thread
         self.threshold = threshold
         self.onStall = onStall
+        self.now = now
     }
 
     /// Adds the observers and starts the watchdog thread.
@@ -94,7 +99,7 @@ public final class StallWatchdog: @unchecked Sendable {
     private func passStarted() {
         condition.withLock {
             guard passStart == nil else { return }
-            passStart = .now
+            passStart = now()
             condition.signal()
         }
     }
@@ -102,7 +107,7 @@ public final class StallWatchdog: @unchecked Sendable {
     // Runs on the watched thread. The end is read before taking the lock, so time spent waiting
     // for the watchdog thread to finish a capture doesn't count toward the pass.
     private func passEnded() {
-        let end = ContinuousClock.now
+        let end = now()
         condition.withLock {
             guard let start = passStart else { return }
             if end - start > threshold {
@@ -131,7 +136,7 @@ public final class StallWatchdog: @unchecked Sendable {
                 condition.wait()
                 continue
             }
-            let remaining = start + threshold - .now
+            let remaining = start + threshold - now()
             if remaining > .zero {
                 condition.wait(until: Date(timeIntervalSinceNow: remaining / .seconds(1)))
                 continue
