@@ -715,11 +715,14 @@ private struct TextFieldWindow {
         #expect(matching.count == 1, "\(command.id)")
         let item = try #require(matching.first)
         #expect(item.title == command.title, "\(command.id)")
-        // Compress has no key, as in Finder.
+        // Only these have no key, as in Finder; any other command without a chord fails.
+        let chordless: Set<CommandID> = [FileCommands.compress.id]
         guard let chord = command.chords.first else {
+            #expect(chordless.contains(command.id), "\(command.id) has no chord")
             #expect(item.keyEquivalent.isEmpty, "\(command.id)")
             continue
         }
+        #expect(!chordless.contains(command.id), "\(command.id) has a chord")
         if chord.modifiers.isDisjoint(with: [.command, .control, .option]) {
             // Return, Rename's key, is a text field's key too.
             #expect(item.keyEquivalent.isEmpty, "\(command.id)")

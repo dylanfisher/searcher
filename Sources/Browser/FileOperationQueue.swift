@@ -171,6 +171,14 @@ public actor FileOperationQueue {
             @Sendable ([String], String) throws(FileOperationError) -> FileOperationError? =
                 FinderTags.set(entries:at:)
         var makeArchiver: @Sendable () -> any Archiver = { ZipArchiver() }
+        /// Clones the item at the first path to the second; false where the volume can't
+        /// (`FileCopier.clone`).
+        var clone: @Sendable (String, String) throws(FileOperationError) -> Bool =
+            FileCopier.clone(_:to:)
+        /// Deletes a folder the queue made with whatever is in it, read-only folders and
+        /// locked files included (`Trasher.deleteMadeItem`).
+        var deleteMade: @Sendable (String) throws(FileOperationError) -> Void =
+            Trasher.deleteMadeItem
 
         static let real = FileSystem(
             volumeOf: VolumeIdentity.init(path:),
@@ -1516,7 +1524,9 @@ public actor FileOperationQueue {
     /// goes once the archive has moved out of it, or on a cancel or a failure, so either leaves
     /// nothing. One file or folder is archived from where it is; several items, or a link, are
     /// archived from copies made in that folder, since ditto archives one item and follows a
-    /// link it is given. Runs on a `BlockingCallThread` (docs/decisions/0146-compress.md).
+    /// link it is given. Each copy is a clone where the volume can make one, which writes no
+    /// data and keeps a read-only folder whole, and a `copier` copy elsewhere. Runs on a
+    /// `BlockingCallThread` (docs/decisions/0146-compress.md).
     private static func compress(
         _ sources: [String], to exact: String?, fileSystem: FileSystem, liveFolders: LiveFolders,
         copier: any Copier, archiver: any Archiver, control: Control,
@@ -1539,11 +1549,12 @@ public actor FileOperationQueue {
                 FileOperationError(reason: error.reason, path: folder, errno: error.errno),
                 changes: [])
         }
-        /// Removes the staging folder with whatever is in it, then ends as `outcome` or, if it
-        /// can't be removed, with that error.
+        /// Removes the staging folder with whatever is in it, copies of read-only folders and
+        /// locked files included, then ends as `outcome` or, if it can't be removed, with that
+        /// error.
         func cleared(_ outcome: ItemOutcome) -> ItemOutcome {
             do {
-                try fileSystem.deletePermanently(staging)
+                try fileSystem.deleteMade(staging)
             } catch {
                 switch outcome {
                 case .cancelled(_, let changes):
@@ -1567,8 +1578,11 @@ public actor FileOperationQueue {
                 source = try fileSystem.makeFolder("items", staging)
                 for item in sources {
                     guard control.waitWhilePaused() else { throw CancellationError() }
-                    _ = try copier.copy(
-                        item, to: join(source, lastComponent(of: item)), progress: progress)
+                    let copy = join(source, lastComponent(of: item))
+                    // A clone takes a read-only folder whole; a copy can't fill one.
+                    if try !fileSystem.clone(item, copy) {
+                        _ = try copier.copy(item, to: copy, progress: progress)
+                    }
                 }
                 keepsParent = false
             }

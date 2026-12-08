@@ -26,6 +26,28 @@ public final class FileCopier: @unchecked Sendable {
         elapsed = { start.duration(to: clock.now) }
     }
 
+    /// Clones the item at `source`, a whole folder at once, to `destination`, which must not
+    /// exist, with `clonefile(2)`: modes, flags and extended attributes as they are, and no
+    /// data written. A read-only folder comes with what is in it, which `copy` can't make. Links
+    /// aren't followed. Returns false, having made nothing, where the volume can't clone, as
+    /// across volumes or off APFS; the caller copies instead. Blocks the calling thread, which
+    /// must be a `BlockingCallThread`, for the one call.
+    ///
+    /// - Throws: `FileOperationError` for what the system refused: `exists` if `destination`
+    ///   does, on `destination`; anything else on `source`.
+    public static func clone(_ source: String, to destination: String) throws(FileOperationError)
+        -> Bool
+    {
+        BlockingCallThread.requireCurrent()
+        guard clonefile(source, destination, UInt32(CLONE_NOFOLLOW)) != 0 else { return true }
+        let code = errno
+        switch code {
+        case ENOTSUP, EXDEV: return false
+        case EEXIST: throw FileOperationError(errno: code, path: destination)
+        default: throw FileOperationError(errno: code, path: source)
+        }
+    }
+
     /// Stops the copy at its next block or entry, without giving up its thread, until `resume`.
     public func pause() {
         condition.withLock { isPaused = true }

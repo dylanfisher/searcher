@@ -70,13 +70,22 @@ to the other row-menu symbols, so its Compress item shows the zipper page.
   (SIGTERM, SIGKILL 2 s later) and keeps later runs from starting. A failure is
   `FileOperationError.Reason.archiveFailed` with ditto's last line of stderr, or how it ended.
 - **One item or several.** One file or folder is archived from where it is. Several items, or
-  a link alone, are copied (`FileCopier`, so clones on APFS) into a folder that is then archived
-  without `--keepParent`, which puts the items at the top of the archive and keeps a link a link.
+  a link alone, are copied into a folder that is then archived without `--keepParent`, which
+  puts the items at the top of the archive and keeps a link a link. Each copy is a
+  `clonefile(2)` of the whole item (`FileCopier.clone`) where the volume can clone, and a
+  `FileCopier` copy where it can't (`ENOTSUP`, `EXDEV`). A clone writes no data and keeps a
+  read-only folder whole with its contents. `FileCopier`'s recursive `copyfile` sets a folder's
+  mode before filling it, so it fails on a read-only folder that holds anything.
 - **Hidden and whole.** Everything is written in a new `.searcher-compress-<UUID>` folder beside
   the items: the copies, and the archive as `Archive.zip`. Once ditto exits 0 the name is picked
   (`UniqueName.archive`) and the archive moves out with `FileMover.move`, which never replaces
   anything; the folder is then deleted. A cancel or a failure deletes the folder, so nothing is
-  left; one that can't be deleted is `leftBehind`, or the failure. The prefix is swept as
+  left; one that can't be deleted is `leftBehind`, or the failure. The copies keep their
+  sources' modes and lock flags, so the folder is deleted with `Trasher.deleteMadeItem`, which
+  first gives the owner write and search on each folder in it and takes `UF_IMMUTABLE` and
+  `UF_APPEND` off each item, walking with `fts` without following links or entering another
+  volume, then removes it; `FileManager.removeItem` alone fails with `EACCES` on a read-only
+  folder that holds a file, and left a full copy of the items behind. The prefix is swept as
   0065's staging and drop folders are, `rmdir` only, before each compress makes its folder.
   An unwritable folder fails with the folder's own path, not the hidden name.
 - **The operation.** `FileOperation.compress([String])`, items of one folder. The plan looks for
@@ -89,8 +98,9 @@ to the other row-menu symbols, so its Compress item shows the zipper page.
   "Compressing “x”", shows a moving bar while it runs (ditto reports nothing until it ends) and
   "“x” couldn't be compressed: <ditto's line>" on a failure.
 - **Undo.** The archive is `.created(path, from: .compress(of: items))`. Undo trashes it after
-  0072's check; Redo compresses the same items again to the exact path. `UndoStep.source`
-  became `sources`, so the check and the refusals see every item a redo reads. 0072's edge
+  0072's check; Redo compresses the same items again to the exact path, archiving what is at
+  each path now, as a copy's redo copies it: an item that became a folder is archived as that
+  folder. `UndoStep.source` became `sources`, so the check and the refusals see every item a redo reads. 0072's edge
   cases apply as for a copy: an item gone at redo fails `sourceGone` naming it and drops the
   entry (12); the archive moved, replaced or rewritten since fails `sourceGone` or
   `notTheSameItem` (7); a volume without a Trash fails `noTrash` and deletes nothing (17); the
@@ -118,9 +128,13 @@ to the other row-menu symbols, so its Compress item shows the zipper page.
 
 ## Consequences
 
-A crash or a quit past the 2 s deadline while ditto runs leaves a hidden
-`.searcher-compress-*` folder holding a partial archive; the sweep leaves it, since it isn't
-empty. A one-folder archive leaves out the folder's own extended attributes, as ditto's
+Off APFS, several items holding a read-only folder with anything in it fail the compress with
+`permissionDenied` and leave nothing, since `FileCopier` can't copy such a folder. Copy and
+Duplicate copy with `FileCopier` too, so they likely share the limit; that is FileCopier's to
+fix, not this record's.
+
+A crash or a quit past the 2 s deadline while ditto runs leaves a hidden `.searcher-compress-*`
+folder holding a partial archive; the sweep leaves it, since it isn't empty. A one-folder archive leaves out the folder's own extended attributes, as ditto's
 `--keepParent` does; one of several items keeps them. Whether Finder's own archive keeps them
 too, the exact names Finder picks, and its `Archive.zip` for several items weren't checked
 against Finder on this machine. Off APFS, several items cost a copy each before archiving.

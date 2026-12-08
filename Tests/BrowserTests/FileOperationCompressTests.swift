@@ -106,6 +106,51 @@ private func archiving(with tool: URL) -> FileOperationQueue.FileSystem {
     return fileSystem
 }
 
+/// The real file system, archiving with `tool` instead of ditto when one is given, with a Trash
+/// of its own: a folder `.trash` in `root`, so an undo here reaches no real Trash.
+private func withTrash(in root: String, archivingWith tool: URL? = nil)
+    -> FileOperationQueue.FileSystem
+{
+    var fileSystem = tool.map(archiving(with:)) ?? .real
+    fileSystem.trash = { path throws(FileOperationError) in
+        let trashed = root + "/.trash/" + UUID().uuidString + "-" + lastComponent(of: path)
+        do {
+            try FileManager.default.createDirectory(
+                atPath: root + "/.trash", withIntermediateDirectories: true)
+        } catch {
+            throw FileOperationError(reason: .other, path: root + "/.trash", errno: nil)
+        }
+        try FileMover.move(path, to: trashed)
+        return URL(fileURLWithPath: trashed)
+    }
+    return fileSystem
+}
+
+/// In `root`, a folder `Locked` whose subfolder `sub` is read-only and holds a file, beside a
+/// locked file `flagged`; its path. `unlock` undoes both, so the test's folder can go.
+private func makeLockedFolder(in root: String) throws -> String {
+    try makeFolder(root + "/Locked/sub")
+    try Data("inside".utf8).write(to: URL(fileURLWithPath: root + "/Locked/sub/file"))
+    try Data("locked".utf8).write(to: URL(fileURLWithPath: root + "/Locked/flagged"))
+    guard chflags(root + "/Locked/flagged", UInt32(UF_IMMUTABLE)) == 0 else {
+        throw POSIXError(.init(rawValue: errno) ?? .EIO)
+    }
+    try FileManager.default.setAttributes(
+        [.posixPermissions: 0o555], ofItemAtPath: root + "/Locked/sub")
+    return root + "/Locked"
+}
+
+/// Makes every `Locked/sub` under `folder` writable again and takes the lock off every item.
+private func unlock(under folder: String) {
+    let found = FileManager.default.enumerator(atPath: folder)
+    while let relative = found?.nextObject() as? String {
+        let path = folder + "/" + relative
+        _ = lchflags(path, 0)
+        guard relative.hasSuffix("Locked/sub") else { continue }
+        try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: path)
+    }
+}
+
 @MainActor @Test func compressingAFolderMakesAnArchiveThatExpandsToTheSameFolder() async throws {
     let folder = try TemporaryFolder("FileOperationCompressTests")
     let root = folder.url.path + "/items"
@@ -322,6 +367,140 @@ private func archiving(with tool: URL) -> FileOperationQueue.FileSystem {
     #expect(undone.errors == [FileOperationError(reason: .noTrash, path: archive, errno: nil)])
     #expect(exists(archive))
     #expect(!harness.history.canUndo)
+}
+
+/// Copies keep their modes, so several items holding a read-only folder are copied as they
+/// are; the hidden folder with those copies still goes, after the archive moves out and after
+/// a cancel, and the archive keeps the mode.
+@MainActor @Test func aReadOnlyFolderAmongSeveralItemsIsArchivedAndLeavesNothing() async throws {
+    let folder = try TemporaryFolder("FileOperationCompressTests")
+    defer { unlock(under: folder.url.path) }
+    let root = folder.url.path + "/items"
+    try makeFolder(root)
+    let items = try makeItems(in: root)
+    let locked = try makeLockedFolder(in: root)
+    let before = try names(in: root)
+
+    let state = await Harness().perform(.compress([items[0], locked, items[2]]))
+
+    #expect(state.phase == .done)
+    #expect(state.errors == [])
+    #expect(try names(in: root) == before.union(["Archive.zip"]))
+    let out = try await expanded(root + "/Archive.zip", into: folder.url.path + "/out")
+    #expect(out.items == (try manifest(of: root, leaving: ["Archive.zip", "Café notes.txt"])))
+    #expect(out.items["Locked/sub"]?.mode == S_IFDIR | 0o555)
+}
+
+@MainActor @Test func aCancelWithAReadOnlyFolderCopiedLeavesNothing() async throws {
+    let folder = try TemporaryFolder("FileOperationCompressTests")
+    defer { unlock(under: folder.url.path) }
+    let root = folder.url.path + "/items"
+    try makeFolder(root)
+    let items = try makeItems(in: root)
+    let locked = try makeLockedFolder(in: root)
+    let before = try names(in: root)
+    let tool = try script(
+        "tool", "for last; do :; done\nprintf partial > \"$last\"\nexec /bin/sleep 600",
+        in: folder.url.path)
+    let queue = FileOperationQueue(
+        fileSystem: archiving(with: tool), prompts: .unexpected, clock: ContinuousClock(),
+        onChange: { _ in })
+    let (states, finished) = AsyncStream.makeStream(of: OperationState.self)
+    var ended = states.makeAsyncIterator()
+
+    let id = await queue.enqueue(.compress([items[0], locked])) { finished.yield($0.state) }
+    #expect(
+        await poll {
+            let hidden = (try? names(in: root))?.first {
+                $0.hasPrefix(FileOperationQueue.compressFolderPrefix)
+            }
+            return hidden.map { exists(root + "/" + $0 + "/Archive.zip") } == true
+        })
+    await queue.cancel(id)
+
+    #expect(await ended.next()?.phase == .cancelled(leftBehind: nil))
+    #expect(try names(in: root) == before)
+}
+
+/// A compress sweeps its folder as a replace does (0065): an empty hidden compress folder an
+/// earlier run left goes, and one with anything in it stays for the user.
+@MainActor @Test func aCompressSweepsEmptyCompressFoldersAndKeepsFullOnes() async throws {
+    let folder = try TemporaryFolder("FileOperationCompressTests")
+    let root = folder.url.path
+    let items = try makeItems(in: root)
+    let empty = FileOperationQueue.compressFolderPrefix + "empty"
+    let full = FileOperationQueue.compressFolderPrefix + "full"
+    try makeFolder(root + "/" + empty)
+    try makeFolder(root + "/" + full)
+    try Data("partial".utf8).write(to: URL(fileURLWithPath: root + "/" + full + "/Archive.zip"))
+
+    let state = await Harness().perform(.compress([items[1]]))
+
+    #expect(state.phase == .done)
+    #expect(!exists(root + "/" + empty))
+    #expect(exists(root + "/" + full + "/Archive.zip"))
+}
+
+/// Redo where an item now holds the archive's path: nothing is made, the item stays, and the
+/// entry is kept once (0072, edge case 13).
+@MainActor @Test func redoWhereTheArchivesPathIsTakenFailsAndKeepsTheEntryOnce() async throws {
+    let folder = try TemporaryFolder("FileOperationCompressTests")
+    let root = folder.url.path
+    let items = try makeItems(in: root)
+    let harness = Harness(fileSystem: withTrash(in: root))
+    await harness.perform(.compress([items[1]]))
+    let archive = root + "/Café notes.txt.zip"
+    let undone = try await harness.undo()
+    #expect(undone.phase == .done)
+    try Data("another".utf8).write(to: URL(fileURLWithPath: archive))
+
+    let redone = try await harness.redo()
+
+    #expect(redone.errors == [FileOperationError(reason: .exists, path: archive, errno: EEXIST)])
+    #expect(try String(contentsOfFile: archive, encoding: .utf8) == "another")
+    #expect(harness.history.canRedo)
+}
+
+/// Redo compresses what is at each path now, as a copy's redo copies it: a file replaced by a
+/// folder of its name is archived as that folder (0072, edge case 12).
+@MainActor @Test func redoAfterAnItemBecameAFolderArchivesTheFolder() async throws {
+    let folder = try TemporaryFolder("FileOperationCompressTests")
+    let root = folder.url.path + "/items"
+    try makeFolder(root)
+    let items = try makeItems(in: root)
+    let harness = Harness(fileSystem: withTrash(in: root))
+    await harness.perform(.compress([items[2]]))
+    _ = try await harness.undo()
+    try FileManager.default.removeItem(atPath: items[2])
+    try makeFolder(items[2])
+    try Data("now".utf8).write(to: URL(fileURLWithPath: items[2] + "/inside.txt"))
+
+    let redone = try await harness.redo()
+
+    #expect(redone.phase == .done)
+    let out = try await expanded(root + "/run.sh.zip", into: folder.url.path + "/out")
+    #expect(Set(out.items.keys) == ["run.sh", "run.sh/inside.txt"])
+}
+
+/// Undo where another file now holds the archive's path, as a save over it: nothing is
+/// trashed, the file stays, and the entry is kept once (0072, edge case 7).
+@MainActor @Test func undoAfterTheArchiveWasReplacedFailsAndKeepsTheEntryOnce() async throws {
+    let folder = try TemporaryFolder("FileOperationCompressTests")
+    let root = folder.url.path
+    let items = try makeItems(in: root)
+    let harness = Harness(fileSystem: withTrash(in: root))
+    await harness.perform(.compress(items))
+    let archive = root + "/Archive.zip"
+    try FileManager.default.removeItem(atPath: archive)
+    try Data("saved over".utf8).write(to: URL(fileURLWithPath: archive))
+
+    let undone = try await harness.undo()
+
+    #expect(
+        undone.errors == [FileOperationError(reason: .notTheSameItem, path: archive, errno: nil)])
+    #expect(try String(contentsOfFile: archive, encoding: .utf8) == "saved over")
+    #expect(!exists(root + "/.trash"))
+    #expect(harness.history.canUndo)
 }
 
 // MARK: Undo and redo on a volume

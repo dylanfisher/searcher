@@ -141,4 +141,38 @@ import os
             try Trasher.deletePermanently(tree.path)
         }
     }
+
+    /// Copies keep their modes and lock flags, so a tree the app copied can hold a read-only
+    /// folder and a locked file, which `deletePermanently` can't remove. A link in it isn't
+    /// followed: the read-only folder it points to stays as it was.
+    @Test func deleteMadeItemRemovesReadOnlyFoldersAndLockedFilesButNotWhatALinkPointsTo()
+        throws
+    {
+        let folder = try TemporaryFolder("TrasherTests")
+        let outside = folder.url.appending(path: "outside").path
+        try makeFolder(outside)
+        try Data("keep".utf8).write(to: URL(fileURLWithPath: outside + "/kept"))
+        let tree = folder.url.appending(path: "tree").path
+        try makeFolder(tree + "/locked")
+        try Data("in".utf8).write(to: URL(fileURLWithPath: tree + "/locked/file"))
+        try Data("lock".utf8).write(to: URL(fileURLWithPath: tree + "/flagged"))
+        try FileManager.default.createSymbolicLink(
+            atPath: tree + "/link", withDestinationPath: outside)
+        #expect(chflags(tree + "/flagged", UInt32(UF_IMMUTABLE)) == 0)
+        for path in [tree + "/locked", outside] {
+            try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: path)
+        }
+        defer {
+            try? FileManager.default.setAttributes(
+                [.posixPermissions: 0o755], ofItemAtPath: outside)
+        }
+        #expect(throws: FileOperationError.self) { try Trasher.deletePermanently(tree) }
+
+        try Trasher.deleteMadeItem(tree)
+
+        #expect(!FileManager.default.fileExists(atPath: tree))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: outside) == ["kept"])
+        let mode = try FileManager.default.attributesOfItem(atPath: outside)[.posixPermissions]
+        #expect(mode as? Int == 0o555)
+    }
 }

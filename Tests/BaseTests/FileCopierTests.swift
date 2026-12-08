@@ -467,4 +467,55 @@ private func preScan(_ path: String) async throws -> Int64 {
         }
         #expect(!exists(folder.url.path + "/copy"))
     }
+
+    /// A clone keeps a read-only folder's mode with what is in it, which a copy can't make,
+    /// since it would have to write into the folder after setting its mode.
+    @Test func cloneMakesAReadOnlyFolderWithItsContentsOnOneAPFSVolume() async throws {
+        let folder = try TemporaryFolder("FileCopierTests")
+        let root = folder.url.path
+        try makeFolder(root + "/tree/sub")
+        try Data("in".utf8).write(to: URL(fileURLWithPath: root + "/tree/sub/file"))
+        try FileManager.default.setAttributes(
+            [.posixPermissions: 0o555], ofItemAtPath: root + "/tree/sub")
+        defer {
+            for path in [root + "/tree/sub", root + "/clone/sub"] {
+                try? FileManager.default.setAttributes(
+                    [.posixPermissions: 0o755], ofItemAtPath: path)
+            }
+        }
+
+        let cloned = try await BlockingCallThread.run { () throws(FileOperationError) -> Bool in
+            try FileCopier.clone(root + "/tree", to: root + "/clone")
+        }
+
+        #expect(cloned)
+        #expect(try String(contentsOfFile: root + "/clone/sub/file", encoding: .utf8) == "in")
+        let mode = try FileManager.default.attributesOfItem(atPath: root + "/clone/sub")
+        #expect(mode[.posixPermissions] as? Int == 0o555)
+        let again = await BlockingCallThread.run { () -> FileOperationError? in
+            do throws(FileOperationError) {
+                _ = try FileCopier.clone(root + "/tree", to: root + "/clone")
+                return nil
+            } catch {
+                return error
+            }
+        }
+        #expect(again == FileOperationError(reason: .exists, path: root + "/clone", errno: EEXIST))
+    }
+
+    /// Where the volume can't clone, `clone` says so and makes nothing, so the caller copies.
+    @Test func cloneOnAVolumeThatCantReturnsFalse() async throws {
+        let image = try await DiskImage("FileCopierTests")
+        let source = image.mountPoint + "/file"
+        let clone = image.mountPoint + "/clone"
+        try Data("x".utf8).write(to: URL(fileURLWithPath: source))
+
+        let cloned = try await BlockingCallThread.run { () throws(FileOperationError) -> Bool in
+            try FileCopier.clone(source, to: clone)
+        }
+
+        #expect(!cloned)
+        #expect(!exists(clone))
+        try await image.detach()
+    }
 }

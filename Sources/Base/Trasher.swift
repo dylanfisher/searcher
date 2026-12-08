@@ -127,6 +127,42 @@ public struct Trasher: Sendable {
         }
     }
 
+    /// Deletes the item at `path`, which the app made, with everything in it, as
+    /// `deletePermanently` does, first giving the owner write and search on each folder in it
+    /// and taking the user lock (`UF_IMMUTABLE`, `UF_APPEND`) off each item. A copy keeps its
+    /// source's modes and flags, so a tree the app copied for its own use, such as Compress's
+    /// copies, can hold a read-only folder or a locked file that would stop the delete. Links
+    /// aren't followed and another volume mounted inside isn't entered, so nothing outside the
+    /// tree changes. Blocks the calling thread; call it off the main thread.
+    public static func deleteMadeItem(_ path: String) throws(FileOperationError) {
+        preconditionOffMain("Trasher")
+        guard let root = strdup(path) else { throw FileOperationError(errno: ENOMEM, path: path) }
+        defer { free(root) }
+        var roots: [UnsafeMutablePointer<CChar>?] = [root, nil]
+        guard let tree = fts_open(&roots, FTS_PHYSICAL | FTS_NOCHDIR | FTS_XDEV, nil) else {
+            throw FileOperationError(errno: errno, path: path)
+        }
+        defer { fts_close(tree) }
+        let locks = UInt32(UF_IMMUTABLE | UF_APPEND)
+        // `fts` lists a folder's items only after returning the folder, so it is opened up first.
+        while let entry = fts_read(tree) {
+            let item = entry.pointee
+            let info = Int32(item.fts_info)
+            guard info != FTS_DP, info != FTS_NS, let stat = item.fts_statp?.pointee else {
+                continue
+            }
+            if stat.st_flags & locks != 0, lchflags(item.fts_path, stat.st_flags & ~locks) != 0 {
+                throw FileOperationError(errno: errno, path: String(cString: item.fts_path))
+            }
+            if info == FTS_D || info == FTS_DNR, stat.st_mode & S_IRWXU != S_IRWXU,
+                chmod(item.fts_path, (stat.st_mode & 0o7777) | S_IRWXU) != 0
+            {
+                throw FileOperationError(errno: errno, path: String(cString: item.fts_path))
+            }
+        }
+        try deletePermanently(path)
+    }
+
     /// `FileManager.trashItem`. It returned a result URL for every item in spike S7's runs, so a
     /// missing one is an error rather than a success with nowhere to undo from.
     public static let trashItem: TrashCall = { url in
