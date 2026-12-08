@@ -9,7 +9,7 @@ differ. A budget with one number per workload has one ID per workload there, suc
 | ID | Workload | Where | Source | In CI |
 |---|---|---|---|---|
 | W1 | Typical folder, ~300 entries (Desktop/Downloads shape) | local | generated | yes |
-| W2 | Flat folder, 100k entries: files plus 1% dot files and 1% empty folders | local | generated | yes |
+| W2 | Flat folder, 100k entries: files plus 1% dot files and 1% folders; 20 of the folders hold W1's entries, the rest are empty | local | generated | yes |
 | W3 | Deep tree, node_modules shape (~60k files, ~8k dirs) | local | generated | yes |
 | W4 | Music library, 3.1k dirs (artist/album/tracks) | SMB, wired 1 GbE | Dylan's NAS | manual |
 | W5 | `/` with hidden files shown | local | real | yes |
@@ -29,7 +29,9 @@ Warm cache unless noted. The budget is the p95 of the runs.
   (`./scripts/bench --cold-children <dir>`, or to the first rows frame with
   `--ui --scenario cold --path <dir>`), or the share is remounted between runs. The report says
   which.
-- **B9:** the process's `phys_footprint` after the listing is loaded, minus before.
+- **B9:** the process's `phys_footprint` after the listing is loaded, minus before. A second
+  case loads W2 in a list pane with its 20 W1-shaped folders expanded, and counts the pane, the
+  expanded folders' panes and rows, and the tree's row map.
 
 | ID | Interaction | Workload | Budget |
 |---|---|---|---|

@@ -31,7 +31,8 @@ struct DiskImagePlan: Equatable {
             self.init(source: Fixture(.copySource, root: root))
         case .ui(_, _, nil, _, let w8):
             self.init(source: Fixture(w8, root: root))
-        case .ui, .printBudget, .checkIdle, .footprintOfOpening, .coldChildren, .compare,
+        case .ui, .printBudget, .checkIdle, .footprintOfOpening, .footprintOfTree, .coldChildren,
+            .compare,
             .compareUI, .help, .printStallArguments, .diskImageSize:
             return nil
         }

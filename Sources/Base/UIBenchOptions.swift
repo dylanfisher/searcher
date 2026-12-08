@@ -44,6 +44,12 @@ public struct UIBenchOptions: Sendable, Equatable {
     /// CI run's launches give, one each.
     public static let tenPaneOpens = 20
 
+    /// The folders of W2 the `tree` scenario expands, each holding a W1-shaped folder; the
+    /// runner names them.
+    public static let treeFolders = 20
+    /// Sort changes the `tree` scenario makes with those folders expanded.
+    public static let treeSortChanges = 20
+
     /// Presses of each row command other than ↓, in the CI run's launch that presses ↓.
     public static let rowCommandPresses = 200
     /// Cmd-A presses, patches landing with every row selected or after Shift-↓, and clicks

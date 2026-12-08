@@ -1,3 +1,4 @@
+import Base
 import Foundation
 import TestSupport
 import Testing
@@ -66,14 +67,30 @@ func sameSeedGivesIdenticalEntries(workload: Fixture.Workload) {
     #expect((55_000...65_000).contains(w3.count - w3Folders))
 }
 
-@Test func w2HasOnePercentDotFilesAndEmptyFolders() {
+@Test func w2HasOnePercentDotFilesAndFolders() {
     let entries = Fixture(.w2, root: URL(filePath: "/w2")).entries
-        .filter { $0.path != Fixture.neverIndexMarker }
+        .filter { $0.path != Fixture.neverIndexMarker && !$0.path.contains("/") }
     #expect(entries.count == 100_000)
-    // One flat folder, so every folder in it is empty.
-    #expect(entries.allSatisfy { !$0.path.contains("/") })
     #expect(entries.filter { $0.path.hasPrefix(".") }.count == 1_000)
     #expect(entries.filter { $0.size == nil }.count == 1_000)
+}
+
+@Test func w2sTreeFoldersHoldW1sEntriesAndTheRestAreEmpty() {
+    let w2 = Fixture(.w2, root: URL(filePath: "/w2"))
+    let w1 = Fixture(.w1, root: URL(filePath: "/w1")).entries
+        .filter { $0.path != Fixture.neverIndexMarker }
+    let names = w2.treeFolderNames
+    #expect(names.count == UIBenchOptions.treeFolders)
+    let nested = w2.entries.filter { $0.path.contains("/") }
+    #expect(nested.count == names.count * w1.count)
+    for name in names {
+        let inside = nested.filter { $0.path.hasPrefix(name + "/") }
+        #expect(inside.count == w1.count)
+        #expect(inside.filter { $0.size == nil }.count == w1.filter { $0.size == nil }.count)
+        // One level: W1's own folders are empty.
+        #expect(inside.allSatisfy { !$0.path.dropFirst(name.count + 1).contains("/") })
+    }
+    #expect(Fixture(.w1, root: URL(filePath: "/w1")).treeFolderNames.isEmpty)
 }
 
 @Test func builtFixtureIsReused() throws {
