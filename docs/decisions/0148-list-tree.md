@@ -458,32 +458,21 @@ path. `TabState` reads the same values (`Pane.keptTree`).
   expand at once from those rows as their branches list.
 - **A spring back** keeps the tree with where the pane was at the first spring
   (`SpringOrigin.tree`) and restores it after the move back, before the filter.
-
 - **The anchor comes back too.** `KeptTree` keeps the anchor and its folder as it keeps the
   cursor, so a selection made with Shift-↓ across levels extends from where it did after a
   switch to columns and back, a split or a spring back. `TabState` and Back keep no anchor, as
   before.
-- **A rename in column mode** moves the kept tree only once it is reported ended and made
-  (`Pane.renameEnded(_:to:made:)`): the folders at and under the item, the selection in them
-  by folder, the item's name in its folder's selection, under the cursor and under the anchor,
-  and the list's own folder when the item is it or holds it. An undo's or a redo's made
-  rename moves it too, each its own way round. A rename that isn't made changes nothing. The
-  live tree follows the announcement before the rename runs, as its rows race the rename
-  (TV.5); the kept tree has no rows, so it can't tell a refused rename from a made one before
-  the end, and nothing races it, so it waits. A first build moved it on the announcements, and
-  a failed rename's announcement back then moved an expanded sibling, or a selected item, that
-  shared the new name.
-- **A made rename onto a name the kept tree holds** means the item of that name was gone when
-  the rename ran: what the kept tree holds at or under the new name, and the name selected,
-  under the cursor or under the anchor, goes before the move. A trashed folder needs nothing:
-  the restore forgets a folder its parent's rows don't list.
 
 Known limits: a split of a pane in column mode doesn't copy the kept folders, so the copy
 switched to the list shows nothing expanded. A navigation in column mode keeps them, so a list
 that comes back at a folder above the one it left shows them kept below its collapsed folder.
 The names alone decide whether the columns' selection is the one they opened on, so a
 selection the user clears inside an expanded folder's column, leaving the list's own names
-as they were, comes back with the list.
+as they were, comes back with the list. A folder renamed while its pane is in column mode
+shows collapsed back in the list: no rename changes the kept tree, so it keeps the old path,
+which the restore forgets as its parent's rows don't list it. The rest of the tree comes back.
+Moving the kept tree on a rename was cut after three review failures: the kept tree has no
+rows to tell an announced rename from a made one, and a switch can fall between the two.
 
 For Dylan to check by hand against Finder: switch a list with folders expanded two deep to
 columns and back, with and without changing the selection in between; split such a list; drag
