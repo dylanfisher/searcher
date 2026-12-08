@@ -794,6 +794,36 @@ private func selectedNames(_ pane: Pane) -> Set<String> {
         try await image.detach(force: true)
     }
 
+    /// Rows that miss a folder while its rename runs aren't taken, even when a look on disk
+    /// finds it under none of its names, as a look can race the rename: the folder stays
+    /// expanded. Here, with the pane not watching, the folder is elsewhere while a rename to
+    /// `box` runs, then comes back as `box` and the rename ends.
+    @Test func rowsMissingAFolderWhileItsRenameRunsAreNotTaken() async throws {
+        let image = try await DiskImage("ListTreeAcrossFoldersTests")
+        let disk = try await TreeDisk(
+            at: image.mountPoint, device: try #require(image.device),
+            expanding: ["docs", "docs/sub"])
+        let tree = try disk.tree
+        let root = tree.root
+        disk.pane.monitor?.stop()
+
+        tree.willRename(disk.path("docs"), to: disk.path("box"))
+        try FileManager.default.moveItem(atPath: disk.path("docs"), toPath: disk.path("zzz"))
+        disk.pane.reload()
+        await settle {
+            disk.pane.state.listing?.row(named: "zzz") != nil && !root.remapIsRunning
+                && root.skippedVersion == disk.pane.stateVersion
+        }
+        #expect(root.skippedVersion == disk.pane.stateVersion)
+        try FileManager.default.moveItem(atPath: disk.path("zzz"), toPath: disk.path("box"))
+        tree.renameEnded(disk.path("docs"), to: disk.path("box"), made: true)
+        disk.pane.reload()
+
+        try await expectExpanded(disk, as: "box")
+        disk.stop()
+        try await image.detach(force: true)
+    }
+
     /// A renamed folder the rows miss, and that is on disk under none of its names, went: it is
     /// forgotten, so it shows collapsed under the name it was announced to take when it comes
     /// back under it.
@@ -812,8 +842,8 @@ private func selectedNames(_ pane: Pane) -> Set<String> {
 
         tree.willRename(disk.path("docs"), to: disk.path("box"))
         try FileManager.default.moveItem(atPath: disk.path("docs"), toPath: disk.path("zzz"))
-        await settle { disk.rows == collapsed("zzz") }
         tree.renameEnded(disk.path("docs"), to: disk.path("box"), made: true)
+        await settle { disk.rows == collapsed("zzz") }
         await disk.quiesce()
         #expect(disk.rows == collapsed("zzz"))
         try FileManager.default.moveItem(atPath: disk.path("zzz"), toPath: disk.path("box"))

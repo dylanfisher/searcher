@@ -502,8 +502,9 @@ public final class ListTree {
     /// from before a rename; once rows newer than its last rename, with none running, list its
     /// name, its pending names go, and a renamed branch, whose pane lists the old path, gives
     /// way to one at the new path (`TreeBranch.isSettled(at:)`). Rows that decide and list
-    /// none of its names, while a folder is on disk under one of them (`isStale`), were read
-    /// during a rename and aren't taken; otherwise the folder went, and is forgotten.
+    /// none of its names, while one of its renames runs or a folder is on disk under one of
+    /// them (`isStale`), were read during a rename and aren't taken; otherwise the folder
+    /// went, and is forgotten.
     ///
     /// Filtered rows show no folder's rows, so the tree is flat while a filter is typed. Rows
     /// that `decides` tell which folders went: an expanded folder they don't list as a folder
@@ -520,9 +521,16 @@ public final class ListTree {
     ) {
         let showsFolders = listing?.filter.isEmpty ?? false
         // Rows read during a rename can miss the folder under every name, as many times as it
-        // runs: rows that miss a renamed folder that is on disk under one of them aren't taken,
-        // and the rename's change to the folder brings newer ones.
-        if isStale {
+        // runs: rows that miss a renamed folder that is on disk under one of them, or whose
+        // rename is running, which a look on disk can race, aren't taken. The rename's change
+        // to the folder brings newer ones, and its end maps them again.
+        let missesARunningRename =
+            decides
+            && branch.children.contains { child in
+                child.renamesRunning > 0
+                    && ([child.name] + child.pendingNames).allSatisfy { found[$0] == nil }
+            }
+        if isStale || missesARunningRename {
             branch.skippedVersion = stateVersion
             return
         }

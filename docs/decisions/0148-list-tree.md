@@ -313,8 +313,9 @@ tree open. The scroll path adds a binary search per level to each row filled, an
   during a rename can miss the folder under every name, as many times as the renames run, before
   or after one ends, so no count tells them from rows of a folder that went: when rows that
   decide miss a renamed folder, the remap looks on disk, off the main thread, under each of its
-  names. Rows that miss a folder that is there aren't taken (`TreeBranch.skippedVersion`), and
-  the change the rename made brings newer ones; a folder that is under none of them went, and is
+  names. Rows that miss a folder that is there, or whose rename is running, which the look can
+  race, aren't taken (`TreeBranch.skippedVersion`), and the change the rename made, or its end,
+  brings newer ones; a folder that is under none of them, with no rename running, went, and is
   forgotten. A rename drops a remap begun before it, as an expand or collapse does, so every
   remap that finishes looked for the names the branch has.
 - **Renames only.** A move into another folder keeps nothing, whether it is a drop, a paste,
