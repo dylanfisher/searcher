@@ -153,3 +153,13 @@ controller resized it a third time, to the split view's own size.
   it changes what a restored window holds before it shows, which is Dylan's call. Building the
   windows at the default size and deferring the move to their frames until after the first
   display — rejected: the first frame would show them at the wrong size.
+
+## Amendment: a list's expanded folders (TV.6, 2026-12-08)
+
+A list pane's state also keeps the folders expanded in it, by path, the names selected in each
+by folder, and the folder holding the cursor; each Back and Forward entry keeps the expanded
+folders and its cursor's folder. All are left out when empty, so a pane with no tree stores
+what it did. A restored list expands each folder as its parent's rows list it and selects its
+saved names as its rows bring them; a folder gone since is dropped and the rest show
+([0148](0148-list-tree.md), TV.6 amendment). Finder keeps expansion with each folder on disk;
+here it is the pane's, saved with the window.

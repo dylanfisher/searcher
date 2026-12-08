@@ -338,7 +338,8 @@ tree open. The scroll path adds a binary search per level to each row filled, an
   refused can lower the count of another rename of the same folder early. Not reproduced, from
   review: a hidden folder renamed, with hidden files then turned off before newer rows list its
   new name, is on disk and never listed, so its folder's rows may be skipped until the next
-  rename or collapse; TV.6 tests it.
+  rename or collapse; TV.6 tests it. (TV.6 reproduced it, with every later listing skipped,
+  and fixed it: see its amendment.)
 - **The cursor inside a selected folder.** A cursor on a row inside a selected expanded folder,
   itself unselected, goes past the folder's rows after a trash, as it would from the folder's
   row.
@@ -362,3 +363,66 @@ collapsed there, and after Undo, where only a rename keeps it expanded; two item
 moved into one folder ask about the second; an expanded folder renamed several times quickly,
 then undone and redone, stays expanded with its expanded folders, in both of two windows; a
 folder renamed by another app shows collapsed.
+
+## Amendment: expanded folders remembered, and Undo Selection in a tree (TV.6, 2026-12-08)
+
+- **What is kept.** `TabState.PaneState.expanded` and `History.Entry.expanded` hold the
+  folders the tree remembers as expanded, by path: open or closed, the ones kept below a
+  collapsed folder among them, and nothing about branches. `TabState` also keeps the names
+  selected in each expanded folder's rows, by folder (`nestedSelection`), and the folder whose
+  rows hold the cursor (`cursorFolder`, nil for the list's own rows); a Back entry keeps its
+  cursor's entry with its folder the same way. Each is stored sorted and left out when empty,
+  so a tab with no tree stores what it stored before ([0080](0080-restore-at-launch.md),
+  amended).
+- **Restoring them is the remembered-folder path.** A restore at launch, Back and Forward make
+  the list's tree as the pane starts listing and remember each saved folder under its parent
+  folder (`ListTree.restore(expanded:selecting:)`). Each expands as its parent's rows list it,
+  and rows that tell forget the rest, as they forget a remembered folder that went or hid, so a
+  restore whose folder is gone shows the others. There is no second path. A saved folder not
+  under the list's folder is dropped. Each folder's saved selection waits for its branch and is
+  that pane's selection from the start, so its rows resolve it as they resolve any restored
+  selection, dropping names a whole listing lacks; the part with the cursor gives the tree its
+  cursor. A selection made in the tree before a folder opens drops what is still waiting.
+- **A server's own shares** expanded in the server's rows aren't kept: a share's row is named
+  for the share, and the path of its mount point doesn't give that name back. The folders kept
+  below such a share come back as kept below a collapsed folder.
+- **Per pane, not per folder.** Finder keeps a folder's expansion with the folder on disk, so
+  every window showing it shows the folder expanded, and it outlasts the window. Here it is the
+  pane's: another tab or window at the same folder shows it collapsed, and closing the pane
+  forgets it. Keeping it per folder would need a store shared by every pane, with its own rule
+  for forgetting; the pane's state already goes through `TabState`.
+- **Undo Selection keeps a step per tree selection.** A step in a tree is the tree's whole
+  selection: the list's own part, and each expanded folder's part by folder
+  (`SelectionHistory.Position.nested`), with the cursor and the anchor only in the parts of
+  the panes the tree says hold them. Each choice in the tree's rows, a row key, Home, End,
+  Select All, a click, Go to Item, type-to-select or a command's selection, runs in
+  `ListTree.choose(by:_:)`, which keeps the selection before it as a step when the choice
+  changed a pane's selection or moved the cursor or anchor to another pane. Runs join as
+  [0077](0077-selection-history.md) says, with the list's folder as their place, so a held
+  Shift-↓ across levels is one step. Restoring resolves each part against its folder's rows
+  (`ListTree.restorable`); a part whose folder isn't open, collapsed since or gone, is left out,
+  and a cursor or anchor in it goes with it, as a cursor goes with its entry in one folder. A
+  step that would then select nothing shown with no cursor shown, or just what is selected
+  now, is skipped and dropped. A step from before the first expand restores into the list
+  pane alone.
+- **A renamed hidden folder hidden before its new name lists.** TV.5's known limit was real,
+  and worse than noted: every later listing of the folder's parent missed the folder under
+  each of its names while it was on disk, so each was skipped, not only until the next rename.
+  Rows that have the folder's entry under its current name but give it no row now count as
+  telling: the folder is there and hidden, so it is forgotten as any folder that hides is.
+  Rows that still have it under an old name are from before the rename, and its change brings
+  newer ones, so they are still skipped (`aRenamedHiddenFolderHiddenBeforeItsNewNameListsIsForgotten`).
+
+Known limits: a step names its folders by path, so after a folder in it is renamed, its part
+is left out, as a step's entries renamed since are left out in one folder. A split's copy, a
+switch to columns and back, and the return from a drag's spring-loaded folders show the list
+with nothing expanded; the last was so before this step too (`Pane.springBack` moves back
+without the tree).
+
+No bench was run for this step. B1 (`restored-session`) has no tree in its fixture, so it
+measures what it did; a restored tree adds a remap off the main thread per expanded folder
+and a branch load at `ListingLoad.Priority.visible`, behind the focused pane's.
+
+For Dylan to check by hand against Finder: quit and relaunch with folders expanded two deep
+and a nested file selected; Back to a folder left with folders expanded; Finder shows a
+folder expanded in a second window too, which this doesn't.
