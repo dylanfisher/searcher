@@ -5,7 +5,11 @@
 /// 0148-list-tree.md).
 @MainActor
 public final class TreeBranch {
-    public let pane: Pane
+    /// The branch's pane. The root's is the list pane, which holds the tree, so the root holds
+    /// it unowned (`unownedPane`); every other branch owns its pane (`ownedPane`).
+    public var pane: Pane { ownedPane ?? unownedPane }
+    private let ownedPane: Pane?
+    private unowned let unownedPane: Pane
     /// The branch whose rows hold this one's folder row; nil for the root.
     private(set) weak var parent: TreeBranch?
     /// The name of this branch's folder row in its parent's rows; empty for the root.
@@ -37,7 +41,8 @@ public final class TreeBranch {
     private(set) var childrenGeneration = 0
 
     init(pane: Pane, parent: TreeBranch?, name: String, row: Int) {
-        self.pane = pane
+        ownedPane = parent == nil ? nil : pane
+        unownedPane = pane
         self.parent = parent
         self.name = name
         self.row = row
@@ -97,10 +102,11 @@ public final class TreeBranch {
         return child.shownRows
     }
 
-    /// Removes `child` and returns how many rows fewer the branch shows.
+    /// Removes `child` and returns how many rows fewer the branch shows: the rows its totals
+    /// counted for `child`, which stay right once `child` has closed and emptied.
     func remove(_ child: TreeBranch) -> Int {
         guard let index = children.firstIndex(where: { $0 === child }) else { return 0 }
-        let shown = child.shownRows
+        let shown = totals[index + 1] - totals[index]
         children.remove(at: index)
         totals.remove(at: index + 1)
         childrenGeneration += 1

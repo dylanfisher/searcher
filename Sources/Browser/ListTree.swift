@@ -19,14 +19,16 @@ public final class ListTree {
 
     /// The list pane. It holds the tree, so the tree doesn't hold it.
     unowned let owner: Pane
-    /// The list pane's own rows and the folders expanded in them.
+    /// The list pane's own rows and the folders expanded in them. It holds the list pane
+    /// unowned, as the tree does.
     let root: TreeBranch
     /// Every branch, the root's included, by its pane.
     private var branches: [ObjectIdentifier: TreeBranch] = [:]
-    /// The folders expanded, by name, under the folder whose rows hold them. A collapse keeps
+    /// The folders expanded, by name with their locations, under the folder whose rows hold
+    /// them. A collapse keeps
     /// the ones below the collapsed folder, so expanding it again expands them as its rows list
     /// them; Collapse All, a folder's row going and its volume going forget them.
-    private var expanded: [Location: Set<String>] = [:]
+    private var expanded: [Location: [String: Location]] = [:]
     /// Goes up each time the rows the tree shows change, so a view can tell when to reload.
     public private(set) var version = 0
     /// Where a branch's rows find its expanded folders' rows. Tests suspend a queue of their
@@ -142,14 +144,19 @@ public final class ListTree {
     /// Collapses the expanded folder `name` in `pane`'s rows: its pane and those below it
     /// close, so their loads and monitors stop. The folders expanded below it are kept for the
     /// next expand, unless `all` forgets them (Collapse All). Does nothing for a folder that
-    /// isn't expanded.
+    /// isn't expanded, unless `all` has folders below it to forget.
     func collapse(_ name: String, in pane: Pane, all: Bool) {
-        guard let parent = branches[ObjectIdentifier(pane)],
-            let child = child(named: name, of: parent)
-        else { return }
+        guard let parent = branches[ObjectIdentifier(pane)] else { return }
+        guard let child = child(named: name, of: parent) else {
+            // Collapse All on a collapsed folder still forgets what was expanded below it.
+            guard all, let location = folderLocation(named: name, in: parent) else { return }
+            expanded[parent.pane.location]?[name] = nil
+            forget(under: location)
+            return
+        }
         // A folder collapsed by hand isn't expanded again as its parent's rows land.
         parent.expandsAll = false
-        expanded[parent.pane.location]?.remove(name)
+        expanded[parent.pane.location]?[name] = nil
         if all { forget(under: child.pane.location) }
         close(child)
         grow(parent, by: -parent.remove(child))
@@ -182,6 +189,19 @@ public final class ListTree {
         return parent.pane.childLocation(of: entry)
     }
 
+    /// The folder the row `name` of `parent`'s rows stands for, or would in a folder: the
+    /// rows' location for it when they list it, else the child of `parent`'s folder by that
+    /// name. Nil for a server's row its rows don't list.
+    private func folderLocation(named name: String, in parent: TreeBranch) -> Location? {
+        if let listing = parent.listing, let row = listing.row(named: name),
+            let location = folder(atRow: row, of: listing, in: parent)
+        {
+            return location
+        }
+        guard parent.pane.location.isFolder else { return nil }
+        return parent.pane.location.folderChild(named: name)
+    }
+
     /// A branch for the folder row `name` at `row` of `parent`'s rows, whose pane lists
     /// `location` and reports its changes here.
     private func makeBranch(
@@ -196,7 +216,7 @@ public final class ListTree {
             self.branchDidChange(branch)
         }
         branches[ObjectIdentifier(pane)] = branch
-        expanded[parent.pane.location, default: []].insert(name)
+        expanded[parent.pane.location, default: [:]][name] = location
         return branch
     }
 
@@ -221,9 +241,12 @@ public final class ListTree {
         for child in branch.children { forgetPanes(of: child) }
     }
 
-    /// Forgets the folders expanded at or below `location`.
+    /// Forgets the folders expanded at or below `location`, a folder: every branch is one,
+    /// since a server is only ever the list pane's own place.
     private func forget(under location: Location) {
-        guard let path = location.path else { return }
+        guard let path = location.path else {
+            preconditionFailure("a branch at \(location), which isn't a folder")
+        }
         expanded = expanded.filter { key, _ in
             !(key.path.map { isPath($0, atOrUnder: path) } ?? false)
         }
@@ -262,14 +285,15 @@ public final class ListTree {
         let state = branch.pane.state
         let version = branch.pane.stateVersion
         let open = branch.children.map(\.name)
-        let remembered = (expanded[branch.pane.location] ?? []).subtracting(open)
+        let remembered = Set((expanded[branch.pane.location] ?? [:]).keys).subtracting(open)
         let names = open + remembered
         let scans = branch.expandsAll
         let settles = Self.settlesExpandAll(state)
+        let isComplete = state.showsCompleteListing
         guard let listing = state.listing, !names.isEmpty || scans else {
             finishRemap(
                 branch, listing: state.listing, at: version, found: [:], folders: [],
-                settles: settles)
+                settles: settles, isComplete: isComplete)
             return
         }
         branch.remapIsRunning = true
@@ -297,7 +321,7 @@ public final class ListTree {
                     guard generation == branch.childrenGeneration else { return self.remap(branch) }
                     self.finishRemap(
                         branch, listing: listing, at: version, found: found, folders: folders,
-                        settles: settles)
+                        settles: settles, isComplete: isComplete)
                     self.owner.reportChange()
                     if branch.remapIsWanted {
                         branch.remapIsWanted = false
@@ -324,9 +348,11 @@ public final class ListTree {
     /// expanded or remembered in it and `folders` its folder rows while it expands all. An
     /// expanded folder its rows no longer list as a folder closes, and is forgotten with the
     /// folders below it, as a removed folder's column closes (0103-column-trail-from-the-root.md).
+    /// So is a remembered one that rows showing the whole folder (`isComplete`) don't list, so
+    /// a folder that went, or was hidden, while collapsed doesn't come back expanded.
     private func finishRemap(
         _ branch: TreeBranch, listing: Listing?, at stateVersion: Int, found: [String: Int],
-        folders: [(name: String, row: Int)], settles: Bool
+        folders: [(name: String, row: Int)], settles: Bool, isComplete: Bool
     ) {
         var children: [TreeBranch] = []
         for child in branch.children {
@@ -334,15 +360,23 @@ public final class ListTree {
                 child.row = row
                 children.append(child)
             } else {
-                expanded[branch.pane.location]?.remove(child.name)
+                expanded[branch.pane.location]?[child.name] = nil
                 forget(under: child.pane.location)
                 close(child)
+            }
+        }
+        if listing != nil, isComplete {
+            let open = Set(children.map(\.name))
+            for (name, location) in expanded[branch.pane.location] ?? [:]
+            where !open.contains(name) && found[name] == nil {
+                expanded[branch.pane.location]?[name] = nil
+                forget(under: location)
             }
         }
         var made: [TreeBranch] = []
         if let listing {
             var shown = Set(children.map(\.name))
-            let remembered = (expanded[branch.pane.location] ?? []).subtracting(shown)
+            let remembered = Set((expanded[branch.pane.location] ?? [:]).keys).subtracting(shown)
             var wanted = remembered.compactMap { name in found[name].map { (name, $0) } }
             if branch.expandsAll { wanted += folders.filter { !shown.contains($0.name) } }
             for (name, row) in wanted where !shown.contains(name) {
@@ -386,7 +420,7 @@ public final class ListTree {
         guard let branch = branches[ObjectIdentifier(pane)], let parent = branch.parent else {
             return
         }
-        expanded[parent.pane.location]?.remove(branch.name)
+        expanded[parent.pane.location]?[branch.name] = nil
         forget(under: pane.location)
         close(branch)
         grow(parent, by: -parent.remove(branch))
@@ -397,6 +431,7 @@ public final class ListTree {
     /// Closes every branch and forgets every expanded folder, as the list pane navigates or
     /// leaves the list.
     func close() {
+        // The root is depth 0, so this closes no pane of the list's own.
         close(root)
         branches = [:]
         expanded = [:]

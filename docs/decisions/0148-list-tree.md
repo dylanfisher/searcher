@@ -24,7 +24,9 @@ offline states and folder monitors are a pane's. The list is a plain `NSTableVie
   pane made by `Pane(branchAt:of:)`: the owner's service, settings, system actions and list
   sort, unfocused, so its load runs at `ListingLoad.Priority.visible` (`.hidden` in a hidden tab,
   as the owner's would). The branch's pane knows its tree (`containingTree`), as a column's knows
-  its trail. Its `onChange` belongs to the tree, which reports through the owner's.
+  its trail. Its `onChange` belongs to the tree, which reports through the owner's. The owner
+  holds the tree; the tree and its root branch hold the owner unowned, so a pane dropped
+  without `close()` is still released.
 - **The row map.** The tree's root is a `TreeBranch` over the owner's own pane. Each branch
   keeps its expanded children in row order and running totals of the rows each shows beneath its
   folder row. `item(atRow:)` is a binary search over the children's start rows per level, down
@@ -50,7 +52,10 @@ offline states and folder monitors are a pane's. The list is a plain `NSTableVie
 - **Collapse keeps what is below.** `collapse` closes the branch and the branches below it but
   keeps the folders expanded below it, by folder and name; expanding it again expands each of
   them as its parent's rows list it. `collapse(_:all:)` with `all` (Collapse All) forgets them,
-  and so does a branch closing because its row or volume went. `expand(_:all:)` with `all`
+  on an expanded folder or a collapsed one alike, so Option-← on a collapsed folder and then a
+  plain expand shows its rows alone. A branch closing because its row or volume went forgets
+  them too, and so does a remembered folder that its parent's rows no longer list once they
+  show the whole folder: removed, renamed or hidden while collapsed is the same as while open. `expand(_:all:)` with `all`
   (Expand All) expands every folder row each branch's rows bring, until they show the whole
   folder; a collapse in that branch stops it there.
 - **Settings.** The owner's `setSort` sorts every branch. Hidden files and folders first are
