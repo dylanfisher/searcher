@@ -176,11 +176,22 @@ public struct TabState: Codable, Equatable, Sendable {
         try path.map { try location(path: $0, server: nil, codingPath: codingPath) }
     }
 
-    /// The folders stored as `paths`, as `folder(_:codingPath:)` reads each.
+    /// The folders stored as `paths`, as `folder(_:codingPath:)` reads each. A folder stored
+    /// twice throws.
     private static func folders(_ paths: [String]?, codingPath: [any CodingKey]) throws
         -> Set<Location>
     {
-        Set(try (paths ?? []).map { try location(path: $0, server: nil, codingPath: codingPath) })
+        var folders: Set<Location> = []
+        for path in paths ?? [] {
+            guard
+                folders.insert(try location(path: path, server: nil, codingPath: codingPath))
+                    .inserted
+            else {
+                throw DecodingError.dataCorrupted(
+                    .init(codingPath: codingPath, debugDescription: "\(path) is stored twice"))
+            }
+        }
+        return folders
     }
 
     private static func sortedByBytes(_ strings: [String]) -> [String] {

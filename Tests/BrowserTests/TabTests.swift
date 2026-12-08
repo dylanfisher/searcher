@@ -415,6 +415,34 @@ private func expectLeavesMatchPanes(_ tab: Tab) {
     #expect(pane.cursorFolder == Location(path: "/r/docs/sub"))
 }
 
+/// A folder stored twice among a pane's expanded folders, a Back entry's or its nested
+/// selection fails to decode, as other stored data that doesn't match does; stored once, it
+/// decodes.
+@Test(arguments: [
+    (#""expanded":["\/r\/docs","\/r\/docs"],"back":[]"#, #""expanded":["\/r\/docs"],"back":[]"#),
+    (
+        #""back":[{"expanded":["\/q\/b","\/q\/b"],"path":"\/q"}]"#,
+        #""back":[{"expanded":["\/q\/b"],"path":"\/q"}]"#
+    ),
+    (
+        #""back":[],"nestedSelection":[{"path":"\/r\/d","selection":["a"]},{"path":"\/r\/d","selection":["b"]}]"#,
+        #""back":[],"nestedSelection":[{"path":"\/r\/d","selection":["a"]}]"#
+    ),
+])
+func aFolderStoredTwiceFailsToDecode(_ twice: String, _ once: String) throws {
+    let id = "9B7C1F7E-5D0B-4C35-9E57-2F1E1B2A6C01"
+    let stored = { (folders: String) in
+        Data(
+            """
+            {"layout":{"focused":"\(id)","history":["\(id)"],"isZoomed":false,"root":{"pane":{"_0":"\(id)"}}},"panes":[{\(folders),"forward":[],"id":"\(id)","path":"\\/r","selection":[],"sortAscending":true,"sortColumn":"name","viewMode":"list"}]}
+            """.utf8)
+    }
+    _ = try JSONDecoder().decode(TabState.self, from: stored(once))
+    #expect(throws: DecodingError.self) {
+        try JSONDecoder().decode(TabState.self, from: stored(twice))
+    }
+}
+
 @MainActor @Test func tabStateWhosePanesDontMatchTheLayoutFailsToDecode() throws {
     let (one, _) = makeTab(held: true)
     let (other, _) = makeTab(held: true)
