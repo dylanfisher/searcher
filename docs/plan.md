@@ -1011,6 +1011,26 @@ stream per folder, and a cap would differ from Finder; TV.7 measures it first.
 - **Files:** `Tests/InterfaceTests/RealPress.swift`, `BeepGuard`, the tests named, `TestSupport`.
 - **Runs:** subagent + Dylan (the run at the Mac)
 
+#### TS.2 — Tests that bound real time fail in a parallel run
+- **Found:** 2026-12-08, hunting `cancelAllReturnsAtOnceWhenOnlyAPlanningCopyIsLeft`, which
+  failed once in the gate on 4e6513c and passes alone. A sample 12 s into a parallel run showed
+  all 15 cooperative threads running synchronous test bodies that do disk work (`FileCopierTests`
+  `makeFile`, `TrasherTests`, `FileOperationQueueDiskTests`, `FileMoverTests`,
+  `UndoHistoryDiskImageTests`) and 620 live `BlockingCallThread`s. A `Task` start or actor hop
+  then waits behind them: the same `cancelAll` took 30 ms to 800 ms within one run, and dozens of
+  fast tests reported about 10 s.
+- **Done:** 146dfde took the 500 ms bound out of `cancelAllFinishesAtOnce`; its callers hold
+  their operation back, so a cancel-all that waited runs into the deadline.
+- **Left:** the same shape in `FileEventStreamTests.stopSilencesTheStream`,
+  `StallWatchdogTests.blockUnderTheThresholdIsNotReported` and
+  `aFlushWritesAnInsertStartedJustBeforeIt`, each seen failing once under load.
+- **Goal:** no test's result depends on how long the pool takes: each of the three proves its
+  point by an injected clock or by an event, as 146dfde does. Then decide, with a measurement,
+  whether the disk-bound test bodies move their blocking work to `BlockingCallThread` or run
+  serialized as InterfaceTests do (0064), so they stop holding the pool.
+- **Files:** the three tests and their helpers; `TestSupport`.
+- **Runs:** subagent
+
 #### CP.1 — Copy and Duplicate of a read-only folder that holds something
 - **Found:** 2026-12-07, by ZP.1's builder and confirmed by its reviewer on 06f1907.
 - **Today:** `FileCopier.copy` fails `permissionDenied` at the first item inside a folder whose
