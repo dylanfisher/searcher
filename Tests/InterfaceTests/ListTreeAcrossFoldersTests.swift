@@ -325,7 +325,7 @@ private func selectedNames(_ pane: Pane) -> Set<String> {
         let panel = StubPanel()
         quickLook.begin(panel)
 
-        #expect(quickLook.itemCount == 2)
+        try #require(quickLook.itemCount == 2)
         #expect(quickLook.url(at: 0).path == disk.path("a.txt"))
         #expect(quickLook.url(at: 1).path == disk.path("docs/zeta.txt"))
         #expect(panel.currentPreviewItemIndex == 1)
