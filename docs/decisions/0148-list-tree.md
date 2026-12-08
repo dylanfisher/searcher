@@ -419,9 +419,8 @@ folder renamed by another app shows collapsed.
 
 Known limits: a step names its folders by path, so after a folder in it is renamed, its part
 is left out, as a step's entries renamed since are left out in one folder. A split's copy, a
-switch to columns and back, and the return from a drag's spring-loaded folders show the list
-with nothing expanded; the last was so before this step too (`Pane.springBack` moves back
-without the tree).
+switch to columns and back, and the return from a drag's spring-loaded folders showed the list
+with nothing expanded until TV.6b (its amendment).
 
 No bench was run for this step. B1 (`restored-session`) has no tree in its fixture, so it
 measures what it did; a restored tree adds a remap off the main thread per expanded folder
@@ -430,3 +429,38 @@ and a branch load at `ListingLoad.Priority.visible`, behind the focused pane's.
 For Dylan to check by hand against Finder: quit and relaunch with folders expanded two deep
 and a nested file selected; Back to a folder left with folders expanded; Finder shows a
 folder expanded in a second window too, which this doesn't.
+
+## Amendment: the tree through a view switch, a split and a spring back (TV.6b, 2026-12-08)
+
+A switch to columns, a split and a drag's spring-loaded folders each closed the list's tree, so
+the list came back with nothing expanded. Finder keeps a list's expanded folders through a
+switch to another view and back. Each now carries the tree as plain values (`Pane.KeptTree`:
+the folders remembered as expanded, the names selected in each and the cursor's folder) and
+gives it to `Pane.restoreTree`, the path a restore at launch and Back take. There is no second
+path. `TabState` reads the same values (`Pane.keptTree`).
+
+- **A switch to columns** keeps the tree in the pane while it is in column mode
+  (`Pane.columnKeptTree`), with the list's folder and its own selection at the switch. It is
+  the pane's because the list comes back as the same pane; the column trail has no place for
+  it, and nothing else outlives the switch. The switch back gives the folders to the restore,
+  which keeps those under the list's folder as its rows list them, so a list that comes back at
+  another folder keeps only those below it, kept below a collapsed folder when its parent
+  isn't expanded. The selection in the expanded folders and the cursor come back only when the
+  list comes back at the folder it left with the selection the columns opened on; otherwise the
+  columns' selection is the list's alone, so no stale part joins it.
+- **Quitting in column mode** saves the kept folders as the pane's expanded folders, without
+  the selection in them, and a pane restored in column mode keeps them for the switch to the
+  list. Before, they were lost.
+- **A split's new pane** restores its source's tree over the rows it copies, so its folders
+  expand at once from those rows as their branches list.
+- **A spring back** keeps the tree with where the pane was at the first spring
+  (`SpringOrigin.tree`) and restores it after the move back, before the filter.
+
+Known limits: a split of a pane in column mode doesn't copy the kept folders, so the copy
+switched to the list shows nothing expanded. A navigation in column mode keeps them, so a list
+that comes back at a folder above the one it left shows them kept below its collapsed folder.
+
+For Dylan to check by hand against Finder: switch a list with folders expanded two deep to
+columns and back, with and without changing the selection in between; split such a list; drag
+a file over a folder until it springs open, then cancel the drag; quit in column view and switch
+to the list after relaunch.
