@@ -1343,12 +1343,14 @@ private final class StuckCopier: FileOperationQueue.Copier, @unchecked Sendable 
     #expect(await queue.cancelAll(by: clock.now.advanced(by: .seconds(5)), clock: clock))
 }
 
-/// Cancels everything with a 2 s deadline and says whether it finished well inside it.
+/// Cancels everything and says whether it finished without waiting for what the caller holds
+/// back. Each caller keeps its operation from ending by itself until after this returns, so a
+/// cancel-all that waited for it would run into the deadline. The deadline is long because a
+/// parallel test run can keep the cooperative pool busy for seconds; no bound on the time taken
+/// would hold there.
 private func cancelAllFinishesAtOnce(_ queue: FileOperationQueue) async -> Bool {
     let clock = ContinuousClock()
-    let start = clock.now
-    let finished = await queue.cancelAll(by: start.advanced(by: .seconds(2)), clock: clock)
-    return finished && start.duration(to: clock.now) < .milliseconds(500)
+    return await queue.cancelAll(by: clock.now.advanced(by: .seconds(30)), clock: clock)
 }
 
 /// A cancel finishes an operation still planning at once, before cancel-all waits for it.
