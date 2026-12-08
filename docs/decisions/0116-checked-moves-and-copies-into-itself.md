@@ -86,8 +86,9 @@ A move to another volume walks each source twice more, before and after its copy
 thread: one `lstat` per item for a file, an `fts` walk for a folder, so a 100,000-item folder
 costs two extra walks besides the copy. A stalled share blocks the walk as it blocks the copy.
 A change that keeps an item's size and restores its modification time, made in place, isn't
-seen. A write made between the second stamp and the end of `deletePermanently`'s walk is still
-lost; closing that window would take a lock on the source, and macOS has none that every app
+seen. A write made between the second stamp and the end of `Trasher.deleteWhole`, its check and
+then its delete, is still lost (Amended 2026-12-07, CP.1, 0150: it was `deletePermanently`'s
+walk); closing that window would take a lock on the source, and macOS has none that every app
 and every volume honors. On a slow share each stamp is a serial walk, one `lstat` per item, so moving a
 100,000-item folder adds up to 200,000 round trips to the copy's own; how many the SMB client
 answers from its cache is *(unverified)*. A folder's `.DS_Store` rewritten by Finder while the

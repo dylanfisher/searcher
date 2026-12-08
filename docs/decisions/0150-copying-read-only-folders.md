@@ -79,14 +79,18 @@ It returns `EXDEV` across volumes and `ENOTSUP` off APFS, so copies there still 
   Undo then trashed the copy, and the only `z.txt` was in the Trash. So before anything is
   deleted, `deleteWhole` walks the source with `fts`, not following links or leaving the
   volume, and checks that it can all go: no entry carries `UF_IMMUTABLE`, `SF_IMMUTABLE`,
-  `UF_APPEND` or `SF_APPEND`; every folder can be read; every folder without owner read, write
-  or search belongs to the user, so it can be opened; and the folder holding the source can be
+  `UF_APPEND` or `SF_APPEND`; every folder can be read, so a 0000 or 0300 folder is refused;
+  every folder without owner read, write or search belongs to the user, so it can be opened; no
+  other volume is mounted inside, since `FTS_XDEV` lists a mount point without entering it and
+  the delete would empty the rest and then fail there; and the folder holding the source can be
   written and isn't locked. If it can, each closed folder is opened, outermost first, with
   `fchmodat(AT_SYMLINK_NOFOLLOW)` (no flag is cleared, since the check found none), and the
   source deleted: the move is a move, and Undo moves the tree back with its modes. If it can't,
   nothing in the source changes, the copy is kept and recorded as a copy (0116), and the item
-  fails with the error on what blocked it: `EPERM` on a locked item, `EACCES` on a closed
-  folder of another user's. `deleteWhole` and `deleteMadeItem` share one walk and one
+  fails with the error on what blocked it: `EPERM` on a locked item, `EACCES` on an unreadable
+  folder or a closed folder of another user's, `EXDEV` (`crossVolume`) on a mount point, and
+  the holding folder's own error on it. The refusal of another user's closed folder isn't
+  tested: it needs a second user. `deleteWhole` and `deleteMadeItem` share one walk and one
   folder-opening helper in `Trasher`.
   Finder moves a read-only folder the user owns to another volume when the move is asked for,
   and copies a locked item rather than moving it. That comes from general knowledge of Finder,
@@ -128,9 +132,10 @@ volume writes every byte and takes longer still. A move within a volume is a ren
 reaches the check.
 
 A delete that fails despite the check can still leave part of a moved source, and fails the
-item loudly with what stopped it. The check doesn't read ACLs, so an entry whose ACL denies
-`delete` or `delete_child`, a sticky folder holding another user's item, or a change made
-between the check and the delete can do that.
+item loudly with what stopped it. The check covers flags, modes, ownership of closed folders,
+unreadable folders, mounts inside and the holding folder. It doesn't read ACLs or the sticky
+bit, so an entry whose ACL denies `delete` or `delete_child`, a sticky folder holding another
+user's item, or a change made between the check and the delete can do that.
 
 A folder whose ACL denies `add_file`, and an append-only (`UF_APPEND`) folder, still fail a copy
 of what holds them, and the copy leaves nothing. Both are as they were before this record.

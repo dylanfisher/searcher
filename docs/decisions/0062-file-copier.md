@@ -71,6 +71,6 @@ macOS 26.6 against the boot volume and an HFS+ disk image:
 A cancelled tree copy costs a recursive delete of what it wrote, which opens read-only folders
 and unlocks locked items first. (Amended 2026-12-07, CP.1: a partial tree with a locked file in
 it couldn't be removed, so that cancel threw `permissionDenied` and left the copy.) Copying into
-a name that something else creates between the check and the copy can put the item inside that
-folder. Each entry costs an `lstat` of its source and a
+a name that something else creates between the check
+and the copy can put the item inside that folder. Each entry costs an `lstat` of its source and a
 `setattrlist` on its copy.

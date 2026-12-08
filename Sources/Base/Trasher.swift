@@ -153,13 +153,13 @@ public struct Trasher: Sendable {
     /// Deletes the item at `path` with everything in it, or changes nothing: the source of a
     /// move to another volume, once its copy is complete. Before anything changes, every item
     /// is checked: none may carry a lock (`UF_IMMUTABLE`, `SF_IMMUTABLE`, or their append-only
-    /// flags), every folder must be readable, and a folder without owner read, write or search
-    /// must be the user's own, so it can be opened. The folder holding the item must take the
-    /// delete too. The first item that fails the check is the error, and nothing is touched.
-    /// Otherwise each closed folder is opened and the item deleted; a delete that fails anyway,
-    /// as on an ACL that denies it, can leave part of it. Links aren't followed and another
-    /// volume mounted inside isn't entered. Blocks the calling thread; call it off the main
-    /// thread. See docs/decisions/0150-copying-read-only-folders.md.
+    /// flags), every folder must be readable, a folder without owner read, write or search must
+    /// be the user's own, so it can be opened, and no other volume may be mounted inside
+    /// (`crossVolume`). The folder holding the item must take the delete too. The first item
+    /// that fails the check is the error, and nothing is touched. Otherwise each closed folder
+    /// is opened and the item deleted; a delete that fails anyway, as on an ACL that denies it,
+    /// can leave part of it. Links aren't followed. Blocks the calling thread; call it off the
+    /// main thread. See docs/decisions/0150-copying-read-only-folders.md.
     public static func deleteWhole(_ path: String) throws(FileOperationError) {
         preconditionOffMain("Trasher")
         let locks = UInt32(UF_IMMUTABLE | UF_APPEND | SF_IMMUTABLE | SF_APPEND)
@@ -173,6 +173,7 @@ public struct Trasher: Sendable {
         // Each closed folder's path and mode, outermost first, so opening one lets the walk
         // reach the next.
         var closed: [(path: String, stat: stat)] = []
+        var volume: dev_t?
         try walk(path) { item throws(FileOperationError) in
             let path = String(cString: item.fts_path)
             let kind = Int32(item.fts_info)
@@ -180,6 +181,11 @@ public struct Trasher: Sendable {
                 throw FileOperationError(errno: item.fts_errno, path: path)
             }
             if kind == FTS_DNR { throw FileOperationError(errno: item.fts_errno, path: path) }
+            // `FTS_XDEV` lists a volume mounted inside without entering it; the delete would
+            // empty the rest and then fail on the mount point.
+            let root = volume ?? stat.st_dev
+            volume = root
+            if stat.st_dev != root { throw FileOperationError(errno: EXDEV, path: path) }
             if stat.st_flags & locks != 0 { throw FileOperationError(errno: EPERM, path: path) }
             guard kind == FTS_D, isClosed(stat) else { return }
             guard stat.st_uid == geteuid() else {
