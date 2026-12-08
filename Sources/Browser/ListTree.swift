@@ -433,8 +433,8 @@ public final class ListTree {
             && isFolder.boolValue
     }
 
-    /// `location`, at or under `from`, at the same place under `to`.
-    private static func moved(_ location: Location, from: String, to: String) -> Location {
+    /// `location`, at or under `from`, at the same place under `to`; any other as it is.
+    nonisolated static func moved(_ location: Location, from: String, to: String) -> Location {
         guard let path = location.path, isPath(path, atOrUnder: from) else { return location }
         return Location(path: to + path.dropFirst(from.count))
     }
@@ -858,6 +858,8 @@ public final class ListTree {
 
     /// The pane whose `Selection` holds the cursor.
     public var cursorPane: Pane { cursorBranch.pane }
+    /// The pane whose `Selection` holds the anchor.
+    var anchorPane: Pane { anchorBranch.pane }
 
     /// The flat rows selected in every pane, for the list to highlight. Each pane's selected rows
     /// map a run at a time, a run ending at each expanded folder's row, so Select All costs a

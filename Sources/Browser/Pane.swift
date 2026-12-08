@@ -743,6 +743,36 @@ public final class Pane {
         /// rows, whose selection holds the cursor.
         var cursor: ExactName? = nil
         var cursorFolder: Location? = nil
+        /// The anchor's entry and its expanded folder, as for the cursor. `TabState` and Back
+        /// keep no anchor.
+        var anchor: ExactName? = nil
+        var anchorFolder: Location? = nil
+
+        /// The tree with each folder at or under `from` at the same place under `to`, as a
+        /// rename of `from` leaves it.
+        func renamed(from: String, to: String) -> KeptTree {
+            let move = { ListTree.moved($0, from: from, to: to) }
+            return KeptTree(
+                expanded: Set(expanded.map(move)),
+                selection: Dictionary(uniqueKeysWithValues: selection.map { (move($0), $1) }),
+                cursor: cursor, cursorFolder: cursorFolder.map(move), anchor: anchor,
+                anchorFolder: anchorFolder.map(move))
+        }
+    }
+
+    /// The item at `from` is about to be renamed to `to`, in the same folder, as the undo
+    /// history tells every window before a rename, its undo or its redo runs, and the other way
+    /// if it ends without renaming: the list's tree keeps a renamed expanded folder expanded
+    /// (`ListTree.willRename(_:to:)`), and in column mode the tree the list comes back with
+    /// has it at its new path.
+    public func willRename(_ from: String, to: String) {
+        listTree?.willRename(from, to: to)
+        guard let kept = columnKeptTree else { return }
+        columnKeptTree = (
+            kept.tree.renamed(from: from, to: to),
+            ListTree.moved(kept.location, from: from, to: to),
+            kept.selection
+        )
     }
 
     /// The list's tree as `restoreTree` takes it back; nil with no tree.
@@ -753,11 +783,15 @@ public final class Pane {
             selection[branch.location] = branch.selectedNames
         }
         let cursorPane = tree.cursorPane
+        let anchorPane = tree.anchorPane
         let isNested = cursorPane !== self
+        let isAnchorNested = anchorPane !== self
         return KeptTree(
             expanded: tree.expandedFolders, selection: selection,
             cursor: isNested ? cursorPane.selection.cursor : nil,
-            cursorFolder: isNested ? cursorPane.location : nil)
+            cursorFolder: isNested ? cursorPane.location : nil,
+            anchor: isAnchorNested ? anchorPane.selection.anchor : nil,
+            anchorFolder: isAnchorNested ? anchorPane.location : nil)
     }
 
     /// Expands `kept`'s folders, each as its parent's rows list it
@@ -767,8 +801,11 @@ public final class Pane {
     func restoreTree(_ kept: KeptTree) {
         guard viewMode == .list, !kept.expanded.isEmpty else { return }
         var selections = kept.selection.mapValues { Selection($0, cursor: nil) }
-        if let folder = kept.cursorFolder {
-            selections[folder] = Selection(kept.selection[folder] ?? [], cursor: kept.cursor)
+        for folder in Set([kept.cursorFolder, kept.anchorFolder].compactMap(\.self)) {
+            selections[folder] = Selection(
+                kept.selection[folder] ?? [],
+                cursor: folder == kept.cursorFolder ? kept.cursor : nil,
+                anchor: folder == kept.anchorFolder ? kept.anchor : nil)
         }
         let tree = ListTree(owner: self)
         listTree = tree

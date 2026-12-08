@@ -427,6 +427,35 @@ private func openTwoLevels(in view: TreeView) async throws {
     #expect(view.pane.listTree?.cursorPane === view.pane)
 }
 
+/// A selection across levels, made with Shift-↓ from a nested row to a row of the list's own,
+/// comes back whole from columns left as they opened: both parts, the cursor and the anchor.
+@MainActor @Test func aSelectionAcrossLevelsComesBackWholeFromColumns() async throws {
+    let view = try await TreeView()
+    defer { view.stop() }
+    view.pane.expand("docs")
+    await settle { view.rows == docsOpen }
+    selectAlone("zeta.txt", in: try view.docs)
+    view.table.run(SelectionCommands.extendDown.id)
+    await settle { view.table.selectedRowIndexes == [4, 5] }
+
+    view.pane.setViewMode(.column)
+    let column = try #require(view.pane.columnTrail?.focused.pane)
+    await settle { column.state.isLoaded }
+    view.pane.setViewMode(.list)
+
+    await settle { view.rows == docsOpen }
+    await settle { view.table.selectedRowIndexes == [4, 5] }
+    let docs = try view.docs
+    #expect(selectedNames(docs) == ["zeta.txt"])
+    #expect(selectedNames(view.pane) == ["other.txt"])
+    #expect(view.pane.listTree?.cursorPane === view.pane)
+    #expect(view.pane.selection.cursor == ExactName("other.txt"))
+    #expect(docs.selection.anchor == ExactName("zeta.txt"))
+    // Shift-↑ from there shrinks the selection back to the anchor's row.
+    view.table.run(SelectionCommands.extendUp.id)
+    await settle { view.table.selectedRowIndexes == [4] }
+}
+
 /// A split's new pane shows the folders its source shows expanded, with the nested row under
 /// the cursor selected.
 @MainActor @Test func aSplitsNewPaneShowsTheFoldersItsSourceShowsExpanded() async throws {

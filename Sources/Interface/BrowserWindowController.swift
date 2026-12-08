@@ -259,12 +259,12 @@ public final class BrowserWindowController: NSWindowController, NSWindowDelegate
         toolbar = BrowserToolbar()
         super.init(window: window)
         // Any window's rename, and its undo and redo, keeps the folder expanded in this one's
-        // lists too.
+        // lists too, and in the lists its panes in column mode come back with.
         undoHistory?.reportRenames(to: self) { [weak workspace] report in
             for tab in workspace?.tabs ?? [] {
                 for pane in tab.panes.values {
                     switch report {
-                    case .willRename(let from, let to): pane.listTree?.willRename(from, to: to)
+                    case .willRename(let from, let to): pane.willRename(from, to: to)
                     case .ended(let from, let to, let made):
                         pane.listTree?.renameEnded(from, to: to, made: made)
                     }
