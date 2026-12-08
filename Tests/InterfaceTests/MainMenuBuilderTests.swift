@@ -458,7 +458,7 @@ private struct TextFieldWindow {
     #expect(
         file.items.filter { !$0.isHidden }.map(\.title) == [
             "New Window", "New Folder", "New Tab", "Close Tab", "", "Get Info", "Rename",
-            "Duplicate",
+            "Duplicate", "Compress",
             "Copy to Other Pane", "Move to Other Pane", "", "Open With",
             "Show Package Contents", "Quick Look",
             "Reveal in Finder",
@@ -715,7 +715,11 @@ private struct TextFieldWindow {
         #expect(matching.count == 1, "\(command.id)")
         let item = try #require(matching.first)
         #expect(item.title == command.title, "\(command.id)")
-        let chord = try #require(command.chords.first)
+        // Compress has no key, as in Finder.
+        guard let chord = command.chords.first else {
+            #expect(item.keyEquivalent.isEmpty, "\(command.id)")
+            continue
+        }
         if chord.modifiers.isDisjoint(with: [.command, .control, .option]) {
             // Return, Rename's key, is a text field's key too.
             #expect(item.keyEquivalent.isEmpty, "\(command.id)")

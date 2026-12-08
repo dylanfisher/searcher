@@ -14,6 +14,7 @@ public struct FileOperationError: Error, Equatable, Sendable {
         case notTheSameItem  // another item is at the path than the one an undo would change
         case tagsChanged  // the item's Finder tags aren't the ones an undo would change
         case changedDuringMove  // a move to another volume kept a source that changed as it copied
+        case archiveFailed(String)  // the archiver failed; what it printed, or how it ended
         case other  // any other errno
     }
     public let reason: Reason

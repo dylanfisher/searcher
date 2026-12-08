@@ -109,6 +109,12 @@ has otherwise; the user's own alternate replaces it, and removing it is stored
 ([0106](0106-primary-and-alternate-shortcuts.md)). `PaneViewController.registry(for:)` makes
 the registry again only when the setting or the shortcuts change, not per key.
 
+## Amendment: Compress (2026-12-07, ZP.1)
+
+The row menu has Compress after Duplicate, with the symbol `doc.zipper`: Finder's binary names
+`zipper.page`, its name since macOS 15, which macOS 14 lacks. File has it after Duplicate too
+([0146](0146-compress.md)).
+
 ## Amendment: tag dots (2026-10-27, TG.1)
 
 The row menu has Finder's tag dots after Share…, an item with a view of its own

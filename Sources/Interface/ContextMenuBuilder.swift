@@ -47,6 +47,7 @@ enum ContextMenuBuilder {
         .separator,
         .command(SystemCommands.getInfo.id),
         .command(FileCommands.rename.id), .command(FileCommands.duplicate.id),
+        .command(FileCommands.compress.id),
         .command(FileCommands.copyToOtherPane.id), .command(FileCommands.moveToOtherPane.id),
         .separator,
         .command(ClipboardCommands.cut.id), .command(ClipboardCommands.copy.id),
@@ -83,6 +84,8 @@ enum ContextMenuBuilder {
         ViewCommands.toggleQuickLook.id: "eye",
         FileCommands.rename.id: "pencil",
         FileCommands.duplicate.id: "plus.square.on.square",
+        // Finder's binary names "zipper.page", this symbol's name since macOS 15.
+        FileCommands.compress.id: "doc.zipper",
         ClipboardCommands.cut.id: "scissors",
         ClipboardCommands.copy.id: "doc.on.doc",
         ClipboardCommands.paste.id: "doc.on.clipboard",

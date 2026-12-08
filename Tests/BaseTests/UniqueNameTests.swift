@@ -125,6 +125,45 @@ func keepBothNamesMatchFinder(_ row: NameCase) {
     #expect(both.utf8.count <= FileNameRule.maxBytes)
 }
 
+/// Finder's Compress names an archive of one item after the whole name, extension kept, and one
+/// of several "Archive.zip"; a taken name gets " 2", " 3" before ".zip", as Keep Both numbers
+/// (docs/decisions/0146-compress.md).
+@Test(arguments: [
+    ArchiveCase(["report.pdf"], [], "report.pdf.zip"),
+    ArchiveCase(["Photos"], [], "Photos.zip"),
+    ArchiveCase(["App.app"], [], "App.app.zip"),
+    ArchiveCase(["report.pdf"], ["report.pdf.zip"], "report.pdf 2.zip"),
+    ArchiveCase(["report.pdf"], ["report.pdf.zip", "report.pdf 2.zip"], "report.pdf 3.zip"),
+    ArchiveCase(["a.txt", "b.txt"], [], "Archive.zip"),
+    ArchiveCase(["a.txt", "b.txt", "c"], ["archive.zip"], "Archive 2.zip"),
+    ArchiveCase(["a.txt", "b.txt"], ["Archive.zip", "Archive 2.zip"], "Archive 3.zip"),
+])
+func archivesAreNamedAsFindersCompressNamesThem(_ row: ArchiveCase) {
+    #expect(UniqueName.archive(of: row.names, isTaken: taken(row.existing)) == row.expected)
+}
+
+/// One row: the names of the items compressed, the names already in the folder, and the name
+/// expected.
+struct ArchiveCase: Sendable, CustomTestStringConvertible {
+    let names: [String]
+    let existing: [String]
+    let expected: String
+
+    init(_ names: [String], _ existing: [String], _ expected: String) {
+        self.names = names
+        self.existing = existing
+        self.expected = expected
+    }
+
+    var testDescription: String { "\(names) with \(existing) -> \(expected)" }
+}
+
+@Test func anArchiveOfALongNameIsShortenedToFit() {
+    let long = String(repeating: "a", count: 255)
+    let name = UniqueName.archive(of: [long], isTaken: taken([]))
+    #expect(name == String(repeating: "a", count: 251) + ".zip")
+}
+
 @Test func isTakenReadsTheFolder() throws {
     let folder = try TemporaryFolder("UniqueNameTests")
     try Data().write(to: folder.url.appending(path: "report.txt"))

@@ -15,6 +15,10 @@ public enum FileOperation: Equatable, Sendable {
     case newFolder(in: String)
     /// Copies each item beside itself with Finder's duplicate name, "name copy.ext".
     case duplicate([String])
+    /// Makes a zip archive of the items, all in one folder, beside them, as Finder's Compress
+    /// does: "name.ext.zip" for one item, "Archive.zip" for several, the first free name
+    /// (`UniqueName.archive`, docs/decisions/0146-compress.md).
+    case compress([String])
     /// Deletes each item without the Trash. Issued only after the user answered a
     /// delete-immediately question.
     case deleteImmediately([String])
@@ -55,7 +59,7 @@ public enum FileOperation: Equatable, Sendable {
         // As spelled: the check names a missing item as its step does (`OperationPlan`), and
         // folding case would take a folder for an item on a volume that tells case apart.
         let items = Set(
-            steps(undoing: record).flatMap { [$0.source, $0.destination].compactMap { $0 } }
+            steps(undoing: record).flatMap { $0.sources + [$0.destination].compactMap { $0 } }
                 .map { comparable($0, foldsCase: false) })
         return !errors.isEmpty
             && errors.allSatisfy { error in
@@ -63,7 +67,7 @@ public enum FileOperation: Equatable, Sendable {
                 case .exists, .notTheSameItem, .tagsChanged, .unreachable: true
                 case .sourceGone: !items.contains(comparable(error.path, foldsCase: false))
                 case .noSpace, .permissionDenied, .crossVolume, .noTrash, .invalidName,
-                    .changedDuringMove, .other:
+                    .changedDuringMove, .archiveFailed, .other:
                     false
                 }
             }
@@ -80,24 +84,25 @@ public enum FileOperation: Equatable, Sendable {
         /// Moves the item at the path, which the origin made, to its volume's Trash.
         case unmake(String, from: OperationRecord.Origin)
         /// Makes the item at the path, which must be free, again: copies the origin's source
-        /// to it, or makes an empty folder there.
+        /// to it, compresses its sources to it, or makes an empty folder there.
         case make(String, from: OperationRecord.Origin)
         /// Gives the item at the path, whose tags must be the first list, the second.
         case retag(String, from: [String], to: [String])
 
-        /// The item the step changes or, for a copy it makes again, reads; nil for a new
-        /// folder it makes again.
-        var source: String? {
+        /// The item the step changes or, for a copy or an archive it makes again, the items it
+        /// reads; none for a new folder it makes again.
+        var sources: [String] {
             switch self {
-            case .move(let from, _): from
-            case .putBack(let url, _): url.path
-            case .trash(let path), .unmake(let path, _), .retag(let path, _, _): path
-            case .make(_, .copy(let source)): source
-            case .make(_, .newFolder), .make(_, .drop): nil
+            case .move(let from, _): [from]
+            case .putBack(let url, _): [url.path]
+            case .trash(let path), .unmake(let path, _), .retag(let path, _, _): [path]
+            case .make(_, .copy(let source)): [source]
+            case .make(_, .compress(let sources)): sources
+            case .make(_, .newFolder), .make(_, .drop): []
             }
         }
 
-        /// Whether the step only reads its source: a copy made again.
+        /// Whether the step only reads its sources: a copy or an archive made again.
         var readsSource: Bool {
             if case .make = self { true } else { false }
         }
@@ -114,7 +119,7 @@ public enum FileOperation: Equatable, Sendable {
     /// or replaced one comes back from the Trash, a tagged one gets back the tags it had, and
     /// an item a copy, a new folder or a drop made, or an undo put back, goes to the Trash. An
     /// item an undo took away is made again as it was made the first time, a copy from its
-    /// source and a new folder empty; a drop's file comes back from the Trash, since its app
+    /// source, an archive from its sources and a new folder empty; a drop's file comes back from the Trash, since its app
     /// can't be asked again. A replace is listed before the change that put the new item at its
     /// path, so the new item leaves before the original comes back.
     static func steps(undoing record: OperationRecord) -> [UndoStep] {
@@ -136,15 +141,15 @@ public enum FileOperation: Equatable, Sendable {
     /// The paths it reads without changing, as known before it runs.
     var reads: [String] {
         switch self {
-        case .copy(let sources, _), .duplicate(let sources): sources
+        case .copy(let sources, _), .duplicate(let sources), .compress(let sources): sources
         case .undo(let record, _, _):
-            Self.steps(undoing: record).compactMap { $0.readsSource ? $0.source : nil }
+            Self.steps(undoing: record).flatMap { $0.readsSource ? $0.sources : [] }
         case .move, .trash, .rename, .newFolder, .deleteImmediately, .receive, .toggleTag: []
         }
     }
 
-    /// The paths it creates, moves or removes, as known before it runs. A duplicate's and a new
-    /// folder's names are picked when they run, so they aren't here.
+    /// The paths it creates, moves or removes, as known before it runs. A duplicate's, an
+    /// archive's and a new folder's names are picked when they run, so they aren't here.
     var changes: [String] {
         switch self {
         case .copy(let sources, let folder):
@@ -155,12 +160,11 @@ public enum FileOperation: Equatable, Sendable {
             paths
         case .rename(let path, let name):
             [path, Self.renamed(path, to: name)]
-        case .newFolder, .duplicate, .receive:
+        case .newFolder, .duplicate, .compress, .receive:
             []
         case .undo(let record, _, _):
             Self.steps(undoing: record).flatMap { step in
-                let changed = step.readsSource ? nil : step.source
-                return [changed, step.destination].compactMap { $0 }
+                (step.readsSource ? [] : step.sources) + [step.destination].compactMap { $0 }
             }
         }
     }

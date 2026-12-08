@@ -27,7 +27,11 @@ that didn't happen.
 - **Lanes.** An operation that copies (copy, duplicate, a move to another volume) waits in the
   lane of the volume it copies to, keyed by `VolumeIdentity`, and a lane runs one operation at a
   time. Lanes run in parallel. A move is judged per item by the volume of the item's parent
-  folder, read once per folder: one `statfs` per folder, not per item, on a share.
+  folder, read once per folder: one `statfs` per folder, not per item, on a share. (Amended
+  2026-12-07, ZP.1: a compress waits in the lane of its items' folder's volume, where it writes
+  the archive; it reads its items and its archive's name is picked when it runs, as a
+  duplicate's is; it is settled for an undo press from the start, and the sweep covers its
+  `.searcher-compress-` folders; [0146](0146-compress.md).)
 - **Lane order.** A lane starts its waiting operations in the order queued. An operation joins
   the lane only once its plan is done, so one still planning, such as a slow pre-scan or a read
   stuck on a share, can be overtaken by one queued after it.

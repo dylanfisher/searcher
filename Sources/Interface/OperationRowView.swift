@@ -42,7 +42,7 @@ final class OperationRowView: NSView {
         phase = state.phase
         titleLabel.stringValue = Self.title(of: snapshot.operation)
         detailLabel.stringValue = detail(of: snapshot)
-        showBar(state)
+        showBar(state, of: snapshot.operation)
         guard state.phase != old else { return }
         // A copy sends a snapshot every 100 ms; the buttons change only with the phase.
         detailLabel.textColor =
@@ -87,6 +87,8 @@ final class OperationRowView: NSView {
             "Making a folder in \(quoted(folder))"
         case .duplicate(let paths):
             "Duplicating \(items(paths))"
+        case .compress(let paths):
+            "Compressing \(items(paths))"
         case .deleteImmediately(let paths):
             "Deleting \(items(paths))"
         case .toggleTag(let tag, let paths):
@@ -119,6 +121,7 @@ final class OperationRowView: NSView {
         case .queued: "Waiting for other copies to this disk"
         case .preparing: "Preparing…"
         case .waitingForAnswer: "Waiting for an answer"
+        case .running where Self.showsNoProgress(snapshot.operation): "Compressing…"
         case .running: progress(state.progress)
         case .paused: "Paused, \(progress(state.progress))"
         case .done: "Done"
@@ -171,6 +174,7 @@ final class OperationRowView: NSView {
         case .tagsChanged: "The tags of \(path) changed since, so they were left as they are."
         case .changedDuringMove:
             "\(path) changed while it was copied, so it was kept, and the copy may be older."
+        case .archiveFailed(let message): "\(path) couldn’t be compressed: \(message)"
         case .other:
             if let code = error.errno {
                 "\(path) couldn’t be changed: \(String(cString: strerror(code)))."
@@ -182,16 +186,24 @@ final class OperationRowView: NSView {
 
     // MARK: Views
 
+    /// Whether `operation` reports no progress while it runs: a compress, whose archiver says
+    /// nothing until it ends (docs/decisions/0146-compress.md).
+    static func showsNoProgress(_ operation: FileOperation) -> Bool {
+        if case .compress = operation { true } else { false }
+    }
+
     /// A bar that fills by bytes copied, or by items done when nothing is copied; one that moves
-    /// without filling while the operation prepares, in step with every other moving bar; and,
+    /// without filling while the operation prepares or while a compress runs, in step with every
+    /// other moving bar; and,
     /// while it waits for its lane or for an answer, a dimmed bar that stands still at what it
     /// has done so far.
-    private func showBar(_ state: OperationState) {
+    private func showBar(_ state: OperationState, of operation: FileOperation) {
         let phase = state.phase
         let isWaiting = Self.isWaiting(phase)
         let fraction: Double? =
             switch phase {
             case .preparing: nil
+            case .running where Self.showsNoProgress(operation): nil
             case .done: 1
             case .queued, .waitingForAnswer: Self.fraction(of: state.progress) ?? 0
             case .running, .paused, .failed, .refused, .cancelled:

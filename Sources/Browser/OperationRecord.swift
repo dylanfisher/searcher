@@ -9,6 +9,9 @@ public struct OperationRecord: Equatable, Sendable {
         /// Copied from the item at the path: by a copy, a duplicate, a replace, or a move to
         /// another volume whose source couldn't be deleted. Redo copies from the path again.
         case copy(of: String)
+        /// Made by Compress from the items at the paths, all in one folder. Redo compresses
+        /// them again to the path.
+        case compress(of: [String])
         /// Made empty by New Folder. Redo makes an empty folder at the path again.
         case newFolder
         /// A file a drop promised, moved into place from the queue's drop folder. The app it
@@ -17,7 +20,7 @@ public struct OperationRecord: Equatable, Sendable {
     }
 
     public enum Change: Hashable, Sendable {
-        /// A copy, a duplicate, a new folder or a drop made this item.
+        /// A copy, a duplicate, a compress, a new folder or a drop made this item.
         case created(String, from: Origin)
         /// A move or a rename; across volumes, the source was deleted once its copy was done.
         case moved(from: String, to: String)

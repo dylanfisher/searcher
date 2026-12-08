@@ -278,6 +278,7 @@ public enum MainMenuBuilder {
                 .command(SystemCommands.getInfo.id),
                 .command(FileCommands.rename.id),
                 .command(FileCommands.duplicate.id),
+                .command(FileCommands.compress.id),
                 .command(FileCommands.copyToOtherPane.id),
                 .command(FileCommands.moveToOtherPane.id),
                 .separator,

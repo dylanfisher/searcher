@@ -373,7 +373,8 @@ public final class UndoHistory {
             switch change {
             case .created(let path, _): self = .uncreated(comparable(path))
             case .putBack(_, let path): self = .trashed(comparable(path))
-            case .uncreated(let path, .newFolder, _), .uncreated(let path, .copy, _):
+            case .uncreated(let path, .newFolder, _), .uncreated(let path, .copy, _),
+                .uncreated(let path, .compress, _):
                 self = .created(comparable(path))
             case .uncreated(let path, .drop, let url), .trashed(let path, let url),
                 .replaced(let path, let url):

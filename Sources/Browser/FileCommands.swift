@@ -1,18 +1,18 @@
 import Base
 import Foundation
 
-/// Changing files: Move to Trash, New Folder, Duplicate, Rename, and Copy and Move to Other
-/// Pane. Each reads the focused pane's selection from `Pane` and runs through the context's
+/// Changing files: Move to Trash, New Folder, Duplicate, Compress, Rename, and Copy and Move to
+/// Other Pane. Each reads the focused pane's selection from `Pane` and runs through the context's
 /// `FileOperationQueue`; every one is off without a queue, and those that act on the selection
 /// are off with nothing selected. Copy and Move to Other Pane put the selection in the folder of
 /// the selected tab's `Layout.otherPane`, only once the user confirms, and are off with one pane.
-/// New Folder, Duplicate and a rename select what they made once the pane lists it, unless the
-/// selection changed first (docs/decisions/0066-file-commands.md). New Folder then edits the new
+/// New Folder, Duplicate, Compress and a rename select what they made once the pane lists it,
+/// unless the selection changed first (docs/decisions/0066-file-commands.md). New Folder then edits the new
 /// folder's name, as Rename does (docs/decisions/0068-inline-rename.md). Once Move to Trash
 /// lands, the cursor goes to the row after what it trashed, unless the selection changed first
 /// (docs/decisions/0077-selection-history.md). At a server, which has no folder of its own, New
 /// Folder is off unless a share's column is its target, the selected shares can't be trashed,
-/// duplicated, renamed or moved, and nothing goes into another pane at a server
+/// duplicated, compressed, renamed or moved, and nothing goes into another pane at a server
 /// (docs/decisions/0114-server-location.md).
 public enum FileCommands: CommandSet {
     public static let moveToTrash = Command(
@@ -27,6 +27,10 @@ public enum FileCommands: CommandSet {
     public static let duplicate = Command(
         id: CommandID("file.duplicate"), title: "Duplicate",
         chords: [KeyChord("d", modifiers: .command)])
+    /// Makes a zip archive of the selection beside it, as Finder's Compress does. Finder gives
+    /// it no key, so neither does this (docs/decisions/0146-compress.md).
+    public static let compress = Command(
+        id: CommandID("file.compress"), title: "Compress", chords: [])
     /// Edits the one selected entry's name in place; the view commits it with
     /// `rename(_:to:in:queue:)`.
     public static let rename = Command(
@@ -87,6 +91,15 @@ public enum FileCommands: CommandSet {
                         let paths = selectedPaths(in: pane)
                     else { return }
                     run(.duplicate(paths), selectingIn: pane, queue: queue)
+                }),
+            CommandBinding(
+                compress, isEnabled: { canChangeSelection($0) },
+                run: { context in
+                    let pane = context.pane
+                    guard canChangeSelection(context), let queue = context.fileOperations,
+                        let paths = selectedPaths(in: pane)
+                    else { return }
+                    run(.compress(paths), selectingIn: pane, queue: queue)
                 }),
             CommandBinding(
                 rename, isEnabled: { canRename($0) },
@@ -249,9 +262,9 @@ public enum FileCommands: CommandSet {
             && !context.pane.selectsUnmountedShare
     }
 
-    /// Whether a command that trashes, duplicates, renames or moves the selection can run: it
-    /// can take the selection, and the pane is at a folder. A server's shares can't be changed
-    /// so (0114-server-location.md).
+    /// Whether a command that trashes, duplicates, compresses, renames or moves the selection
+    /// can run: it can take the selection, and the pane is at a folder. A server's shares can't
+    /// be changed so (0114-server-location.md).
     @MainActor
     static func canChangeSelection(_ context: CommandContext) -> Bool {
         context.pane.location.isFolder && canTakeSelection(context)
