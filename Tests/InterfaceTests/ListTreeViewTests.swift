@@ -456,6 +456,32 @@ private func openTwoLevels(in view: TreeView) async throws {
     await settle { view.table.selectedRowIndexes == [4] }
 }
 
+/// The other way: a selection made with Shift-↓ from a folder's row onto its first nested row,
+/// the anchor in the list's own rows and the cursor nested, comes back whole from columns.
+@MainActor @Test func aSelectionIntoAFolderComesBackWholeFromColumns() async throws {
+    let view = try await TreeView()
+    defer { view.stop() }
+    view.pane.expand("docs")
+    await settle { view.rows == docsOpen }
+    selectAlone("docs", in: view.pane)
+    view.table.run(SelectionCommands.extendDown.id)
+    await settle { view.table.selectedRowIndexes == [1, 2] }
+
+    view.pane.setViewMode(.column)
+    let column = try #require(view.pane.columnTrail?.focused.pane)
+    await settle { column.state.isLoaded }
+    view.pane.setViewMode(.list)
+
+    await settle { view.rows == docsOpen }
+    await settle { view.table.selectedRowIndexes == [1, 2] }
+    let docs = try view.docs
+    #expect(view.pane.listTree?.cursorPane === docs)
+    #expect(docs.selection.cursor == ExactName("inner.txt"))
+    #expect(view.pane.selection.anchor == ExactName("docs"))
+    view.table.run(SelectionCommands.extendUp.id)
+    await settle { view.table.selectedRowIndexes == [1] }
+}
+
 /// A split's new pane shows the folders its source shows expanded, with the nested row under
 /// the cursor selected.
 @MainActor @Test func aSplitsNewPaneShowsTheFoldersItsSourceShowsExpanded() async throws {

@@ -524,6 +524,43 @@ private func selectedNames(_ pane: Pane) -> Set<String> {
         try await image.detach(force: true)
     }
 
+    /// A rename in column view onto an expanded sibling fails, and the list comes back with
+    /// both still expanded; a selected expanded folder renamed there comes back selected, with
+    /// the selection in its rows and the cursor.
+    @Test func renamesInColumnViewKeepTheSelectionAndRefuseASibling() async throws {
+        let image = try await DiskImage("ListTreeAcrossFoldersTests")
+        let disk = try await TreeDisk(
+            at: image.mountPoint, device: try #require(image.device),
+            files: ["a.txt", "docs/inner.txt", "docs/zeta.txt", "out/o.txt"],
+            expanding: ["docs", "out"])
+        let tree = try #require(disk.pane.listTree)
+        // `docs` and its first row, from `docs`, as Shift-↓ selects them.
+        tree.select(rows: [1], cursorRow: 1, keepsAnchor: false, as: .once)
+        tree.select(rows: [1, 2], cursorRow: 2, keepsAnchor: true, as: .once)
+        disk.pane.setViewMode(.column)
+        let column = try #require(disk.pane.columnTrail?.focused.pane)
+        await settle { column.state.isLoaded }
+
+        let refused = await FileCommands.rename("docs", to: "out", in: column, queue: disk.queue)
+        #expect(refused.phase != .done)
+        let renamed = await FileCommands.rename("docs", to: "box", in: column, queue: disk.queue)
+
+        #expect(renamed.phase == .done)
+        await settle { column.state.listing?.row(named: "box") != nil }
+        disk.pane.setViewMode(.list)
+        await settle {
+            disk.rows == [
+                .init(name: "a.txt", depth: 0), .init(name: "box", depth: 0),
+                .init(name: "inner.txt", depth: 1), .init(name: "zeta.txt", depth: 1),
+                .init(name: "out", depth: 0), .init(name: "o.txt", depth: 1),
+            ]
+        }
+        await settle { disk.list.tableView.selectedRowIndexes == [1, 2] }
+        #expect(disk.pane.listTree?.cursorPane.location.name == "box")
+        disk.stop()
+        try await image.detach(force: true)
+    }
+
     /// Open hands every selected file to the system in one call, each from its own folder, in
     /// the order the list shows them.
     @Test func openOpensEveryFileFromItsOwnFolder() async throws {

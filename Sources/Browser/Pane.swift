@@ -659,8 +659,9 @@ public final class Pane {
     ///
     /// The list's expanded folders come back with the list, as Finder keeps them through a
     /// switch to another view: those the list's rows list, kept below a collapsed one among
-    /// them (`restoreTree`). Back at the folder it left, with the selection the columns opened
-    /// on, the list takes back the selection in its expanded folders and the cursor too.
+    /// them (`restoreTree`). Back at the folder it left, with the names selected the columns
+    /// opened on, the list takes back its whole selection as it left it: its own rows', its
+    /// expanded folders', the cursor and the anchor.
     public func setViewMode(_ mode: ViewMode) {
         precondition(containingTrail == nil, "a column has no view mode of its own")
         guard mode != viewMode else { return }
@@ -684,13 +685,21 @@ public final class Pane {
             }
             let focused = trail.focused.pane
             let selection = focused.selectionByName
+            let kept = columnKeptTree
+            columnKeptTree = nil
+            // The columns place their own cursor and anchor, so the names alone tell whether
+            // the selection is the one they opened on.
+            let isAsLeft =
+                kept.map {
+                    $0.location == focused.location && $0.selection.members == selection.members
+                } ?? false
             trail.close()
             columnTrail = nil
             viewMode = .list
-            move(to: focused.location, selection: selection)
-            guard let kept = columnKeptTree else { return }
-            columnKeptTree = nil
-            let isAsLeft = kept.location == focused.location && kept.selection == selection
+            move(
+                to: focused.location, selection: isAsLeft ? kept?.selection ?? selection : selection
+            )
+            guard let kept else { return }
             restoreTree(isAsLeft ? kept.tree : KeptTree(expanded: kept.tree.expanded))
         }
     }
@@ -748,15 +757,35 @@ public final class Pane {
         var anchor: ExactName? = nil
         var anchorFolder: Location? = nil
 
-        /// The tree with each folder at or under `from` at the same place under `to`, as a
-        /// rename of `from` leaves it.
-        func renamed(from: String, to: String) -> KeptTree {
+        /// The tree as the rename of the expanded folder `from` to `to` leaves it, each folder
+        /// at or under `from` at the same place under `to`, and the folder's name, selected, the
+        /// cursor's or the anchor's in its parent's rows, its new one; nil when the rename moves
+        /// nothing (`ListTree.renameMoves`). Unlike the live tree, the kept one has no rows to
+        /// find an item of the new name in, so it moves the folder onto a name the rows list
+        /// unexpanded; that rename fails, and its announcement back moves it home exactly.
+        func renamed(from: String, to: String) -> KeptTree? {
+            guard ListTree.renameMoves(expanded, from: from, to: to) else { return nil }
             let move = { ListTree.moved($0, from: from, to: to) }
-            return KeptTree(
+            let parent = Location(path: from).parent
+            let rename = KeptTree.renaming(from: from, to: to)
+            var moved = KeptTree(
                 expanded: Set(expanded.map(move)),
                 selection: Dictionary(uniqueKeysWithValues: selection.map { (move($0), $1) }),
-                cursor: cursor, cursorFolder: cursorFolder.map(move), anchor: anchor,
+                cursor: cursorFolder == parent ? cursor.map(rename) : cursor,
+                cursorFolder: cursorFolder.map(move),
+                anchor: anchorFolder == parent ? anchor.map(rename) : anchor,
                 anchorFolder: anchorFolder.map(move))
+            if let parent, let names = moved.selection[parent] {
+                moved.selection[parent] = Set(names.map(rename))
+            }
+            return moved
+        }
+
+        /// A name in the folder of `from`: its own as `to`'s, any other as it is.
+        static func renaming(from: String, to: String) -> (ExactName) -> ExactName {
+            let old = ExactName(Location(path: from).name)
+            let new = ExactName(Location(path: to).name)
+            return { $0 == old ? new : $0 }
         }
     }
 
@@ -764,15 +793,26 @@ public final class Pane {
     /// history tells every window before a rename, its undo or its redo runs, and the other way
     /// if it ends without renaming: the list's tree keeps a renamed expanded folder expanded
     /// (`ListTree.willRename(_:to:)`), and in column mode the tree the list comes back with
-    /// has it at its new path.
+    /// has it at its new path (`KeptTree.renamed`), with its name in the list's own selection
+    /// the new one when the list's folder holds it.
     public func willRename(_ from: String, to: String) {
         listTree?.willRename(from, to: to)
-        guard let kept = columnKeptTree else { return }
-        columnKeptTree = (
-            kept.tree.renamed(from: from, to: to),
-            ListTree.moved(kept.location, from: from, to: to),
-            kept.selection
-        )
+        guard let kept = columnKeptTree, let tree = kept.tree.renamed(from: from, to: to) else {
+            return
+        }
+        var selection = kept.selection
+        if Location(path: from).parent == kept.location {
+            let rename = KeptTree.renaming(from: from, to: to)
+            let members: Selection.Members =
+                switch selection.members {
+                case .only(let names): .only(Set(names.map(rename)))
+                case .allExcept(let names): .allExcept(Set(names.map(rename)))
+                }
+            selection = Selection(
+                members, cursor: selection.cursor.map(rename),
+                anchor: selection.anchor.map(rename))
+        }
+        columnKeptTree = (tree, kept.location, selection)
     }
 
     /// The list's tree as `restoreTree` takes it back; nil with no tree.
