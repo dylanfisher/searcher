@@ -85,34 +85,24 @@ public final class Tab {
     }
 
     /// The panes' locations, view modes, histories, selections, sorts and column widths with the
-    /// layout, as plain values, and each list's expanded folders with the selection in each. A
-    /// settled selection of names gives them as they are, so one whose folder is still loading
-    /// keeps them; any other, such as Select All's, gives the selected rows' names.
+    /// layout, as plain values, and each list's expanded folders with the selection in each
+    /// (`Pane.selectedNames`, `Pane.keptTree`).
     public var state: TabState {
         checkOpen()
-        func names(_ pane: Pane) -> Set<ExactName> {
-            if pane.selection.isSettled, case .only(let names) = pane.selection.members {
-                return names
-            }
-            return Set(pane.selectedEntries.map { ExactName($0.name) })
-        }
         return TabState(
             layout: layout,
             panes: panes.mapValues { pane in
                 let shown = pane.columnTrail?.focused.pane ?? pane
-                let tree = pane.listTree
-                let cursorPane = tree?.cursorPane ?? shown
-                var nested: [Location: Set<ExactName>] = [:]
-                for branch in tree?.branchPanes ?? [] where !branch.selection.isEmpty {
-                    nested[branch.location] = names(branch)
-                }
+                let tree = pane.keptTree
                 return TabState.PaneState(
                     location: pane.location, viewMode: pane.viewMode, history: pane.history,
-                    selection: names(shown), cursor: cursorPane.selection.cursor,
+                    selection: shown.selectedNames,
+                    cursor: tree?.cursorFolder == nil ? shown.selection.cursor : tree?.cursor,
                     sortColumn: pane.sortColumn, sortAscending: pane.sortAscending,
-                    columnWidths: pane.columnWidths, expanded: tree?.expandedFolders ?? [],
-                    nestedSelection: nested,
-                    cursorFolder: cursorPane === shown ? nil : cursorPane.location)
+                    columnWidths: pane.columnWidths,
+                    // In column mode, the folders the list will expand when it comes back.
+                    expanded: tree?.expanded ?? pane.columnKeptTree?.tree.expanded ?? [],
+                    nestedSelection: tree?.selection ?? [:], cursorFolder: tree?.cursorFolder)
             })
     }
 

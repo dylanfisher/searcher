@@ -34,8 +34,9 @@ extension Pane {
     /// than the drag has moved it since the last spring: to another folder in list mode, or, in
     /// column mode, a column the last spring left, or one left of it, to another folder.
     ///
-    /// In list mode the pane takes back its folder, selection and filter, and the history goes
-    /// back to what it was, so the folders sprung through are no steps of it. In column mode each
+    /// In list mode the pane takes back its folder, selection, expanded folders and filter, and
+    /// the history goes back to what it was, so the folders sprung through are no steps of it.
+    /// The folders expand again as their parents' rows list them (`restoreTree`). In column mode each
     /// column the trail still has takes back its selection, left to right, and the focus goes
     /// back to its column. Going back is no visit for the palette either. Does nothing when no
     /// folder sprang open.
@@ -49,6 +50,7 @@ extension Pane {
         guard let trail = owner.columnTrail else {
             owner.history = origin.history
             owner.move(to: origin.location, selection: origin.selection)
+            if let tree = origin.tree { owner.restoreTree(tree) }
             owner.setFilter(origin.filter.text)
             return
         }
@@ -68,6 +70,8 @@ extension Pane {
         let location: Location
         let selection: Selection
         let filter: NameFilter
+        /// In list mode, the list's tree; nil with none.
+        let tree: KeptTree?
         /// In column mode, each column's folder and selection, left to right.
         let columns: [(location: Location, selection: Selection)]
         let focusedIndex: Int
@@ -80,7 +84,7 @@ extension Pane {
         let columns = columnTrail?.columns.map { ($0.pane.location, $0.pane.selection) } ?? []
         return SpringOrigin(
             history: history, location: location, selection: selection, filter: filter,
-            columns: columns,
+            tree: keptTree, columns: columns,
             focusedIndex: columnTrail?.focusedIndex ?? 0)
     }
 

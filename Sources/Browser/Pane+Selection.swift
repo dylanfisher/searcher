@@ -101,6 +101,14 @@ extension Pane {
         return Selection(members, cursor: selection.cursor, anchor: selection.anchor)
     }
 
+    /// The names selected, as `TabState` keeps them: a settled selection of names gives them as
+    /// they are, so one whose folder is still loading keeps them; any other, such as Select
+    /// All's, gives the selected rows' names.
+    var selectedNames: Set<ExactName> {
+        if selection.isSettled, case .only(let names) = selection.members { return names }
+        return Set(selectedEntries.map { ExactName($0.name) })
+    }
+
     /// Selects `names`, the cursor on the last, once the rows list them all: at once if they do,
     /// otherwise when the load or folder change that brings the last of them lands. Does nothing
     /// if the selection has changed since `selectionVersion` was read, as it does when the user

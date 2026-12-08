@@ -398,21 +398,72 @@ private func openTwoLevels(in view: TreeView) async throws {
     await settle { view.table.selectedRowIndexes == [4] }
 }
 
-/// Back in the list from column view, the rows are the folder's own, with nothing expanded.
-@MainActor @Test func switchingToColumnsAndBackShowsAFlatList() async throws {
+/// Back in the list from column view at the folder it left, the folders it had expanded show
+/// again, with the nested row under the cursor selected, as Finder keeps them through a switch
+/// of view. A list that comes back after the columns' selection changed keeps the folders and
+/// takes the columns' selection alone.
+@MainActor @Test func switchingToColumnsAndBackShowsTheFoldersAndTheSelection() async throws {
     let view = try await TreeView()
     defer { view.stop() }
-    view.pane.expand("docs")
-    await settle { view.rows.count == 6 }
+    try await openTwoLevels(in: view)
 
     view.pane.setViewMode(.column)
+    #expect(view.pane.listTree == nil)
     view.pane.setViewMode(.list)
 
+    await settle { view.rows == subOpen }
+    await settle { view.table.selectedRowIndexes == [4] }
+    #expect(try #require(try view.nameCell("sub").disclosureButton).state == .on)
+    view.pane.setViewMode(.column)
+    let column = try #require(view.pane.columnTrail?.focused.pane)
+    await settle { column.state.isLoaded }
+    selectAlone("a.txt", in: column)
+    view.pane.setViewMode(.list)
+    await settle { view.rows == subOpen }
+    await settle { view.table.selectedRowIndexes == [0] }
+    #expect(view.pane.listTree?.cursorPane === view.pane)
+}
+
+/// A split's new pane shows the folders its source shows expanded, with the nested row under
+/// the cursor selected.
+@MainActor @Test func aSplitsNewPaneShowsTheFoldersItsSourceShowsExpanded() async throws {
+    let view = try await TreeView()
+    defer { view.stop() }
+    try await openTwoLevels(in: view)
+    let tab = try #require(view.pane.tab)
+
+    let before = Set(tab.layout.panes)
+    view.table.run(TilingCommands.splitRight.id)
+
+    let id = try #require(Set(tab.layout.panes).subtracting(before).first)
+    let copy = try #require(tab.panes[id])
+    let list = try #require(view.controller.paneViewController(for: id)).listingViewController
+    let rows = {
+        (0..<list.tableView.numberOfRows).compactMap { row in
+            list.item(atRow: row).map { TreeView.Row(name: $0.entry.name, depth: $0.depth) }
+        }
+    }
+    await settle { rows() == subOpen }
+    await settle { list.tableView.selectedRowIndexes == [4] }
+    #expect(view.rows == subOpen)
+    copy.monitor?.stop()
+    for branch in copy.listTree?.branchPanes ?? [] { branch.monitor?.stop() }
+}
+
+/// A drag's spring-loaded folder that springs back shows the list as it was left: its folders
+/// expanded, with the nested row under the cursor selected.
+@MainActor @Test func aSpringBackShowsTheListsFoldersExpanded() async throws {
+    let view = try await TreeView()
+    defer { view.stop() }
+    try await openTwoLevels(in: view)
+
+    view.pane.springOpen("docs")
     await settle { view.pane.state.isLoaded && view.rows.count == 3 }
-    #expect(view.rows.map(\.name) == ["a.txt", "docs", "other.txt"])
-    #expect(view.rows.allSatisfy { $0.depth == 0 })
-    #expect(view.pane.listTree == nil)
-    #expect(try #require(try view.nameCell("docs").disclosureButton).state == .off)
+    #expect(view.pane.location.name == "docs")
+    view.pane.springBack()
+
+    await settle { view.rows == subOpen }
+    await settle { view.table.selectedRowIndexes == [4] }
 }
 
 /// Each row tells accessibility how deep it sits and whether its folder is open

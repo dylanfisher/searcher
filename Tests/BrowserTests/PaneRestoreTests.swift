@@ -615,6 +615,27 @@ private func shownRows(_ pane: Pane) -> [String] {
     pane.close()
 }
 
+/// A pane restored in column mode keeps the expanded folders it was saved with, and saves them
+/// again, so a switch to the list shows them.
+@MainActor @Test func aPaneRestoredInColumnsShowsItsFoldersInTheList() async throws {
+    let lister = GatedLister(treeFolders.merging(["/": .batches([[folder("r")]])]) { $1 })
+    lister.releaseAll()
+    let docs = Location(path: "/r/docs")
+    let state = TabState.PaneState(
+        location: Location(path: "/r"), viewMode: .column, history: History(), selection: [],
+        cursor: nil, sortColumn: .name, sortAscending: true, columnWidths: ColumnWidths(),
+        expanded: [docs])
+    let pane = restored(state, lister: lister)
+    let tab = Tab(pane: pane)
+    #expect(tab.state.panes.values.first?.expanded == [docs])
+
+    pane.setViewMode(.list)
+
+    await settle { shownRows(pane).count == 5 }
+    #expect(shownRows(pane) == ["a.txt", "docs", "  sub", "  x.txt", "other"])
+    tab.close()
+}
+
 /// A selection made before the restored folders open is the user's: the saved selection in
 /// them is dropped.
 @MainActor @Test func aSelectionMadeBeforeTheRestoredFoldersOpenIsKept() async throws {
