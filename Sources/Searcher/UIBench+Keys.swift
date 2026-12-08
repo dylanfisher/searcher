@@ -30,6 +30,10 @@ extension UIBench {
         static let right = Key(
             characters: function(NSRightArrowFunctionKey), keyCode: 124,
             flags: [.numericPad, .function])
+        /// Expand All in list view.
+        static let optionRight = Key(
+            characters: function(NSRightArrowFunctionKey), keyCode: 124,
+            flags: [.numericPad, .function, .option])
         static let left = Key(
             characters: function(NSLeftArrowFunctionKey), keyCode: 123,
             flags: [.numericPad, .function])

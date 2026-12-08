@@ -85,6 +85,16 @@ enum BenchArguments: Equatable {
                     "open the palette over \(UIBenchOptions.paletteCandidates) folders and type "
                     + "\(UIBenchOptions.paletteQueries.count) queries, each key timed to the "
                     + "frame with its results (B11)"
+            case .tree:
+                summary =
+                    "W2 with \(UIBenchOptions.treeFolders) folders of W1 shape expanded by →, each "
+                    + "to the frame with its rows (B2.W1); then ↓ into and out of each and Cmd-A "
+                    + "(B6), and \(UIBenchOptions.treeSortChanges) sort changes (B8), with them open"
+            case .treeExpandAll:
+                summary =
+                    "W3's top folder and the folders in it expanded, then Collapse All, then "
+                    + "Option-→ expanding every folder of W3; fails on a stall from the key until "
+                    + "every folder is listed (B10); prints the folder watches started"
             }
             let path = scenario.needsPath ? " --path <dir>" : ""
             return "  \(scenario.rawValue)\(path)\n      \(summary)"

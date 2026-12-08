@@ -93,6 +93,17 @@ public struct UIBenchRecord: Sendable, Codable, Equatable {
     public var paletteKey: [Double]
     /// ↓ key → frame on W2 with the workspace sidebar shown, listing saved workspaces (B6).
     public var sidebarDown: [Double]
+    /// `tree` scenario: → on a W2 folder row of W1 shape → frame with its first rows (B2.W1).
+    public var treeExpand: [Double]
+    /// `tree` scenario: ↓ key → frame on W2 with W1-shaped folders expanded, each run of
+    /// presses crossing into or out of one of them (B6).
+    public var treeDown: [Double]
+    /// `tree` scenario: Cmd-A key → frame with every row of W2 and its expanded folders
+    /// selected (B6).
+    public var treeSelectAll: [Double]
+    /// `tree` scenario: sort column change → frame with W2 and its expanded folders re-sorted
+    /// (B8).
+    public var treeSortChange: [Double]
     /// The CI run's `restored-session` launches: process start → every restored window on screen
     /// and the key window's focused pane showing rows (B1), one per launch. The scenario run on
     /// its own keeps them in `launch`.
@@ -156,6 +167,16 @@ public struct UIBenchRecord: Sendable, Codable, Equatable {
         }
     }
 
+    /// The span name of Option-→ on W3's top folder, up to the frame after the key.
+    public static let treeExpandAllSpan: StaticString = "Option-→ on W3"
+    /// The span name of the rest of that expansion, until every folder below is expanded and
+    /// listed. Nothing in it is timed.
+    public static let treeExpandAllRestSpan = "W3 expand all"
+    /// The spans of the W3 expansion, whose stalls are judged against B10.
+    public static var treeExpandAllSpans: Set<String> {
+        ["\(treeExpandAllSpan)", treeExpandAllRestSpan]
+    }
+
     /// The spans of the W8 copy, whose stalls are judged against B10.
     public static var queueCopySpans: Set<String> { ["\(queueKeySpan)", "\(queueCopySpan)"] }
 
@@ -172,7 +193,9 @@ public struct UIBenchRecord: Sendable, Codable, Equatable {
         splitDown: [Double] = [], gridDown: [Double] = [], tenPaneOpen: [Double] = [],
         coldOpen: [Double] = [], revisit: [Double] = [], restoredCachedRows: [Double] = [],
         columnWalkKey: [Double] = [], queueKeyDown: [Double] = [], paletteKey: [Double] = [],
-        sidebarDown: [Double] = [], restoredSessionLaunch: [Double] = [], stalls: [Stall] = []
+        sidebarDown: [Double] = [], treeExpand: [Double] = [], treeDown: [Double] = [],
+        treeSelectAll: [Double] = [], treeSortChange: [Double] = [],
+        restoredSessionLaunch: [Double] = [], stalls: [Stall] = []
     ) {
         self.launch = launch
         self.openW1 = openW1
@@ -208,6 +231,10 @@ public struct UIBenchRecord: Sendable, Codable, Equatable {
         self.queueKeyDown = queueKeyDown
         self.paletteKey = paletteKey
         self.sidebarDown = sidebarDown
+        self.treeExpand = treeExpand
+        self.treeDown = treeDown
+        self.treeSelectAll = treeSelectAll
+        self.treeSortChange = treeSortChange
         self.restoredSessionLaunch = restoredSessionLaunch
         self.stalls = stalls
     }
@@ -248,6 +275,10 @@ public struct UIBenchRecord: Sendable, Codable, Equatable {
         queueKeyDown += other.queueKeyDown
         paletteKey += other.paletteKey
         sidebarDown += other.sidebarDown
+        treeExpand += other.treeExpand
+        treeDown += other.treeDown
+        treeSelectAll += other.treeSelectAll
+        treeSortChange += other.treeSortChange
         restoredSessionLaunch += other.restoredSessionLaunch
         stalls += other.stalls
     }

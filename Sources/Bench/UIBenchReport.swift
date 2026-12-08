@@ -6,7 +6,8 @@ import Foundation
 /// that is slow or gone (W6), which those runs don't open, and the plan asks only for the stall
 /// count there. `column-walk` walks a share, so a stall outside the launch fails it. The CI run's
 /// W8 copy is the exception: its longest stall is a B10 case of its own, from the copy's start to
-/// its end, so it passes only with no stall at all.
+/// its end, so it passes only with no stall at all. So is `tree-expand-all`'s Option-→, from the
+/// key until every folder below is expanded and listed.
 struct UIBenchReport {
     /// Relative to the repository root, where `scripts/bench` runs the binary.
     static let path = ".build/bench-ui.json"
@@ -32,21 +33,24 @@ struct UIBenchReport {
     static func launches(for scenario: UIBenchOptions.Scenario?) -> Int {
         switch scenario {
         case nil, .restoredSession, .restoredNetworkPane: launches
-        case .columnKeys, .cold, .revisit, .columnWalk, .splits, .palette: 1
+        case .columnKeys, .cold, .revisit, .columnWalk, .splits, .palette, .tree, .treeExpandAll:
+            1
         }
     }
 
     /// The ↓ presses launch `launch` (from 0) of a run makes: the CI run's first launch and the
     /// scenarios that press keys on W2 press `keyPresses`, every other launch none.
     static func keyPresses(launch: Int, scenario: UIBenchOptions.Scenario?) -> Int {
-        let pressesKeys = scenario == nil || scenario == .columnKeys || scenario == .splits
+        let pressesKeys =
+            scenario == nil || scenario == .columnKeys || scenario == .splits || scenario == .tree
         return launch == 0 && pressesKeys ? keyPresses : 0
     }
 
     /// One case per span, in the order the app times them, then in the CI run the W8 copy's
-    /// longest stall.
+    /// longest stall, and in `tree-expand-all` the longest stall of the expansion.
     let cases: [BenchReport.Case]
     static let copyStallCase = "longest stall while a W8 copy runs"
+    static let expandAllStallCase = "longest stall while Option-→ expands W3"
     /// B1 with restored windows, in the `restored-session` scenario and in the CI run, which
     /// times that scenario's launches after its own, so the history follows one case.
     static let restoredSessionCase =
@@ -126,6 +130,15 @@ struct UIBenchReport {
                     "B11", record.paletteKey
                 )
             ]
+        case .tree:
+            spans = [
+                ("W2 tree: → on a W1 folder → its first rows frame", "B2.W1", record.treeExpand),
+                ("W2 tree: ↓ key across folders → frame", "B6", record.treeDown),
+                ("W2 tree: Cmd-A key → frame", "B6", record.treeSelectAll),
+                ("W2 tree: sort change → frame", "B8", record.treeSortChange),
+            ]
+        case .treeExpandAll:
+            spans = []
         }
         var cases = try spans.map { span in
             guard !span.samples.isEmpty else { throw NoSamples(span: span.name) }
@@ -133,15 +146,21 @@ struct UIBenchReport {
                 name: span.name, budget: try Budget.named(span.budget), unit: .milliseconds,
                 samples: Samples(span.samples))
         }
+        // Every stall is over B10's 50 ms, the watchdog's threshold, so none passes and 0
+        // stands for none.
+        func longestStall(_ name: String, in spans: Set<String>) throws -> BenchReport.Case {
+            let longest = record.stalls.filter { spans.contains($0.span) }.map(\.milliseconds)
+                .max()
+            return BenchReport.Case(
+                name: name, budget: try Budget.named("B10"), unit: .milliseconds,
+                samples: Samples([longest ?? 0]))
+        }
         if scenario == nil {
-            // Every stall is over B10's 50 ms, the watchdog's threshold, so none passes and 0
-            // stands for none.
-            let longest = record.stalls.filter { UIBenchRecord.queueCopySpans.contains($0.span) }
-                .map(\.milliseconds).max()
+            cases.append(try longestStall(Self.copyStallCase, in: UIBenchRecord.queueCopySpans))
+        }
+        if scenario == .treeExpandAll {
             cases.append(
-                BenchReport.Case(
-                    name: Self.copyStallCase, budget: try Budget.named("B10"), unit: .milliseconds,
-                    samples: Samples([longest ?? 0])))
+                try longestStall(Self.expandAllStallCase, in: UIBenchRecord.treeExpandAllSpans))
         }
         self.cases = cases
         stalls = record.stalls.sorted { $0.milliseconds > $1.milliseconds }

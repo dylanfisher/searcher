@@ -7,6 +7,7 @@ import os
 extension UIBench {
     /// Sorts by the next column through the table's sort descriptors, as a header click does, and
     /// times it to the frame with the re-sorted rows, which the pane sorts off the main thread.
+    /// With folders expanded, the frame shows every expanded folder's rows re-sorted too.
     func changeSort() async throws -> Double {
         try requireVisible()
         let pane = try requirePane()
@@ -22,6 +23,14 @@ extension UIBench {
         let shown: Result<Double, Failure> = await withCheckedContinuation { continuation in
             whenShown = { [self] pane in
                 guard let listing = pane.state.listing, listing.column != before else {
+                    return false
+                }
+                // The tree's rows follow each pane's a queue hop later (0148-list-tree.md).
+                if let tree = pane.listTree,
+                    !([pane] + tree.branchPanes).allSatisfy({
+                        tree.listing(of: $0).map { $0.column != before } ?? false
+                    })
+                {
                     return false
                 }
                 timeFrame(from: start, in: window, "sort change", interval) {
