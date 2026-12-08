@@ -715,6 +715,23 @@ private let exited = CommandRuns.Phase.failed(
     #expect(row.stopButton.accessibilityLabel() == "Clear")
 }
 
+/// A stopped run whose work may go on, as a Quick Action's, says so and keeps its row until
+/// it is cleared (docs/decisions/0147-quick-actions.md).
+@MainActor @Test func aStoppedRunWhoseWorkMayOutliveItSaysTheWorkMayStillFinish() throws {
+    let fixture = Fixture()
+
+    fixture.controller.show(commandRuns: [commandRun(1, .stopped)])
+
+    let row = try #require(fixture.controller.commandRow(for: CommandRuns.ID(value: 1)))
+    #expect(row.titleLabel.stringValue == "Stopped waiting for “Pull”")
+    #expect(row.detailLabel.stringValue == "It may still finish.")
+    #expect(row.detailLabel.stringValue == CommandRunRowView.mayStillFinish)
+    #expect(row.bar.isHidden)
+    #expect(row.stopButton.isEnabled)
+    #expect(row.stopButton.accessibilityLabel() == "Clear")
+    #expect(fixture.log.attention == 0)
+}
+
 /// A run that brought the panel up by running long asks again when it fails, so the failure
 /// shows even if the user closed the panel meanwhile.
 @MainActor @Test func aCommandRunThatAskedWhileRunningAsksAgainWhenItFails() async throws {

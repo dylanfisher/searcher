@@ -5,9 +5,10 @@ import UniformTypeIdentifiers
 /// The Automator Quick Actions a selection can run, as Finder's Quick Actions menu lists the
 /// workflows among them: each `.workflow` in the Services folders, read again at each ask so a
 /// workflow saved a moment ago is listed, off the main thread. A run is a command run of
-/// `/usr/bin/automator` with the files, so the operations panel shows it, Stop ends it and a
-/// workflow's error stays there. Nothing is undone: a workflow is the user's program
-/// (docs/decisions/0147-quick-actions.md).
+/// `/usr/bin/automator` with the files, so the operations panel shows it and a workflow's
+/// error stays there. `automator` hands the workflow to Automator's runner, a process launchd
+/// owns, so Stop ends the wait for it and the run says the action may still finish. Nothing
+/// is undone: a workflow is the user's program (docs/decisions/0147-quick-actions.md).
 public struct QuickActions: Sendable {
     /// The title of the submenu that lists them, Finder's.
     public static let menuTitle = "Quick Actions"
@@ -47,11 +48,13 @@ public struct QuickActions: Sendable {
         }
     }
 
-    /// Every action in the folders, by title, then path. A folder that isn't there has none.
+    /// Every action in the folders, by title, then path, a workflow's name listed from the
+    /// first folder that has it. A folder that isn't there has none.
     private func read() -> [QuickAction] {
         BlockingCallThread.requireCurrent()
         let files = FileManager.default
         var actions: [QuickAction] = []
+        var listed: Set<String> = []
         for folder in folders {
             let names: [String]
             do {
@@ -62,7 +65,9 @@ public struct QuickActions: Sendable {
                 log("Quick Actions in \(folder) couldn't be listed: \(error.localizedDescription)")
                 continue
             }
-            for name in names where name.hasSuffix(".workflow") {
+            // A name in an earlier folder hides it in the later ones: the user's over the
+            // Mac's over the system's, the order every domain search goes in.
+            for name in names where name.hasSuffix(".workflow") && listed.insert(name).inserted {
                 let path = URL(fileURLWithPath: folder, isDirectory: true).appending(path: name)
                     .path
                 do {
@@ -108,6 +113,8 @@ public struct QuickActions: Sendable {
         guard let runs = context.commandRuns, let files = Self.files(in: context) else { return }
         runs.start(
             title: action.title, arguments: arguments(running: action, on: files),
-            in: context.pane.location.folderPath, workspace: context.windowWorkspace?.id)
+            in: context.pane.location.folderPath, workspace: context.windowWorkspace?.id,
+            // `automator` hands the workflow to Automator's runner, which a stop doesn't end.
+            outlivesStop: true)
     }
 }

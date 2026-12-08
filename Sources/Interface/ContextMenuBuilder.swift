@@ -6,9 +6,9 @@ import Browser
 /// title and first chord from the registry, and the symbol Finder shows on its item of the same
 /// name, except Open With, whose apps `OpenWithMenu` lists, Quick Actions, which
 /// `QuickActionsMenu` lists, and Share…, which AppKit's sharing picker fills. As in the main
-/// menu, a chord without Command, Control or Option shows no key equivalent. AppKit adds the services that take the selection when it shows the menu, through
-/// `ListingViewController`'s `NSServicesMenuRequestor`
-/// (docs/decisions/0070-context-menus-and-services.md).
+/// menu, a chord without Command, Control or Option shows no key equivalent. AppKit adds the
+/// services that take the selection when it shows the menu, through `ListingViewController`'s
+/// `NSServicesMenuRequestor` (docs/decisions/0070-context-menus-and-services.md).
 @MainActor
 enum ContextMenuBuilder {
     enum Item {

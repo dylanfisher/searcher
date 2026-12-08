@@ -89,6 +89,71 @@ private func quickActions(_ folders: [URL], log: LogLines = LogLines()) -> Quick
     #expect(actions.map(\.title) == ["A first", "b second", "C third"])
 }
 
+/// Gives the one service of `workflow` the `NSRequiredContext` `context`, or none for nil.
+private func setContext(_ context: Any?, of workflow: URL) throws {
+    var service: [String: Any] = [
+        "NSMenuItem": ["default": workflow.deletingPathExtension().lastPathComponent],
+        "NSMessage": "runWorkflowAsService", "NSSendFileTypes": ["public.item"],
+    ]
+    service["NSRequiredContext"] = context
+    try writePlist(["NSServices": [service]], to: workflow.appending(path: "Contents/Info.plist"))
+}
+
+/// Finder lists only the Quick Actions AppKit would offer it: a service with no required
+/// context, an empty one, or one naming Finder's bundle ID, alone or as one of an array's
+/// alternatives. A service limited to another app, or to text, isn't Finder's.
+@Test func onlyServicesWhoseRequiredContextFinderMeetsAreActions() async throws {
+    let folder = try TemporaryFolder("QuickActionsTests")
+    let contexts: [(String, Any?)] = [
+        ("Any App", nil),
+        ("Empty", [String: Any]()),
+        ("Finder", ["NSApplicationIdentifier": "com.apple.finder"]),
+        ("Finder Cased", ["NSApplicationIdentifier": "com.apple.Finder"]),
+        (
+            "Finder Among Apps",
+            ["NSApplicationIdentifier": ["com.apple.Preview", "com.apple.finder"]]
+        ),
+        (
+            "Finder In Array",
+            [["NSTextContent": "URL"], ["NSApplicationIdentifier": "com.apple.finder"]]
+        ),
+        ("Preview", ["NSApplicationIdentifier": "com.apple.Preview"]),
+        ("Text", ["NSTextContent": "Address"]),
+        (
+            "Finder And Text",
+            ["NSApplicationIdentifier": "com.apple.finder", "NSTextContent": "URL"]
+        ),
+        ("Text In Array", [["NSTextContent": "URL"]]),
+        ("Not A Context", "com.apple.finder"),
+    ]
+    for (title, context) in contexts {
+        try setContext(
+            context, of: try makeWorkflow(titled: title, types: ["public.item"], in: folder.url))
+    }
+
+    #expect(
+        await quickActions([folder.url]).actions(taking: [.mp3]).map(\.title)
+            == [
+                "Any App", "Empty", "Finder", "Finder Among Apps", "Finder Cased",
+                "Finder In Array",
+            ])
+}
+
+/// A workflow of one name in two Services folders is listed once, from the first folder: the
+/// user's over the Mac's over the system's.
+@Test func aWorkflowInTwoFoldersIsListedFromTheFirst() async throws {
+    let user = try TemporaryFolder("QuickActionsTests")
+    let system = try TemporaryFolder("QuickActionsTests")
+    let mine = try makeWorkflow(titled: "Encode", types: ["public.audio"], in: user.url)
+    try makeWorkflow(titled: "Encode", types: ["public.audio"], in: system.url)
+    try makeWorkflow(titled: "Encode Again", types: ["public.audio"], in: system.url, name: "Other")
+
+    let actions = await quickActions([user.url, system.url]).actions(taking: [.mp3])
+
+    #expect(
+        actions.map(\.workflow) == [mine.path, system.url.appending(path: "Other.workflow").path])
+}
+
 @Test func theTitleIsLocalizedFromTheWorkflowsServicesMenuStrings() async throws {
     let folder = try TemporaryFolder("QuickActionsTests")
     let workflow = try makeWorkflow(titled: "Encode", types: ["public.audio"], in: folder.url)
@@ -211,6 +276,8 @@ private func endOfRuns(_ runs: CommandRuns) async {
 
     actions.run(action, in: CommandContext(pane: fixture.pane, commandRuns: runs))
     #expect(runs.runs.map(\.title) == ["Mark"])
+    // Automator's runner does the work, so a stop may not end it.
+    #expect(runs.runs.map(\.outlivesStop) == [true])
     await endOfRuns(runs)
 
     #expect(runs.runs.isEmpty)

@@ -33,8 +33,9 @@ public struct QuickAction: Hashable, Sendable {
     }
 
     /// The actions in the Info.plist of the workflow at `path`, in its order. A service that
-    /// takes text rather than files, or that isn't a workflow's, isn't an action. Reads the
-    /// disk, so it runs on a `BlockingCallThread`.
+    /// takes text rather than files, that isn't a workflow's, or whose `NSRequiredContext`
+    /// Finder doesn't meet, isn't an action. Reads the disk, so it runs on a
+    /// `BlockingCallThread`.
     static func actions(inWorkflowAt path: String) throws(ReadError) -> [QuickAction] {
         let plist = URL(fileURLWithPath: path, isDirectory: true).appending(
             path: "Contents/Info.plist")
@@ -54,7 +55,8 @@ public struct QuickAction: Hashable, Sendable {
         return services.compactMap { service in
             guard service["NSMessage"] as? String == "runWorkflowAsService",
                 let types = service["NSSendFileTypes"] as? [String], !types.isEmpty,
-                let title = (service["NSMenuItem"] as? [String: Any])?["default"] as? String
+                let title = (service["NSMenuItem"] as? [String: Any])?["default"] as? String,
+                takesFinder(service["NSRequiredContext"])
             else { return nil }
             bundle = bundle ?? Bundle(path: path)
             let localized =
@@ -62,5 +64,27 @@ public struct QuickAction: Hashable, Sendable {
                 ?? title
             return QuickAction(title: localized, workflow: path, types: types)
         }
+    }
+
+    /// Finder's bundle ID, which Automator writes as the required context of a Quick Action
+    /// that receives files in Finder.
+    static let finderID = "com.apple.finder"
+
+    /// Whether AppKit would offer a service with the required context `context` to Finder's
+    /// file selection, so Finder lists it: there is none, or it is an empty dictionary, or a
+    /// dictionary whose only key, `NSApplicationIdentifier`, names Finder, alone or among other
+    /// apps, or an array holding such a dictionary, since an array's dictionaries are
+    /// alternatives. Any other key, such as `NSTextContent`, is about text and isn't met by
+    /// files.
+    static func takesFinder(_ context: Any?) -> Bool {
+        guard let context else { return true }
+        if let alternatives = context as? [Any] {
+            return alternatives.contains { $0 is [String: Any] && takesFinder($0) }
+        }
+        guard let context = context as? [String: Any] else { return false }
+        guard let apps = context["NSApplicationIdentifier"] else { return context.isEmpty }
+        guard context.count == 1 else { return false }
+        let ids = apps as? [String] ?? (apps as? String).map { [$0] } ?? []
+        return ids.contains { $0.caseInsensitiveCompare(finderID) == .orderedSame }
     }
 }

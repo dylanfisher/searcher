@@ -51,6 +51,9 @@ public final class CommandRuns {
         case running
         /// The user stopped it; its process hasn't ended yet.
         case stopping
+        /// The user stopped a run whose work may outlive it (`Run.outlivesStop`) and its
+        /// process ended; the work may still be going. It stays until it is cleared.
+        case stopped
         case failed(Failure)
     }
 
@@ -62,9 +65,14 @@ public final class CommandRuns {
         /// active window lists it.
         public internal(set) var workspace: UUID?
         public internal(set) var phase: Phase
+        /// Whether its program hands the work to a process outside the run, which a stop
+        /// doesn't end, as `automator` hands a workflow to Automator's runner
+        /// (docs/decisions/0147-quick-actions.md).
+        public internal(set) var outlivesStop = false
     }
 
-    /// The runs not yet ended, and those that failed and aren't cleared, in the order started.
+    /// The runs not yet ended, and those that failed or are `stopped` and aren't cleared, in
+    /// the order started.
     public private(set) var runs: [Run] = []
 
     private let searchPath: SearchPath
@@ -102,15 +110,21 @@ public final class CommandRuns {
 
     /// Starts `arguments`, the program first, in `folder`, for the command titled `title`,
     /// listed by the window of `workspace`. A program named without a `/` is looked for in
-    /// the search path, and one with a `/` that doesn't start with one is in `folder`.
+    /// the search path, and one with a `/` that doesn't start with one is in `folder`. With
+    /// `outlivesStop`, the program's work may go on after a stop ends it, and the stopped run
+    /// stays, `stopped`, until it is cleared.
     @discardableResult
-    public func start(title: String, arguments: [String], in folder: String, workspace: UUID?)
-        -> ID
-    {
+    public func start(
+        title: String, arguments: [String], in folder: String, workspace: UUID?,
+        outlivesStop: Bool = false
+    ) -> ID {
         precondition(!arguments.isEmpty, "a command run with no program")
         nextID += 1
         let id = ID(value: nextID)
-        runs.append(Run(id: id, title: title, workspace: workspace, phase: .running))
+        runs.append(
+            Run(
+                id: id, title: title, workspace: workspace, phase: .running,
+                outlivesStop: outlivesStop))
         notify()
         tasks[id] = Task { await perform(id, arguments: arguments, in: folder) }
         return id
@@ -132,11 +146,13 @@ public final class CommandRuns {
         notify()
     }
 
-    /// Takes failed run `id` out of the list.
+    /// Takes failed or stopped run `id` out of the list.
     public func clear(_ id: ID) {
-        guard let index = runs.firstIndex(where: { $0.id == id }),
-            case .failed = runs[index].phase
-        else { return }
+        guard let index = runs.firstIndex(where: { $0.id == id }) else { return }
+        switch runs[index].phase {
+        case .failed, .stopped: break
+        case .running, .stopping: return
+        }
         runs.remove(at: index)
         notify()
     }
@@ -204,10 +220,13 @@ public final class CommandRuns {
         end(id, failing: stopped ? nil : Self.failure(of: ended))
     }
 
-    /// Ends run `id`: it leaves the list, or with `failure` stays failed.
+    /// Ends run `id`: it leaves the list, or with `failure` stays failed, or stopped when its
+    /// work may outlive the stop.
     private func end(_ id: ID, failing failure: Failure?) {
         guard let index = runs.firstIndex(where: { $0.id == id }) else { return }
-        if let failure, runs[index].phase != .stopping {
+        if runs[index].phase == .stopping, runs[index].outlivesStop {
+            runs[index].phase = .stopped
+        } else if let failure, runs[index].phase != .stopping {
             runs[index].phase = .failed(failure)
         } else {
             runs.remove(at: index)
