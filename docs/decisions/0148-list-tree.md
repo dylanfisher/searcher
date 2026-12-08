@@ -385,7 +385,8 @@ folder renamed by another app shows collapsed.
   folders expand from them before the listing lands. Each folder's saved selection waits for
   its branch and is that pane's selection from the start, so its rows resolve it as they
   resolve any restored selection, dropping names a whole listing lacks; the part with the
-  cursor gives the tree its cursor. A selection made in the tree before a folder opens drops what is still waiting.
+  cursor gives the tree its cursor. A selection made in the tree before a folder opens drops
+  what is still waiting.
 - **A server's own shares** expanded in the server's rows aren't kept: a share's row is named
   for the share, and the path of its mount point doesn't give that name back. The folders kept
   below such a share come back as kept below a collapsed folder.
@@ -445,9 +446,11 @@ path. `TabState` reads the same values (`Pane.keptTree`).
   it, and nothing else outlives the switch. The switch back gives the folders to the restore,
   which keeps those under the list's folder as its rows list them, so a list that comes back at
   another folder keeps only those below it, kept below a collapsed folder when its parent
-  isn't expanded. The selection in the expanded folders and the cursor come back only when the
-  list comes back at the folder it left with the selection the columns opened on; otherwise the
-  columns' selection is the list's alone, so no stale part joins it.
+  isn't expanded. The list takes back its whole selection as it left it, its own rows', its
+  expanded folders', the cursor and the anchor, only when it comes back at the folder it left
+  with the names selected the columns opened on; the names alone are compared, since the
+  columns place their own cursor and anchor. Otherwise the columns' selection is the list's
+  alone, so no stale part joins it.
 - **Quitting in column mode** saves the kept folders as the pane's expanded folders, without
   the selection in them, and a pane restored in column mode keeps them for the switch to the
   list. Before, they were lost.
@@ -455,7 +458,6 @@ path. `TabState` reads the same values (`Pane.keptTree`).
   expand at once from those rows as their branches list.
 - **A spring back** keeps the tree with where the pane was at the first spring
   (`SpringOrigin.tree`) and restores it after the move back, before the filter.
-
 - **The anchor comes back too.** `KeptTree` keeps the anchor and its folder as it keeps the
   cursor, so a selection made with Shift-↓ across levels extends from where it did after a
   switch to columns and back, a split or a spring back. `TabState` and Back keep no anchor, as
@@ -463,11 +465,20 @@ path. `TabState` reads the same values (`Pane.keptTree`).
 - **A rename in column mode** reaches the kept tree through the announcement every rename,
   undo and redo makes before it runs (`Pane.willRename(_:to:)`, the path TV.5's
   `ListTree.willRename` takes), so the folder shows expanded under its new name when the list
-  comes back. A trashed folder needs nothing: the restore forgets a folder its parent's rows
-  don't list.
+  comes back, still selected if it was, with the selection in its rows and the cursor. A
+  trashed folder needs nothing: the restore forgets a folder its parent's rows don't list.
+- **A rename onto a taken name** must leave the kept tree as it was, since it fails and is
+  announced back. The live tree and the kept one share the rule for whether a rename moves the
+  expanded folders (`ListTree.renameMoves`): the renamed folder is one of them and none is at
+  or under the new name. A rename onto an expanded sibling is refused, and so is its
+  announcement back, which finds the old folder still there. The kept tree has no rows, so a
+  rename onto a name the rows list unexpanded moves it; that rename fails, and the
+  announcement back moves it home exactly, since nothing it had was under the new name. The
+  live tree also refuses that one by its rows, so its announcement back finds nothing to move.
 
 Known limits: a split of a pane in column mode doesn't copy the kept folders, so the copy
-switched to the list shows nothing expanded. A navigation in column mode keeps them, so a list
+switched to the list shows nothing expanded. The list's own folder renamed while in column
+mode leaves the kept tree at the old paths, so the list comes back with nothing expanded. A navigation in column mode keeps them, so a list
 that comes back at a folder above the one it left shows them kept below its collapsed folder.
 
 For Dylan to check by hand against Finder: switch a list with folders expanded two deep to
