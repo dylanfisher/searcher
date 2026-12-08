@@ -32,6 +32,9 @@ public final class ListingViewController: NSViewController, NSTableViewDataSourc
     static let connectingSpinnerIdentifier = NSUserInterfaceItemIdentifier("connectingSpinner")
     /// What VoiceOver calls the spinner of a share being mounted.
     static let connectingLabel = "Connecting"
+    /// What VoiceOver calls a list row's disclosure triangle, which it reads with whether the
+    /// triangle is open (0040-list-accessibility.md).
+    static let disclosureLabel = "Show contents"
     /// The name cell's chevron view in column view, shown only for a folder.
     static let folderChevronIdentifier = NSUserInterfaceItemIdentifier("folderChevron")
     /// Reads the color labels' names, by label, as a row's label reads them. Tests replace it.
@@ -1195,10 +1198,18 @@ public final class ListingViewController: NSViewController, NSTableViewDataSourc
             parts.append(Self.notDownloadedLabel)
         }
         rowView.setAccessibilityLabel(parts.joined(separator: ", "))
-        // How deep the row sits and whether its folder is open, as an outline's rows say.
+        // How deep the row sits and whether its folder is open, as an outline's rows say: the
+        // name cell's triangle, set as the cell was shown, says which.
         if !showsNamesOnly {
+            let index = tableView.column(withIdentifier: SortColumn.name.identifier)
+            guard
+                let triangle = (rowView.view(atColumn: index) as? ListingNameCellView)?
+                    .disclosureButton
+            else {
+                preconditionFailure("row \(item.row) has no disclosure triangle to label it from")
+            }
             rowView.setAccessibilityDisclosureLevel(item.depth)
-            rowView.setAccessibilityDisclosed(Self.showsDisclosure(item) && isExpanded(item))
+            rowView.setAccessibilityDisclosed(!triangle.isHidden && triangle.state == .on)
         }
     }
 

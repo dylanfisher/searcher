@@ -449,6 +449,78 @@ private func selectAlone(_ name: String, in pane: Pane) {
     #expect(tree(pane).selectedRows == IndexSet(2...5))
 }
 
+/// A folder change the tree hasn't mapped yet, a click on a row the list shows while the tree
+/// is that queue hop behind, and the row's name the click must select.
+struct StaleClick: CustomTestStringConvertible, Sendable {
+    let label: String
+    let folder: String
+    let patches: [FolderChange.Patch]
+    let row: Int
+    let name: String
+    let folderClicked: String
+
+    var testDescription: String { label }
+}
+
+/// With `docs` and `sub` expanded the list shows a.txt, docs, inner.txt, sub, deep.txt,
+/// x.txt, other, z.txt; each change lands in a pane whose branch remaps across the queue.
+private let staleClicks = [
+    StaleClick(
+        label: "a row added above, in the root", folder: "/t",
+        patches: [.update(file("0.txt"))], row: 6, name: "other", folderClicked: "/t"),
+    StaleClick(
+        label: "rows removed above, in the root", folder: "/t",
+        patches: [.remove(name: "a.txt"), .remove(name: "other")], row: 7, name: "z.txt",
+        folderClicked: "/t"),
+    StaleClick(
+        label: "a row added above, in the same branch", folder: "/t/docs",
+        patches: [.update(file("b.txt"))], row: 5, name: "x.txt", folderClicked: "/t/docs"),
+    StaleClick(
+        label: "a row added in a branch above, a click in a deeper one", folder: "/t/docs",
+        patches: [.update(file("b.txt"))], row: 4, name: "deep.txt",
+        folderClicked: "/t/docs/sub"),
+    StaleClick(
+        label: "the expanded folder shrinking, a click on a later root row",
+        folder: "/t/docs", patches: [.remove(name: "inner.txt"), .remove(name: "x.txt")],
+        row: 6, name: "other", folderClicked: "/t"),
+]
+
+/// The list's rows are the tree's, which map each pane's rows a queue hop after the pane has
+/// them: a click in that gap selects the row clicked, and the list highlights it, not the row
+/// now at its index in the pane.
+@MainActor @Test(arguments: staleClicks)
+func aClickWhileTheTreeIsAHopBehindSelectsTheRowClicked(_ click: StaleClick) async throws {
+    let fixture = await expandedPane()
+    let pane = fixture.pane
+    let docs = branchPane("docs", in: pane, of: pane)
+    docs.expand("sub")
+    await settle { tree(pane).count == 8 }
+    let sub = branchPane("sub", in: docs, of: pane)
+    let gate = DispatchQueue(label: "tv4.remap")
+    gate.suspend()
+    tree(pane).remapQueue = gate
+    let changed = try #require([pane, docs].first { $0.location.path == click.folder })
+    let before = changed.stateVersion
+
+    changed.apply(.patches(click.patches), at: changed.location)
+    await settle { changed.stateVersion != before }
+    #expect(tree(pane).count == 8)
+    tree(pane).select(
+        rows: [click.row], cursorRow: click.row, keepsAnchor: false, as: .once)
+
+    let clicked = try #require(
+        [pane, docs, sub].first { $0.location.path == click.folderClicked })
+    #expect(selected(clicked) == [click.name])
+    for other in [pane, docs, sub] where other !== clicked {
+        #expect(other.selection.isEmpty)
+    }
+    #expect(tree(pane).selectedRows == [click.row])
+    #expect(tree(pane).cursorRow == click.row)
+    gate.resume()
+    await settle { tree(pane).count != 8 }
+    #expect(selected(clicked) == [click.name])
+}
+
 // MARK: - Selections made outside the tree
 
 /// A click giving a pane the rows, cursor and anchor it already has is still a choice of that

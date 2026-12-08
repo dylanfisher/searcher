@@ -236,11 +236,9 @@ public final class PaneViewController: NSViewController {
     /// Counts monitor starts, so a monitor that finishes starting after a newer one was asked for
     /// is stopped instead of kept.
     private var monitorRequest = 0
-    /// The expanded folders' panes a monitor was started for, held weakly, and the tree and
-    /// its `version` when they were last looked over; the tree only weakly, as the pane owns it.
-    private let monitoredBranches = NSHashTable<Pane>.weakObjects()
-    private weak var monitoredTree: ListTree?
-    private var monitoredTreeVersion: Int?
+    /// The expanded folders' panes a monitor was started for, held weakly, each with the
+    /// `monitorGeneration` it was started at.
+    private let monitoredBranches = NSMapTable<Pane, NSNumber>.weakToStrongObjects()
     private let logger = Logger(category: .pane)
     /// The Go to folder sheet while it is up.
     private var goToFolderSheet: GoToFolderSheet?
@@ -835,18 +833,20 @@ public final class PaneViewController: NSViewController {
         }
     }
 
-    /// Starts a monitor for each expanded folder's pane once, when the tree's rows change, so a
-    /// file made in an expanded folder shows in its rows. A branch's folder never changes, and
-    /// a branch that closes stops the monitor handed to it, as a column does (0148-list-tree.md).
+    /// Starts a monitor for each expanded folder's pane when it opens and again when its volume
+    /// mounts again, as the list's own, so a file made in an expanded folder shows in its rows.
+    /// A branch's folder never changes, and a branch that closes stops the monitor handed to
+    /// it, as a column does (0148-list-tree.md). It looks over each expanded folder at each
+    /// change, a step per folder.
     private func startBranchMonitorsIfNeeded() {
-        guard let tree = pane.listTree,
-            tree !== monitoredTree || tree.version != monitoredTreeVersion
-        else { return }
-        monitoredTree = tree
-        monitoredTreeVersion = tree.version
-        for branch in tree.branchPanes where !monitoredBranches.contains(branch) {
-            monitoredBranches.add(branch)
-            startMonitor(for: branch) { true }
+        guard let tree = pane.listTree else { return }
+        for branch in tree.branchPanes
+        where monitoredBranches.object(forKey: branch)?.intValue != branch.monitorGeneration {
+            monitoredBranches.setObject(NSNumber(value: branch.monitorGeneration), forKey: branch)
+            let generation = branch.monitorGeneration
+            startMonitor(for: branch) { [weak branch] in
+                branch?.monitorGeneration == generation
+            }
         }
     }
 

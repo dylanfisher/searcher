@@ -119,8 +119,8 @@ private func alpha(of row: NSView, at point: NSPoint) throws -> Double {
         iconInside
             == appKitCellX + ListingTableView.cellInset + icon.frame.minX
             - ListingRowView.selectionInset)
-    // Finder's icon sits 7 points inside its selection (chevron-finder.jpg), after the room a
-    // list row leaves for its disclosure triangle (0135-list-rows-as-finder.md, amended).
+    // Finder's column view sits its icon 7 points inside its selection (chevron-finder.jpg); a
+    // list row adds its unmeasured triangle room (0135-list-rows-as-finder.md, amended).
     #expect(abs(iconInside - 7 - ListingCellLayout.disclosureWidth) < 0.01)
     #expect(row.convert(last.bounds, from: last).maxX <= band.maxX - 5)
 }

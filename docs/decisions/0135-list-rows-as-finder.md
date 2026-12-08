@@ -94,6 +94,12 @@ in both apps.
 Amendment (TV.4, 2026-12-07): every list row leaves 16 points before its icon for a disclosure
 triangle, a file's row too, as Finder's list view leaves it, so the icon starts 18 points into
 the cell and the name 37; each level of an expanded folder's rows moves them 16 points further
-in (`ListingCellLayout.disclosureWidth`, `indentPerLevel`). Both are read from memory of Finder,
-not measured from a screenshot; Dylan checks them by hand ([0148](0148-list-tree.md)). Column
-view is unchanged.
+in (`ListingCellLayout.disclosureWidth`, `indentPerLevel`). Neither 16 is measured: both are
+from memory of Finder, and Dylan checks them by hand ([0148](0148-list-tree.md)). The 7 points
+from the selection's edge to the icon that the row tests keep came from a shot of Finder's
+column view (`tmp/shots/chevron-finder.jpg`), not its list view; a list row now sits its icon
+7 + 16 points in, and the 16 is the unmeasured part. The Name header title doesn't move, so it
+now starts over the triangle's room, left of both the icons and the names, where Finder's
+starts where the names start. Moving it would take a name-column inset in the header cell that
+follows `leading(depth: 0)`; that is left to Dylan's hand check, with the 16s. Column view is
+unchanged.

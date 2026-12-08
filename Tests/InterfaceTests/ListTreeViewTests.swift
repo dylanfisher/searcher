@@ -173,6 +173,28 @@ private let docsOpen: [TreeView.Row] = [
     #expect(try view.row("new.txt") == view.row("inner.txt") + 1)
 }
 
+/// An expanded folder whose volume mounts again is watched again, as the list's own folder is.
+/// The folder stands for the volume's mount point: volume events place panes by path.
+@MainActor @Test func aRemountedVolumeIsWatchedAgainInAnExpandedFolder() async throws {
+    let view = try await TreeView()
+    defer { view.stop() }
+    view.pane.expand("docs")
+    let docs = try view.docs
+    await settle { view.rows.count == 6 && docs.monitor != nil }
+    let mountPoint = view.url("docs").path
+
+    VolumeEvents.willEject(at: mountPoint)
+    #expect(docs.monitor == nil)
+    #expect(view.pane.monitor != nil)
+    VolumeEvents.didMount(at: mountPoint)
+    await settle { docs.state.isLoaded && docs.monitor != nil }
+    let url = view.url("docs/new.txt")
+    try await Task.detached { try Data().write(to: url) }.value
+
+    await settle { view.rows.contains(.init(name: "new.txt", depth: 1)) }
+    #expect(try view.row("new.txt") == view.row("inner.txt") + 1)
+}
+
 /// ← on an expanded folder takes its rows away; on a row inside it, nothing collapses, as in
 /// Finder.
 @MainActor @Test func leftArrowCollapsesTheSelectedFolder() async throws {
@@ -364,6 +386,20 @@ private let docsOpen: [TreeView.Row] = [
     #expect(try rowView("docs").accessibilityDisclosureLevel() == 0)
     #expect(try rowView("docs").isAccessibilityDisclosed())
     #expect(try !rowView("sub").isAccessibilityDisclosed())
+}
+
+/// A click on a triangle leaves the keys with the list, and accessibility reads it as a
+/// disclosure triangle with a name (0040-list-accessibility.md).
+@MainActor @Test func theTriangleTakesNoKeysAndHasAnAccessibilityName() async throws {
+    let view = try await TreeView()
+    defer { view.stop() }
+
+    let triangle = try #require(try view.nameCell("docs").disclosureButton)
+
+    #expect(triangle.refusesFirstResponder)
+    #expect(!triangle.acceptsFirstResponder)
+    #expect(triangle.accessibilityRole() == .disclosureTriangle)
+    #expect(triangle.accessibilityLabel() == ListingViewController.disclosureLabel)
 }
 
 /// Typing "ac" where "a" lands in an expanded folder's rows keeps the "a": the query goes on in

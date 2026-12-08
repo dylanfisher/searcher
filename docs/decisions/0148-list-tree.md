@@ -205,19 +205,23 @@ path and Quick Look read `commandPane` or the list pane as before; TV.4 shows th
   16 points before its icon, as Finder leaves them on a file's row too, and each level moves the
   triangle, icon and name 16 points in ([0135](0135-list-rows-as-finder.md), amended). A click
   on the triangle expands or collapses its folder and leaves the selection as it was: the press
-  goes to the button, not the table, as an eject button's does. Option-click expands or
-  collapses the subtree.
+  goes to the button, not the table, as an eject button's does, and the button refuses first
+  responder, so the keys stay with the list. Option-click expands or collapses the subtree.
+  Accessibility reads it as a disclosure triangle named "Show contents"
+  ([0040](0040-list-accessibility.md), amended).
 - **The keys.** → expands the selected folders, in every folder of the tree, and keeps them
-  selected; ← collapses the selected expanded folders and does nothing on a row inside one, as
-  Finder's does. Option-→ and Option-← are Expand All and Collapse All
+  selected; ← collapses the selected expanded folders and does nothing on a row inside one,
+  which is from memory of Finder (listed below). Option-→ and Option-← are Expand All and Collapse All
   (`ViewCommands.expandAll`, `collapseAll`), View menu items, on the selected folders; off in
   column view ([0027](0027-key-dispatch.md), amended).
 - **No expand animation.** The rows appear in the pass the tree maps them. Animating needs the
   inserted and removed rows of each change, which the tree's running totals don't hand out, and
   a load that lands later would insert again; Finder slides them in.
-- **Each branch is watched.** `PaneViewController` starts a monitor for each branch's pane once,
-  when the tree's `version` moves, on a `BlockingCallThread` as the list's and the columns' start
-  ([0038](0038-slow-volumes.md)); a branch that closes stops the monitor handed to it.
+- **Each branch is watched.** `PaneViewController` starts a monitor for each branch's pane when
+  it opens and again when its `monitorGeneration` moves, as a volume mounting again moves it,
+  on a `BlockingCallThread` as the list's and the columns' start
+  ([0038](0038-slow-volumes.md)); a branch that closes stops the monitor handed to it. It looks
+  over the branches at each of the list's changes, a step per expanded folder.
 - **Rename on a nested row.** The name field opens on `commandPane`'s one selected entry and
   renames in that pane ([0068](0068-inline-rename.md), amended), so `FileCommands.canRename` no
   longer asks for the list pane. A selection spanning folders still has Rename off.

@@ -295,6 +295,10 @@ enum ListingCellLayout {
             x: (disclosureWidth - size.width) / 2, y: (height - size.height) / 2,
             width: size.width, height: size.height)
         button.autoresizingMask = [.minYMargin, .maxYMargin]
+        // A click opens the folder and leaves the keys with the list.
+        button.refusesFirstResponder = true
+        button.setAccessibilityRole(.disclosureTriangle)
+        button.setAccessibilityLabel(ListingViewController.disclosureLabel)
         button.isHidden = true
         return button
     }

@@ -79,4 +79,7 @@ Amendment (TV.4, 2026-12-07): a list's row view also reports its disclosure leve
 list's own rows and one more per expanded folder above it, and whether its folder is expanded,
 set with its label (`setAccessibilityDisclosureLevel`, `setAccessibilityDisclosed`), as an
 outline's rows do. The triangle is an `NSButton` with the disclosure bezel, which AppKit makes a
-disclosure triangle element. Column view's rows report neither ([0148](0148-list-tree.md)).
+disclosure triangle element; it sets that role itself too, and the label "Show contents"
+(`ListingViewController.disclosureLabel`), which VoiceOver reads with the triangle's open or
+closed state. The row reads its disclosed state from that triangle, so a row looks up whether
+its folder is expanded once. Column view's rows report neither ([0148](0148-list-tree.md)).
