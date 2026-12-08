@@ -987,5 +987,36 @@ stream per folder, and a cap would differ from Finder; TV.7 measures it first.
 - **Depends on:** TV.6.
 - **Runs:** alone (bench step)
 
+#### PT.1 — A title at the top of every pane
+- **Dylan, 2026-12-07:** "each window/panel gets its own title that is always visible, at the
+  top of each panel. right now only the overall window title updates when a panel is focused,
+  but this is confusing. then, the overall window title can probably be used for somthine else".
+- **Goal:** every pane shows its own title in a row at its top, always, with one pane too: the
+  folder's icon and name, as the window title shows them today, updated as soon as the pane's
+  title location changes (0128, "selecting a directory should update the title right away").
+  Column view shows the focused column's folder, as the path does (0052). The focused pane's
+  title is emphasized and the others are dimmed, in an inactive window too, so the title also
+  says which pane has the keys. A click on a title focuses its pane. The name truncates in the
+  middle and never wraps.
+- **Layout:** the row sits below the toolbar and tab strip, over the pane's top edge, as a flat
+  translucent bar in 0133's style. The list's header, the columns and the placeholder views
+  start below it; this brings back a top inset that 0144 removed with the path row, so read
+  0144's "No row, no inset" and 0133 first. Drags over the row pass to the list, as they do for
+  the status badge. `PaneStatusView`'s badge stays where it is.
+- **The window title:** shows the saved workspace's name when the window has one
+  (`Workspace.name`), and otherwise the focused pane's folder as today. Dylan hasn't chosen what
+  it shows; this is the default taken, and the record says so.
+- **Files:** a new `Sources/Interface/PaneTitleView.swift`, `PaneViewController.swift`,
+  `BrowserWindowController.swift`, `ListingViewController.swift`, `ColumnViewController.swift`,
+  their tests.
+- **Test:** a window-level test: a split shows two titles naming each pane's folder; selecting
+  a folder in one changes that title only; focusing the other pane swaps the emphasis; the
+  list's first row starts below the title row; a window with a named workspace is titled with
+  its name.
+- **Budget:** B6 (a selection change rewrites a title), B2 unchanged.
+- **Amends:** 0128 (the title), 0133, 0144. **New record:** 0149.
+- **Depends on:** TV.3 (`ListingViewController.swift`).
+- **Runs:** subagent + Dylan (a look by hand)
+
 ### Ideas to explore
 - More ways to show which pane in Searcher is active (mute other panes, optional focus outline, etc)
