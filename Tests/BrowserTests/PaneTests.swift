@@ -793,18 +793,42 @@ private func holdLinkChecks(of pane: Pane) -> HeldLinkChecks {
     }
 }
 
-@MainActor @Test func openOnSeveralEntriesHandsLinksToTheSystemUnresolved() async throws {
-    let (pane, actions, root) = try await linkTree()
-    pane.select(
-        Selection(
-            [ExactName("folder link"), ExactName("file.txt"), ExactName("folder")],
-            cursor: ExactName("folder")))
+/// Open on several entries hands the files, packages and links to the system in one call, in row
+/// order, links unresolved, and the folders to new tabs in one call, in row order. The pane stays
+/// where it is.
+@MainActor @Test func openOnSeveralEntriesOpensFoldersInTabsAndTheRestInOneCall() async {
+    let link = DirectoryEntry(
+        name: "d link", type: .symbolicLink, size: nil, modified: testDate, isHidden: false,
+        isDataless: false)
+    let fixture = PaneFixture(
+        at: "/root",
+        folders: [
+            "/root": [
+                folder("a"), file("b.zip"), folder("c"), link, package("E.app"), file("f.txt"),
+                file("unselected.txt"),
+            ]
+        ])
+    let pane = fixture.pane
+    await settle { pane.state.isLoaded }
+    let names = ["f.txt", "E.app", "d link", "c", "b.zip", "a"]
+    pane.select(Selection(Set(names.map(ExactName.init)), cursor: ExactName("a")))
+    let rows = pane.selectedEntries
+    #expect(rows.count == names.count)
+    var tabs: [[Location]] = []
 
-    pane.openSelection()
+    pane.openSelection(inNewTabs: { tabs.append($0) })
 
+    let root = Location(path: "/root")
     #expect(
-        Set(actions.openedFiles.map(\.lastPathComponent)) == ["folder link", "file.txt"])
-    #expect(pane.location.path == root.url.path)
+        fixture.actions.openedFileLists == [
+            rows.filter { $0.type != .directory }.map {
+                URL(fileURLWithPath: "/root/" + $0.name, isDirectory: false)
+            }
+        ])
+    #expect(
+        tabs == [rows.filter { $0.type == .directory }.map { root.folderChild(named: $0.name) }])
+    #expect(tabs.first?.count == 2)
+    #expect(pane.location == root)
 }
 
 @MainActor @Test func openOnALinkThatLandsAfterThePaneMovedDoesNothing() async throws {

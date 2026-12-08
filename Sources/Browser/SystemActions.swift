@@ -6,8 +6,10 @@ import UniformTypeIdentifiers
 /// the pane never touches the workspace itself.
 @MainActor
 public protocol SystemActions: AnyObject, Sendable {
-    /// Opens a file in its default app.
-    func openFile(_ url: URL)
+    /// Opens files in their default apps, as Finder's Open does: one open per app, carrying all
+    /// of that app's files in the order given, the apps in the order of their first files. A file
+    /// no app opens gets the system's own alert, once per file. `urls` isn't empty.
+    func openFiles(_ urls: [URL])
     func openURL(_ url: URL)
     /// Replaces what the general pasteboard holds with `text`.
     func copyToPasteboard(_ text: String)

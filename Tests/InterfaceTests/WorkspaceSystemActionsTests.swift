@@ -1,5 +1,6 @@
 import AppKit
 import Browser
+import BrowserTestSupport
 import Foundation
 import TestSupport
 import Testing
@@ -91,6 +92,104 @@ func openWithListsTheAppsLaunchServicesListsForAFileDefaultFirst(pathExtension: 
     #expect(app.bundleID == url.path)
     #expect(app.version == nil)
     #expect(logged.bundleID == url.path)
+}
+
+// MARK: Open
+
+/// A stand-in for Launch Services: zips open in Archive Utility and text in TextEdit by default,
+/// any other file in no app, and `Calculator.app` is an app. It records each lookup and whether it
+/// ran on the main thread, each file opened alone, and each open in an app.
+@MainActor
+final class RecordedOpens {
+    nonisolated static let archiveUtility = URL(
+        fileURLWithPath: "/Apps/Archive Utility.app", isDirectory: true)
+    nonisolated static let textEdit = URL(fileURLWithPath: "/Apps/TextEdit.app", isDirectory: true)
+
+    struct Lookup: Sendable, Equatable {
+        let url: URL
+        let onMainThread: Bool
+    }
+
+    let lookups = EventLog<Lookup>()
+    let openedAlone = EventLog<URL>()
+    private(set) var openedInApps: [OpenedWithApp] = []
+
+    func actions() -> WorkspaceSystemActions {
+        let lookups = lookups
+        let openedAlone = openedAlone
+        return WorkspaceSystemActions(
+            applicationURL: { _ in nil }, presentError: { Issue.record($0) },
+            openURL: { openedAlone.append($0) },
+            defaultApplication: { url in
+                lookups.append(Lookup(url: url, onMainThread: Thread.isMainThread))
+                return switch url.pathExtension {
+                case "zip": Self.archiveUtility
+                case "txt": Self.textEdit
+                case "app": url
+                default: nil
+                }
+            },
+            openInApplication: { [weak self] urls, application, done in
+                self?.openedInApps.append(OpenedWithApp(urls: urls, application: application))
+                done(nil)
+            })
+    }
+}
+
+private func fileURL(_ name: String) -> URL {
+    URL(fileURLWithPath: "/r/" + name, isDirectory: false)
+}
+
+/// Ten zips are one event to Archive Utility: each app gets one open with all of its files in the
+/// order given, and the apps open in the order of their first files. The lookups run off the main
+/// thread.
+@MainActor @Test func severalFilesOpenOncePerAppInTheOrderGiven() async {
+    let opens = RecordedOpens()
+    let actions = opens.actions()
+    let urls = ["a.txt", "b.zip", "c.zip", "d.txt", "e.zip"].map(fileURL)
+
+    actions.openFiles(urls)
+
+    await settle { opens.openedInApps.count == 2 }
+    #expect(
+        opens.openedInApps == [
+            OpenedWithApp(urls: [urls[0], urls[3]], application: RecordedOpens.textEdit),
+            OpenedWithApp(
+                urls: [urls[1], urls[2], urls[4]], application: RecordedOpens.archiveUtility),
+        ])
+    #expect(opens.lookups.all.map(\.url) == urls)
+    #expect(opens.lookups.all.allSatisfy { !$0.onMainThread })
+    #expect(opens.openedAlone.all.isEmpty)
+}
+
+/// A file no app opens goes to the system alone, which shows its own alert, once per file. An app
+/// is launched alone rather than handed itself as a document.
+@MainActor @Test func aFileNoAppOpensAndAnAppAreOpenedAlone() async {
+    let opens = RecordedOpens()
+    let actions = opens.actions()
+    let urls = ["a.zip", "x.unknown", "Calculator.app", "y.unknown", "b.zip"].map(fileURL)
+
+    actions.openFiles(urls)
+
+    #expect(await opens.openedAlone.wait { $0.count == 3 })
+    #expect(Set(opens.openedAlone.all) == [urls[1], urls[2], urls[3]])
+    await settle { opens.openedInApps.count == 1 }
+    #expect(
+        opens.openedInApps == [
+            OpenedWithApp(urls: [urls[0], urls[4]], application: RecordedOpens.archiveUtility)
+        ])
+}
+
+/// One file opens as it always has, alone, with no lookup.
+@MainActor @Test func oneFileOpensAloneWithoutALookup() async {
+    let opens = RecordedOpens()
+    let actions = opens.actions()
+
+    actions.openFiles([fileURL("a.zip")])
+
+    #expect(await opens.openedAlone.wait { $0 == [fileURL("a.zip")] })
+    #expect(opens.lookups.all.isEmpty)
+    #expect(opens.openedInApps.isEmpty)
 }
 
 // MARK: Get Info

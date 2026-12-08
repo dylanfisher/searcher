@@ -31,7 +31,9 @@ public enum NavigationCommands: CommandSet {
                 open, isEnabled: { canOpen($0.pane) },
                 run: { context in
                     guard canOpen(context.pane) else { return }
-                    context.pane.openSelection()
+                    context.pane.openSelection(inNewTabs: { folders in
+                        WindowCommands.openInNewTabs(folders, in: context)
+                    })
                 }),
             CommandBinding(
                 showPackageContents, isEnabled: { $0.pane.selectedPackage != nil },

@@ -96,7 +96,7 @@ public enum SystemCommands: CommandSet {
                 systemActions.open([file], withApplicationAt: editor)
             } else {
                 // No app opens plain text by default, so the system picks one for the file.
-                systemActions.openFile(file)
+                systemActions.openFiles([file])
             }
         }
     }

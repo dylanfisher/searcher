@@ -906,12 +906,18 @@ public final class Pane {
     }
 
     /// Opens the selected folder in this pane, or hands the selected files to the system. With
-    /// several entries selected, folders are skipped and symbolic links count as files, which the
-    /// system resolves. A single selected link opens as what it points at does (`openLink`). A
-    /// package is a file here (docs/decisions/0093-packages-are-files.md).
-    public func openSelection() {
+    /// several entries selected, the folders go to `inNewTabs` in one call, in row order, and the
+    /// pane stays where it is; the rest go to the system in one `openFiles` call, in row order,
+    /// symbolic links among them unresolved. A single selected link opens as what it points at
+    /// does (`openLink`). A package is a file here (docs/decisions/0093-packages-are-files.md,
+    /// 0145-open-several-items.md).
+    public func openSelection(
+        inNewTabs: @MainActor ([Location]) -> Void = { folders in
+            preconditionFailure("this pane can't open \(folders) in new tabs")
+        }
+    ) {
         if selectedUnmountedShare != nil { return mountSelectedShare() }
-        openSelection(foldersIn: nil)
+        openSelection(foldersIn: nil, inNewTabs: inNewTabs)
     }
 
     /// The one selected entry when it is a package; nil for any other selection.
@@ -930,11 +936,14 @@ public final class Pane {
         navigate(to: location.folderChild(named: package.name))
     }
 
-    /// Opens a single selected folder in `other`, which must not be a column. Any other
+    /// Opens a single selected folder in `other`, which must not be a column. Any other single
     /// selection opens as `openSelection` opens it, so a file goes to the system; Open in Other
-    /// Pane calls this for a folder only, and `openSelectedLink(asFolderIn:)` for a link.
+    /// Pane calls this for a folder only, and `openSelectedLink(asFolderIn:)` for a link. Several
+    /// selected items with a folder among them trap.
     public func openSelection(in other: Pane) {
-        openSelection(foldersIn: other)
+        openSelection(foldersIn: other) { folders in
+            preconditionFailure("Open in Other Pane ran on several items, among them \(folders)")
+        }
     }
 
     /// Opens the one selected link as a folder in the pane `other` returns, as Open opens a link
@@ -986,7 +995,9 @@ public final class Pane {
         }
     }
 
-    private func openSelection(foldersIn other: Pane?) {
+    private func openSelection(
+        foldersIn other: Pane?, inNewTabs: @MainActor ([Location]) -> Void
+    ) {
         let entries = selectedEntries
         if entries.count == 1, entries[0].type == .directory {
             // A server's row opens only while its share is mounted where the row says.
@@ -1004,10 +1015,19 @@ public final class Pane {
                 location.folderChild(named: entries[0].name))
             return
         }
-        // A share that isn't mounted has no file to open.
-        for entry in entries where entry.type != .directory {
-            if let file = childLocation(of: entry) { openFile(file) }
+        var folders: [Location] = []
+        var files: [URL] = []
+        for entry in entries {
+            // A share that isn't mounted has nothing to open.
+            guard let child = childLocation(of: entry) else { continue }
+            if entry.type == .directory {
+                folders.append(child)
+            } else {
+                files.append(URL(fileURLWithPath: child.folderPath, isDirectory: false))
+            }
         }
+        if !folders.isEmpty { inNewTabs(folders) }
+        if !files.isEmpty { systemActions.openFiles(files) }
     }
 
     /// Opens `link` as Go to folder would, so listing it is the check: a link to a folder moves
@@ -1056,7 +1076,7 @@ public final class Pane {
     }
 
     private func openFile(_ location: Location) {
-        systemActions.openFile(URL(fileURLWithPath: location.folderPath, isDirectory: false))
+        systemActions.openFiles([URL(fileURLWithPath: location.folderPath, isDirectory: false)])
     }
 
     /// Shows the place before this one in `ancestors`, with this one selected: the folder that

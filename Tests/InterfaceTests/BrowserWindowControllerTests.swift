@@ -15,18 +15,20 @@ private struct Fixture {
     let controller: BrowserWindowController
     let window: NSWindow
 
-    /// `lister`, when given, lists in place of a `StubLister` of `folders`, on `clock`.
+    /// `lister`, when given, lists in place of a `StubLister` of `folders`, on `clock`. Files open
+    /// through `systemActions`.
     init(
         settings: Settings = untouchedSettings(),
         folders: [String: [DirectoryEntry]] = Self.folders, at path: String = "/root",
-        lister: (any Lister)? = nil, clock: ManualClock = ManualClock()
+        lister: (any Lister)? = nil, clock: ManualClock = ManualClock(),
+        systemActions: any SystemActions = StubSystemActions()
     ) async throws {
         controller = BrowserWindowController(
             location: Location(path: path),
             service: lister.map {
                 ListingService(lister: $0, clock: clock, rootVolumeName: { "Test Disk" })
             } ?? ListingService(lister: StubLister(folders)) { "Test Disk" },
-            systemActions: StubSystemActions(), settings: settings,
+            systemActions: systemActions, settings: settings,
             favorites: Favorites(settings: settings), volumes: StubSidebarVolumes().list())
         window = try #require(controller.window)
         window.contentView?.layoutSubtreeIfNeeded()
@@ -292,6 +294,101 @@ private func shiftedBracket(_ typed: String, keyCode: UInt16) throws -> NSEvent 
     #expect(fixture.workspace.tabs.count == 2)
     #expect(fixture.tab.focusedPane.location == Location(path: "/root/docs"))
     #expect(fixture.tab.focusedPane.viewMode == .column)
+}
+
+// MARK: Open on several items
+
+/// `/root` with three zips, two text files and two folders, and the folders' contents.
+private let openFolders = [
+    "/root": [
+        file("a.zip"), file("b.txt"), file("c.zip"), folder("docs"), file("d.txt"),
+        file("e.zip"), folder("more"),
+    ],
+    "/root/docs": [file("inside.txt")],
+    "/root/more": [file("other.txt")],
+    "/": [folder("root")],
+]
+
+/// Selects `names` in the pane the window's commands act on and presses Cmd-O.
+@MainActor
+private func open(_ names: [String], in fixture: Fixture) throws {
+    let pane = fixture.tab.focusedPane.commandPane
+    pane.select(Selection(Set(names.map(ExactName.init)), cursor: ExactName(names[0])))
+    try #require(pane.selectedEntries.count == names.count)
+    try fixture.press(try keyEvent("o", modifiers: .command))
+}
+
+private func rootURL(_ name: String) -> URL {
+    URL(fileURLWithPath: "/root/" + name, isDirectory: false)
+}
+
+/// Cmd-O on three zips and two text files sends two opens, one per app, each with its files in
+/// row order, as Finder sends Archive Utility one event for all the zips.
+@MainActor @Test func openOnSeveralFilesSendsOneOpenPerAppInRowOrder() async throws {
+    let opens = RecordedOpens()
+    let fixture = try await Fixture(folders: openFolders, systemActions: opens.actions())
+
+    try open(["e.zip", "d.txt", "c.zip", "b.txt", "a.zip"], in: fixture)
+
+    await settle { opens.openedInApps.count == 2 }
+    #expect(
+        opens.openedInApps == [
+            OpenedWithApp(
+                urls: ["a.zip", "c.zip", "e.zip"].map(rootURL),
+                application: RecordedOpens.archiveUtility),
+            OpenedWithApp(
+                urls: ["b.txt", "d.txt"].map(rootURL), application: RecordedOpens.textEdit),
+        ])
+    #expect(fixture.workspace.tabs.count == 1)
+}
+
+/// Cmd-O on two folders and a file adds a tab for each folder, in row order, right after the
+/// window's tab, the last one selected, and opens the file. The pane stays where it was.
+@MainActor @Test func openOnTwoFoldersAndAFileAddsTwoTabsAndOpensTheFile() async throws {
+    let opens = RecordedOpens()
+    let fixture = try await Fixture(folders: openFolders, systemActions: opens.actions())
+    let first = fixture.tab
+
+    try open(["more", "b.txt", "docs"], in: fixture)
+
+    #expect(fixture.workspace.tabs.count == 3)
+    #expect(fixture.workspace.tabs.first === first)
+    #expect(
+        fixture.workspace.tabs.map(\.focusedPane.location.path) == [
+            "/root", "/root/docs", "/root/more",
+        ])
+    #expect(fixture.tab === fixture.workspace.tabs.last)
+    #expect(first.focusedPane.location == Location(path: "/root"))
+    #expect(await opens.openedAlone.wait { $0 == [rootURL("b.txt")] })
+    #expect(opens.openedInApps.isEmpty)
+    #expect(
+        try fixture.keyTable.isDescendant(
+            of: fixture.paneController(fixture.tab.layout.focused).view))
+}
+
+/// In column view the folders of a selection of several open in column view tabs too, and the
+/// trail keeps its columns.
+@MainActor @Test func openOnTwoFoldersInAColumnAddsTwoColumnViewTabs() async throws {
+    let opens = RecordedOpens()
+    let fixture = try await Fixture(folders: openFolders, systemActions: opens.actions())
+    try fixture.press(try keyEvent("3", modifiers: .command))
+    let pane = fixture.tab.focusedPane
+    await settle { pane.commandPane !== pane && pane.commandPane.state.isLoaded }
+    let trail = try #require(pane.columnTrail)
+    let columns = trail.columns.map(\.pane.location.path)
+    let first = fixture.tab
+
+    try open(["docs", "more"], in: fixture)
+
+    #expect(fixture.workspace.tabs.count == 3)
+    #expect(
+        fixture.workspace.tabs.dropFirst().map(\.focusedPane.location.path) == [
+            "/root/docs", "/root/more",
+        ])
+    #expect(fixture.workspace.tabs.dropFirst().allSatisfy { $0.focusedPane.viewMode == .column })
+    #expect(trail.columns.map(\.pane.location.path) == columns)
+    #expect(first.focusedPane.location == Location(path: "/root"))
+    #expect(opens.lookups.all.isEmpty)
 }
 
 @MainActor @Test func tabKeysSwitchTabsAndEachTabKeepsItsLayout() async throws {
