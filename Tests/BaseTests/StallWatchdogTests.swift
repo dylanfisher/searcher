@@ -34,7 +34,8 @@ import Testing
     @Test func blockUnderTheThresholdIsNotReported() {
         let clock = ManualClock()
         let start = ContinuousClock.now
-        let stalls = watch(now: { start + clock.now.offset }) { loop in
+        let now: @Sendable () -> ContinuousClock.Instant = { start + clock.now.offset }
+        let stalls = watch(now: now) { loop in
             loop.perform { clock.advance(by: .milliseconds(30)) }
         }
         #expect(stalls.isEmpty)
