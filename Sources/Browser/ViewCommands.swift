@@ -6,8 +6,10 @@
 /// sorted by. A column of column view shows names only, so it sorts by Name only: the other
 /// sort keys and Sort by Next Column are off there. The item of the column sorted by is
 /// checked. Space opens and closes Quick Look on the selection, Cmd-F opens the pane's filter
-/// field, and Cmd-1 and Cmd-3 show the pane as a list or as columns. The appearance commands
-/// make the app light, dark or follow the system.
+/// field, and Cmd-1 and Cmd-3 show the pane as a list or as columns. In a list, Expand All and
+/// Collapse All, on Option-→ and Option-←, expand the selected folders and every folder below
+/// them, and collapse them forgetting what was expanded below (0148-list-tree.md). The
+/// appearance commands make the app light, dark or follow the system.
 public enum ViewCommands: CommandSet {
     public static let toggleHidden = Command(
         id: CommandID("view.toggleHidden"), title: "Show Hidden Files",
@@ -66,6 +68,12 @@ public enum ViewCommands: CommandSet {
     public static let asColumns = Command(
         id: CommandID("view.asColumns"), title: "as Columns",
         chords: [KeyChord("3", modifiers: .command)])
+    public static let expandAll = Command(
+        id: CommandID("view.expandAll"), title: "Expand All",
+        chords: [KeyChord(.right, modifiers: .option)])
+    public static let collapseAll = Command(
+        id: CommandID("view.collapseAll"), title: "Collapse All",
+        chords: [KeyChord(.left, modifiers: .option)])
 
     public static let autoAppearance = Command(
         id: CommandID("view.autoAppearance"), title: "Auto Appearance", chords: [])
@@ -133,6 +141,18 @@ public enum ViewCommands: CommandSet {
             CommandBinding(
                 asColumns, isCurrent: { tile(of: $0.pane).viewMode == .column },
                 run: { tile(of: $0.pane).setViewMode(.column) }),
+            CommandBinding(
+                expandAll, isEnabled: { showsTree($0.pane) },
+                run: {
+                    guard showsTree($0.pane) else { return }
+                    $0.pane.expandSelectedFolders(all: true)
+                }),
+            CommandBinding(
+                collapseAll, isEnabled: { showsTree($0.pane) },
+                run: {
+                    guard showsTree($0.pane) else { return }
+                    $0.pane.collapseSelectedFolders(all: true)
+                }),
             appearance(autoAppearance, .auto),
             appearance(lightAppearance, .light),
             appearance(darkAppearance, .dark),
@@ -154,6 +174,12 @@ public enum ViewCommands: CommandSet {
     @MainActor
     private static func tile(of pane: Pane) -> Pane {
         pane.containingTrail?.owner ?? pane.listPane
+    }
+
+    /// Whether `pane` is in a list, which shows folders expanded, rather than in column view.
+    @MainActor
+    private static func showsTree(_ pane: Pane) -> Bool {
+        pane.containingTrail == nil && pane.listPane.viewMode == .list
     }
 
     /// The binding of `command`, which sorts by `column` in its first direction, or reverses it

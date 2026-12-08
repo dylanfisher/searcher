@@ -119,8 +119,9 @@ private func alpha(of row: NSView, at point: NSPoint) throws -> Double {
         iconInside
             == appKitCellX + ListingTableView.cellInset + icon.frame.minX
             - ListingRowView.selectionInset)
-    // Finder's icon sits 7 points inside its selection (chevron-finder.jpg).
-    #expect(iconInside == 7)
+    // Finder's icon sits 7 points inside its selection (chevron-finder.jpg), after the room a
+    // list row leaves for its disclosure triangle (0135-list-rows-as-finder.md, amended).
+    #expect(abs(iconInside - 7 - ListingCellLayout.disclosureWidth) < 0.01)
     #expect(row.convert(last.bounds, from: last).maxX <= band.maxX - 5)
 }
 
@@ -137,7 +138,9 @@ private func alpha(of row: NSView, at point: NSPoint) throws -> Double {
 
     #expect(list.tableView.rowHeight == 20)
     #expect(list.tableView.rect(ofRow: 0).height == 20)
-    #expect(icon.frame == NSRect(x: 2, y: 2, width: 16, height: 16))
+    // After the disclosure triangle's room, which every list row leaves.
+    #expect(
+        icon.frame == NSRect(x: 2 + ListingCellLayout.disclosureWidth, y: 2, width: 16, height: 16))
     #expect(text.frame.minX == icon.frame.maxX + 3)
     #expect(text.frame.midY == 10)
 }

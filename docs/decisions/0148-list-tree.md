@@ -136,9 +136,9 @@ run once TV.4 shows the tree: B2, B6, B9 and B10 (TV.7).
   `selectedEntries`, `childLocation`, `selectedURLs` and `selectedPaths` caller reads a
   selection inside one folder from that folder's pane, in its own rows: Trash on one nested
   file queues its path. While the selection spans folders it is the list pane, and
-  `Pane.selectsAcrossFolders` is true ([0115](0115-server-shares.md), amended). Rename is the
-  exception: the name field edits the list's own rows, so Rename is off for a row of an
-  expanded folder until TV.5 gives the field the row's pane.
+  `Pane.selectsAcrossFolders` is true ([0115](0115-server-shares.md), amended). Rename was
+  the exception: the name field edited the list's own rows, so Rename was off for a row of an
+  expanded folder. TV.4 gives the field the row's pane and turns it on (below).
   A click that gives a pane the rows it already has is a choice of that pane's rows alone too,
   and navigating to the list's own folder selects the names among the list's rows.
 - **A branch's navigation is the list's.** On a branch's pane, `navigate`,
@@ -182,3 +182,60 @@ command in `AppCommands` through a window: those on across folders are exactly t
 nothing selected, less Copy Path, Reveal in Finder, Get Info and Open, which take the selection
 when there is one. Nothing in Interface shows the tree yet, so its status bar, filter field,
 path and Quick Look read `commandPane` or the list pane as before; TV.4 shows the tree.
+
+## Amendment: triangles, indented rows and the expand keys (TV.4, 2026-12-07)
+
+- **The list reads the tree.** `ListingViewController` reads `pane.listTree` each time, never
+  keeping it. Its row count is the tree's `count`, and each `ListingItem` is
+  `ListTree.item(atRow:)` with that pane's rows from `listing(of:)`. It reloads when the
+  tree's `version` moves, not when the list pane's `stateVersion` does, so the table's rows are
+  always the ones the tree maps. The highlighted rows are `ListTree.selectedRows`: each pane's
+  selected rows, mapped a run at a time between expanded folders, so Select All costs a step
+  per run; a pane whose rows changed in the queue hop before the tree maps them finds its rows
+  by name. The cursor's row, for scrolling and for Go to Item's centering, is
+  `ListTree.cursorRow`.
+- **A click goes to the rows' own panes.** `ListTree.select(rows:cursorRow:keepsAnchor:as:)`
+  splits the table's rows by pane, a run at a time. Rows of one pane are that pane's own choice
+  (`Pane.select(rows:)`), which empties the others; a Shift-click across a border gives each
+  pane its part, the cursor's pane the cursor and the anchor's pane the anchor. The row menu,
+  a double-click, Rename, Quick Look, services and Copy act on the clicked row's pane, or on
+  `Pane.commandPane`: a nested row is never looked up among the list's own rows.
+- **Triangles.** A folder row in a folder shows a disclosure triangle; a package, a link, a
+  server's share and every row of filtered rows show none. Every list row leaves the triangle's
+  16 points before its icon, as Finder leaves them on a file's row too, and each level moves the
+  triangle, icon and name 16 points in ([0135](0135-list-rows-as-finder.md), amended). A click
+  on the triangle expands or collapses its folder and leaves the selection as it was: the press
+  goes to the button, not the table, as an eject button's does. Option-click expands or
+  collapses the subtree.
+- **The keys.** → expands the selected folders, in every folder of the tree, and keeps them
+  selected; ← collapses the selected expanded folders and does nothing on a row inside one, as
+  Finder's does. Option-→ and Option-← are Expand All and Collapse All
+  (`ViewCommands.expandAll`, `collapseAll`), View menu items, on the selected folders; off in
+  column view ([0027](0027-key-dispatch.md), amended).
+- **No expand animation.** The rows appear in the pass the tree maps them. Animating needs the
+  inserted and removed rows of each change, which the tree's running totals don't hand out, and
+  a load that lands later would insert again; Finder slides them in.
+- **Each branch is watched.** `PaneViewController` starts a monitor for each branch's pane once,
+  when the tree's `version` moves, on a `BlockingCallThread` as the list's and the columns' start
+  ([0038](0038-slow-volumes.md)); a branch that closes stops the monitor handed to it.
+- **Rename on a nested row.** The name field opens on `commandPane`'s one selected entry and
+  renames in that pane ([0068](0068-inline-rename.md), amended), so `FileCommands.canRename` no
+  longer asks for the list pane. A selection spanning folders still has Rename off.
+- **Drops.** A drop on a folder row of an expanded folder goes into that folder; a drop on any
+  other of its rows is refused until TV.5 puts it in the containing folder.
+- **What follows the list pane.** The filter field, the status badge, the path and the
+  type-select query follow `commandPane.listPane`, so a query whose first letter lands in an
+  expanded folder goes on, and an expanded folder's load shows no spinner in the badge. The
+  status bar counts the list's own rows and the rows selected in every folder
+  (`ListTree.selectedCount`). Thumbnail requests are kept by path, since a nested row can share
+  a name with a row of the list's own.
+
+Finder's behavior taken from memory, for Dylan to check by hand: the triangle's room and the
+indent per level (16 points each); ← on a row inside an expanded folder does nothing; Option-←
+forgets what was expanded below; the status bar's item count is the window folder's rows
+alone; a collapse deselects the rows it hides and doesn't select the folder; a drop on a nested
+file is refused here, where Finder puts it in its folder (TV.5).
+
+No bench was run for this step; TV.7 measures B2 (expand to child rows, W1), B6 and B10 with a
+tree open. The scroll path adds a binary search per level to each row filled, and a
+`branch(named:in:)` lookup per folder row for its triangle; nothing per entry.

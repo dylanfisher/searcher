@@ -25,6 +25,43 @@ enum ListingCellLayout {
     /// docs/decisions/0129-row-icons-as-finder.md).
     static let columnRows = Rows(height: 24, iconSize: 18, iconGap: 3.5)
 
+    /// The room a list's disclosure triangle takes before the icon. Every row of a list leaves
+    /// it, a file's too, as Finder's list view does, so names line up whether or not a row is a
+    /// folder. Column view has no triangles.
+    static let disclosureWidth = 16.0
+    /// How far each level of an expanded folder's rows moves in from its folder's row.
+    static let indentPerLevel = 16.0
+
+    /// Where the triangle's room starts in a list's name cell for a row `depth` levels below the
+    /// list's own rows; the icon and the name follow it.
+    static func disclosureX(depth: Int) -> Double {
+        Double(depth) * indentPerLevel
+    }
+
+    /// How much further in than a column's the icon and the name of a list's row `depth` levels
+    /// below the list's own rows start: the triangle's room and the levels above it.
+    static func leading(depth: Int) -> Double {
+        disclosureX(depth: depth) + disclosureWidth
+    }
+
+    /// Puts a list name cell's triangle, icon and name where a row `depth` levels down has
+    /// them, in `rows`. A cell the table reuses may have shown a row at another depth. The name's
+    /// width is fitted after, from where it now starts (`fitName`).
+    static func indent(_ cell: NSTableCellView, depth: Int, rows: Rows) {
+        guard let imageView = cell.imageView, let textField = cell.textField else {
+            preconditionFailure("the name cell has no icon or text field: \(cell.subviews)")
+        }
+        let leading = leading(depth: depth)
+        if let button = (cell as? ListingNameCellView)?.disclosureButton {
+            let x = disclosureX(depth: depth) + (disclosureWidth - button.frame.width) / 2
+            if button.frame.minX != x { button.frame.origin.x = x }
+        }
+        if imageView.frame.minX != leading + 2 { imageView.frame.origin.x = leading + 2 }
+        if textField.frame.minX != leading + rows.nameX {
+            textField.frame.origin.x = leading + rows.nameX
+        }
+    }
+
     /// The side of the badge, which is also the height of the chevron's view.
     static let badgeSize = 16.0
     /// The space between a name and its badge or chevron.
@@ -245,11 +282,30 @@ enum ListingCellLayout {
         return badge
     }
 
+    /// A disclosure triangle for a list's name cell `height` points tall, at depth 0, centered
+    /// in its room. Hidden until its row is a folder's.
+    private static func makeDisclosureButton(height: Double) -> NSButton {
+        let button = NSButton(frame: .zero)
+        button.bezelStyle = .disclosure
+        button.setButtonType(.pushOnPushOff)
+        button.title = ""
+        button.sizeToFit()
+        let size = button.frame.size
+        button.frame = NSRect(
+            x: (disclosureWidth - size.width) / 2, y: (height - size.height) / 2,
+            width: size.width, height: size.height)
+        button.autoresizingMask = [.minYMargin, .maxYMargin]
+        button.isHidden = true
+        return button
+    }
+
     /// A cell of `column` in `rows`, laid out with frames and autoresizing, which costs less per
     /// row than constraints. With `chevronImage` it is a column of column view's name cell,
-    /// whose chevron takes `chevronRoom`.
+    /// whose chevron takes `chevronRoom`. With `disclosure` it is a list's name cell, with a
+    /// disclosure triangle, hidden until its row is a folder's, before the icon.
     static func makeCell(
-        for column: SortColumn, rows: Rows, chevronImage: NSImage?, chevronRoom: Double
+        for column: SortColumn, rows: Rows, chevronImage: NSImage?, chevronRoom: Double,
+        disclosure: Bool = false
     ) -> NSTableCellView {
         let height = rows.height
         let frame = NSRect(x: 0, y: 0, width: column.width, height: height)
@@ -282,6 +338,10 @@ enum ListingCellLayout {
             cell.addSubview(imageView)
             cell.imageView = imageView
             textX = rows.nameX
+            if disclosure {
+                imageView.frame.origin.x += leading(depth: 0)
+                textX += leading(depth: 0)
+            }
         }
         let textField = NSTextField(labelWithString: "")
         // Muted beside the name, as Finder draws them. AppKit draws both near white on an
@@ -319,6 +379,9 @@ enum ListingCellLayout {
                 preconditionFailure("the name column's cell is a \(type(of: cell))")
             }
             named.addBadge(badge, spinner: spinner)
+            if disclosure {
+                named.addDisclosureButton(makeDisclosureButton(height: height))
+            }
         }
         return cell
     }

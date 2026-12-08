@@ -62,7 +62,8 @@ public final class PaneViewController: NSViewController {
     /// The view mode shown.
     private var shownViewMode: ViewMode?
     /// The pane keys acted on, and its folder, when the views last updated: a new one starts a
-    /// new type-select query and shows its own filter.
+    /// new type-select query and shows its own filter. An expanded folder's pane counts as its
+    /// list's, whose rows type-select walks and whose filter it has (0148-list-tree.md).
     private weak var shownCommandPane: Pane?
     private var shownCommandLocation: Location?
 
@@ -235,6 +236,11 @@ public final class PaneViewController: NSViewController {
     /// Counts monitor starts, so a monitor that finishes starting after a newer one was asked for
     /// is stopped instead of kept.
     private var monitorRequest = 0
+    /// The expanded folders' panes a monitor was started for, held weakly, and the tree and
+    /// its `version` when they were last looked over; the tree only weakly, as the pane owns it.
+    private let monitoredBranches = NSHashTable<Pane>.weakObjects()
+    private weak var monitoredTree: ListTree?
+    private var monitoredTreeVersion: Int?
     private let logger = Logger(category: .pane)
     /// The Go to folder sheet while it is up.
     private var goToFolderSheet: GoToFolderSheet?
@@ -637,7 +643,8 @@ public final class PaneViewController: NSViewController {
             onTitleChange?()
         }
         startMonitorIfNeeded()
-        let commandPane = pane.commandPane
+        startBranchMonitorsIfNeeded()
+        let commandPane = pane.commandPane.listPane
         if shownCommandPane !== commandPane || shownCommandLocation != commandPane.location {
             shownCommandPane = commandPane
             shownCommandLocation = commandPane.location
@@ -701,7 +708,7 @@ public final class PaneViewController: NSViewController {
     /// started, so keys typed faster than the rows land are announced once. In column mode, the
     /// focused column's rows and filter.
     private func announceFilterResult() {
-        let pane = pane.commandPane
+        let pane = pane.commandPane.listPane
         guard case .loaded(let listing) = pane.state, listing.filter == pane.filter,
             listing.filter != announcedFilter
         else { return }
@@ -758,9 +765,9 @@ public final class PaneViewController: NSViewController {
     }
 
     /// The spinner and note for the pane's state, or in column mode the focused column's: the
-    /// path names that column's folder.
+    /// path names that column's folder. An expanded folder's loads show in its rows, not here.
     private func showStatus() {
-        let shown = pane.commandPane
+        let shown = pane.commandPane.listPane
         status.show(
             shown.state, location: shown.location, volumeName: shown.volumeName,
             connecting: shown.connectingShare.flatMap { $0.isShown ? $0.name : nil })
@@ -780,7 +787,7 @@ public final class PaneViewController: NSViewController {
     /// waits for the next update that brings one. The window's bar shows it in the same pass,
     /// from `onStatusChange`.
     private func showPath() {
-        let shown = pane.commandPane
+        let shown = pane.commandPane.listPane
         if case .loading = shown.state { return }
         guard let rootVolumeName = shown.rootVolumeName else { return }
         // The pane follows the focused column's folder, and its ancestors start at a share's
@@ -825,6 +832,21 @@ public final class PaneViewController: NSViewController {
             guard let self, let pane else { return false }
             return request == self.monitorRequest && pane.location == location
                 && pane.viewMode == .list
+        }
+    }
+
+    /// Starts a monitor for each expanded folder's pane once, when the tree's rows change, so a
+    /// file made in an expanded folder shows in its rows. A branch's folder never changes, and
+    /// a branch that closes stops the monitor handed to it, as a column does (0148-list-tree.md).
+    private func startBranchMonitorsIfNeeded() {
+        guard let tree = pane.listTree,
+            tree !== monitoredTree || tree.version != monitoredTreeVersion
+        else { return }
+        monitoredTree = tree
+        monitoredTreeVersion = tree.version
+        for branch in tree.branchPanes where !monitoredBranches.contains(branch) {
+            monitoredBranches.add(branch)
+            startMonitor(for: branch) { true }
         }
     }
 

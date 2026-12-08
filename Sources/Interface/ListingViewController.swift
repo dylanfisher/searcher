@@ -43,29 +43,85 @@ public final class ListingViewController: NSViewController, NSTableViewDataSourc
     public let pane: Pane
     /// Edits the selected entry's name over its row, for Rename.
     private(set) lazy var renameField = RenameFieldController(list: self)
-    /// The name whose label the rename field covers, hidden so it doesn't show through the
-    /// field; nil while the field doesn't show.
-    var coveredName: String? {
+    /// The row whose name label the rename field covers, by its pane and name, hidden so it
+    /// doesn't show through the field; nil while the field doesn't show.
+    var coveredName: (pane: Pane, name: String)? {
         didSet {
-            guard coveredName != oldValue, listing != nil else { return }
+            guard coveredName?.pane !== oldValue?.pane || coveredName?.name != oldValue?.name,
+                listing != nil
+            else { return }
             let column = tableView.column(withIdentifier: SortColumn.name.identifier)
             tableView.enumerateAvailableRowViews { rowView, row in
                 guard let item = item(atRow: row),
                     let cell = rowView.view(atColumn: column) as? NSTableCellView
                 else { return }
-                cell.textField?.isHidden = item.entry.name == coveredName
+                cell.textField?.isHidden = covers(item)
             }
         }
     }
 
-    /// The rows on screen: the pane's listing when `paneDidChange` last ran; nil while it has none.
+    /// Whether the rename field covers `item`'s name.
+    private func covers(_ item: ListingItem) -> Bool {
+        guard let coveredName else { return false }
+        return coveredName.pane === item.pane && coveredName.name == item.entry.name
+    }
+
+    /// The pane's own rows on screen: its listing when `paneDidChange` last ran, as its tree
+    /// maps it while folders are expanded; nil while it has none.
     public private(set) var listing: Listing?
 
+    /// The pane's expanded folders, read through the pane each time: nothing but the pane may
+    /// hold its tree (0148-list-tree.md). Nil while none was expanded, and in column view.
+    private var tree: ListTree? { pane.listTree }
+
     /// What `row` of the table shows, or nil outside the rows. Every use of a row's entry or path
-    /// asks here, so the rows can come from more than one pane.
+    /// asks here: with folders expanded, the tree's pane, row and depth, in the rows the tree
+    /// maps for that pane, which the table's rows were built from.
     func item(atRow row: Int) -> ListingItem? {
+        if let tree {
+            guard row >= 0, row < tree.count else { return nil }
+            let item = tree.item(atRow: row)
+            guard let listing = tree.listing(of: item.pane) else {
+                preconditionFailure("row \(row) is in a pane with no rows")
+            }
+            return ListingItem(pane: item.pane, listing: listing, row: item.row, depth: item.depth)
+        }
         guard let listing, row >= 0, row < listing.count else { return nil }
         return ListingItem(pane: pane, listing: listing, row: row, depth: 0)
+    }
+
+    /// The table row of the entry `name` of `itemPane`'s rows, the list pane's or an expanded
+    /// folder's; nil when the rows on screen don't show it.
+    func row(of itemPane: Pane, named name: String) -> Int? {
+        if let tree {
+            guard let row = tree.listing(of: itemPane)?.row(named: name) else { return nil }
+            return tree.flatRow(of: itemPane, row: row)
+        }
+        return itemPane === pane ? listing?.row(named: name) : nil
+    }
+
+    /// The table rows selected: the pane's, or every expanded folder's too.
+    private var selectedRows: IndexSet {
+        if let tree { return tree.selectedRows }
+        return listing.map { pane.selection.rows(in: $0) } ?? []
+    }
+
+    /// The table row of the cursor, in whichever folder's rows it is; nil when it shows none.
+    private var cursorRow: Int? {
+        if let tree { return tree.cursorRow }
+        return listing.flatMap { pane.selection.cursorRow(in: $0) }
+    }
+
+    /// The pane holding the cursor, and the cursor's name there.
+    private var cursor: Cursor {
+        let holder = tree?.cursorPane ?? pane
+        return Cursor(pane: ObjectIdentifier(holder), name: holder.selection.cursor)
+    }
+
+    /// Where the cursor is, compared to tell whether it moved.
+    private struct Cursor: Equatable {
+        let pane: ObjectIdentifier
+        let name: ExactName?
     }
     /// The share whose row shows the spinner: the pane's `connectingShare` once it shows.
     private var shownConnecting: String?
@@ -76,12 +132,16 @@ public final class ListingViewController: NSViewController, NSTableViewDataSourc
     private let showsNamesOnly: Bool
     /// The pane's `stateVersion` that `listing` came from.
     private var shownVersion: Int?
+    /// With folders expanded, the tree and its `version` the rows on screen came from; a nil
+    /// version while the rows were the pane's own.
+    private weak var shownTree: ListTree?
+    private var shownTreeVersion: Int?
     /// Set while the table is changed to match the pane, so the delegate calls that causes don't
     /// report the change back.
     private var isShowingPane = false
     /// The pane's cursor when `paneDidChange` last ran, so the row is scrolled to only when it
     /// moves: Cmd-A leaves the view where the user scrolled it.
-    private var shownCursor: ExactName?
+    private var shownCursor: Cursor?
     /// The pane's `centeringRequest` when `paneDidChange` last ran, so a new one centers the
     /// cursor's row.
     private var shownCenteringRequest: Int
@@ -169,10 +229,13 @@ public final class ListingViewController: NSViewController, NSTableViewDataSourc
         let entry: DirectoryEntry
         let task: Task<Void, Never>
     }
-    /// The thumbnails being made for rows on screen, by name.
+    /// The thumbnails being made for rows on screen, by path: an expanded folder's row can
+    /// have the name of a row of the list's own.
     var thumbnailRequests: [String: ThumbnailRequest] = [:]
     /// The names of the rows whose thumbnails are being asked for, for tests.
-    var askedThumbnails: Set<String> { Set(thumbnailRequests.keys) }
+    var askedThumbnails: Set<String> {
+        Set(thumbnailRequests.keys.map { lastComponent(of: $0) })
+    }
     /// The modifier keys held in the event being handled, read when a click changes the
     /// selection. Tests replace it.
     var currentModifierFlags: @MainActor () -> NSEvent.ModifierFlags = {
@@ -275,7 +338,9 @@ public final class ListingViewController: NSViewController, NSTableViewDataSourc
     /// pane's state has changed since the last call, so moving the selection costs no reload. The
     /// cursor's row is scrolled into view when the cursor moves, in the same pass so the frame
     /// that shows the new selection shows the row, or after a reload that shows a new folder or
-    /// sort, in the next pass. The selection's rows come resolved from the pane.
+    /// sort, in the next pass. The selection's rows come resolved from the pane. With folders
+    /// expanded, the rows are the tree's, reloaded when its `version` moves, and the selection
+    /// and cursor are every folder's, mapped to the tree's rows.
     public func paneDidChange() {
         isShowingPane = true
         defer {
@@ -289,17 +354,32 @@ public final class ListingViewController: NSViewController, NSTableViewDataSourc
             ]
         }
         var reloaded = false
+        let tree = tree
+        // A tree's rows change when its version does: the pane's own rows show through it a
+        // queue hop after the pane has them (0148-list-tree.md).
+        let listChanged =
+            if let tree {
+                tree !== shownTree || tree.version != shownTreeVersion
+            } else {
+                shownTreeVersion != nil || shownVersion != pane.stateVersion
+            }
         let connecting = pane.connectingShare.flatMap { $0.isShown ? $0.name : nil }
         if connecting != shownConnecting {
             shownConnecting = connecting
             // Rows about to reload show it as they do.
-            if shownVersion == pane.stateVersion, listing != nil { refreshRows() }
+            if !listChanged, listing != nil { refreshRows() }
         }
-        if shownVersion != pane.stateVersion {
+        if listChanged {
             shownVersion = pane.stateVersion
+            shownTree = tree
+            shownTreeVersion = tree?.version
             readCutNames()
             let shown = listing
-            listing = pane.state.listing
+            if let tree {
+                listing = tree.listing(of: pane)
+            } else {
+                listing = pane.state.listing
+            }
             if shown != nil, listing != nil, pane.location == shownLocation {
                 refreshRows()
             } else {
@@ -308,7 +388,7 @@ public final class ListingViewController: NSViewController, NSTableViewDataSourc
             reloaded = true
             updateThumbnails()
         }
-        let rows = listing.map { pane.selection.rows(in: $0) } ?? []
+        let rows = selectedRows
         let rowsChanged = rows != tableView.selectedRowIndexes
         if rowsChanged {
             tableView.selectRowIndexes(rows, byExtendingSelection: false)
@@ -323,8 +403,9 @@ public final class ListingViewController: NSViewController, NSTableViewDataSourc
             shownOrder = (listing.column, listing.ascending, listing.filter)
             scrollsToCursorAfterReload = true
         }
-        let cursorMoved = pane.selection.cursor != shownCursor
-        shownCursor = pane.selection.cursor
+        let cursor = cursor
+        let cursorMoved = cursor != shownCursor
+        shownCursor = cursor
         let centers = pane.centeringRequest != shownCenteringRequest
         shownCenteringRequest = pane.centeringRequest
         if reloaded, listing != nil, let origin = pendingScrollOrigin {
@@ -332,24 +413,24 @@ public final class ListingViewController: NSViewController, NSTableViewDataSourc
             scrollsToCursorAfterReload = false
             scroll(to: origin)
         } else if reloaded {
-            guard scrollsToCursorAfterReload, let listing else { return }
-            if pane.selection.cursorRow(in: listing) != nil {
+            guard scrollsToCursorAfterReload, listing != nil else { return }
+            if cursorRow != nil {
                 scrollsToCursorAfterReload = false
                 scrollToCursorInTheNextPass()
             } else if case .loaded = pane.state {
                 // The cursor isn't in the folder, so there is nothing to scroll to.
                 scrollsToCursorAfterReload = false
             }
-        } else if centers, let listing, let row = pane.selection.cursorRow(in: listing) {
+        } else if centers, listing != nil, let row = cursorRow {
             center(row)
-        } else if cursorMoved, let listing, let row = pane.selection.cursorRow(in: listing) {
+        } else if cursorMoved, listing != nil, let row = cursorRow {
             tableView.scrollRowToVisible(row)
         }
     }
 
     /// Scrolls the cursor's row into view, as a move of the cursor does.
     func scrollToCursor() {
-        guard let listing, let row = pane.selection.cursorRow(in: listing) else { return }
+        guard listing != nil, let row = cursorRow else { return }
         tableView.scrollRowToVisible(row)
     }
 
@@ -429,11 +510,20 @@ public final class ListingViewController: NSViewController, NSTableViewDataSourc
         cutNames = clipboard?.cutNames(in: pane.location) ?? []
     }
 
-    /// Dims the rows on screen that the new cut holds, and undims the ones it left.
+    /// Whether `item`'s row draws dimmed: the cut holds its entry. An expanded folder's rows
+    /// ask the clipboard for their own folder's names, which it keeps once read.
+    private func isCut(_ item: ListingItem) -> Bool {
+        let names =
+            item.pane === pane ? cutNames : clipboard?.cutNames(in: item.pane.location) ?? []
+        return names.contains(item.entry.name)
+    }
+
+    /// Dims the rows on screen that the new cut holds, and undims the ones it left. With
+    /// folders expanded, any change of the cut may change their rows.
     private func cutDidChange() {
         let shown = cutNames
         readCutNames()
-        guard cutNames != shown, listing != nil else { return }
+        guard cutNames != shown || tree != nil, listing != nil else { return }
         refreshRows()
     }
 
@@ -445,8 +535,8 @@ public final class ListingViewController: NSViewController, NSTableViewDataSourc
         let generation = scrollGeneration
         DispatchQueue.main.async { [weak self] in
             MainActor.assumeIsolated {
-                guard let self, self.scrollGeneration == generation, let listing = self.listing,
-                    let row = self.pane.selection.cursorRow(in: listing)
+                guard let self, self.scrollGeneration == generation, self.listing != nil,
+                    let row = self.cursorRow
                 else { return }
                 self.tableView.scrollRowToVisible(row)
             }
@@ -533,6 +623,8 @@ public final class ListingViewController: NSViewController, NSTableViewDataSourc
         forSendType sendType: NSPasteboard.PasteboardType?,
         returnType: NSPasteboard.PasteboardType?
     ) -> Any? {
+        // The pane holding the selection: an expanded folder's for a nested row.
+        let pane = pane.commandPane
         if returnType == nil, let sendType, Self.serviceSendTypes.contains(sendType),
             pane.state.listing != nil, !pane.selection.isEmpty, !pane.selectsUnmountedShare,
             !pane.selectsAcrossFolders
@@ -647,7 +739,7 @@ public final class ListingViewController: NSViewController, NSTableViewDataSourc
     // MARK: Rows
 
     public func numberOfRows(in tableView: NSTableView) -> Int {
-        listing?.count ?? 0
+        tree?.count ?? listing?.count ?? 0
     }
 
     /// Sorts the pane after a header click, which sets the clicked column's descriptor first.
@@ -666,10 +758,9 @@ public final class ListingViewController: NSViewController, NSTableViewDataSourc
     /// multi-row selection leaves the table's rows as they are until mouse up, so a drag takes
     /// them all; nothing is reported then.
     public func tableViewSelectionIsChanging(_ notification: Notification) {
-        guard !isShowingPane, let listing,
-            tableView.selectedRowIndexes != pane.selection.rows(in: listing)
+        guard !isShowingPane, listing != nil, tableView.selectedRowIndexes != selectedRows
         else { return }
-        reportTableSelection(in: listing)
+        reportTableSelection()
     }
 
     /// Reports a selection the table changed itself, by a click, Shift-click, Cmd-click or drag,
@@ -677,19 +768,26 @@ public final class ListingViewController: NSViewController, NSTableViewDataSourc
     /// cursor, or with no click the row the table selected last. A Shift-click keeps the pane's
     /// anchor, so Shift-↑ and Shift-↓ extend from where the range started; any other click puts
     /// the anchor on the cursor. The pane takes the table's rows as they are and names them off
-    /// the main thread. The changes of one press are one step of the selection history.
+    /// the main thread. The changes of one press are one step of the selection history. With
+    /// folders expanded, each row goes to its own folder's pane (`ListTree.select(rows:)`).
     public func tableViewSelectionDidChange(_ notification: Notification) {
-        guard !isShowingPane, let listing else { return }
-        reportTableSelection(in: listing)
+        guard !isShowingPane, listing != nil else { return }
+        reportTableSelection()
     }
 
-    private func reportTableSelection(in listing: Listing) {
+    private func reportTableSelection() {
         let row =
-            (0..<listing.count).contains(tableView.clickedRow)
+            (0..<numberOfRows(in: tableView)).contains(tableView.clickedRow)
             ? tableView.clickedRow : tableView.selectedRow
+        let keepsAnchor = currentModifierFlags().contains(.shift)
+        if let tree {
+            tree.select(
+                rows: tableView.selectedRowIndexes, cursorRow: row >= 0 ? row : nil,
+                keepsAnchor: keepsAnchor, as: .press(tableView.pressCount))
+            return
+        }
         let cursor = item(atRow: row).map { ExactName($0.entry.name) }
-        let anchor =
-            currentModifierFlags().contains(.shift) ? pane.selection.anchor ?? cursor : cursor
+        let anchor = keepsAnchor ? pane.selection.anchor ?? cursor : cursor
         pane.select(
             rows: tableView.selectedRowIndexes, cursor: cursor, anchor: anchor,
             as: .press(tableView.pressCount))
@@ -703,8 +801,8 @@ public final class ListingViewController: NSViewController, NSTableViewDataSourc
         guard let item = item(atRow: tableView.clickedRow) else { return }
         let entry = item.entry
         let name = ExactName(entry.name)
-        if !pane.selection.contains(name) {
-            pane.select(Selection([name], cursor: name))
+        if !item.pane.selection.contains(name) {
+            item.pane.select(Selection([name], cursor: name))
         }
         if entry.type == .directory, currentModifierFlags().contains(.command) {
             // A server's row opens only while its share is mounted where the row says.
@@ -732,11 +830,12 @@ public final class ListingViewController: NSViewController, NSTableViewDataSourc
         var ejectable: SidebarVolume?
         if let item = item(atRow: row) {
             let name = ExactName(item.entry.name)
-            if !pane.selection.contains(name) {
-                pane.select(Selection([name], cursor: name))
+            // The row's own folder's pane, an expanded folder's for a nested row.
+            if !item.pane.selection.contains(name) {
+                item.pane.select(Selection([name], cursor: name))
             }
             items =
-                pane.selectsUnmountedShare
+                pane.commandPane.selectsUnmountedShare
                 ? ContextMenuBuilder.unmountedShareItems : ContextMenuBuilder.rowItems
             ejectable = ejectableVolume(item)
         } else if pane.containingTrail != nil, !pane.selection.isEmpty {
@@ -747,7 +846,7 @@ public final class ListingViewController: NSViewController, NSTableViewDataSourc
             // Share… is in the menu only while each selected row has its URL.
             menu = try ContextMenuBuilder.build(
                 items, registry: tableView.registry, target: tableView,
-                selection: ClipboardCommands.selectedURLs(in: pane) ?? [])
+                selection: ClipboardCommands.selectedURLs(in: pane.commandPane) ?? [])
         } catch {
             preconditionFailure("\(error)")
         }
@@ -959,14 +1058,64 @@ public final class ListingViewController: NSViewController, NSTableViewDataSourc
                 ? iconCache.shareIcon(for: self) { [weak self] in self?.shareIconDidLoad() }
                 : keptThumbnail(item).map(NSImage.init(thumbnail:))
                     ?? iconCache.icon(for: item.listing.kind(atRow: item.row).type)
+            if !showsNamesOnly {
+                ListingCellLayout.indent(cell, depth: item.depth, rows: rows)
+                showDisclosure(for: item, in: cell)
+            }
             showFolderChevron(Self.showsChevron(entry), in: cell)
             showEjectButton(for: item, in: cell)
             showTagDots(entry.tagLabels, in: cell)
             showConnectingSpinner(entry.name == shownConnecting, in: cell)
             showNotDownloadedBadge(entry.isDataless, in: cell)
-            cell.textField?.isHidden = entry.name == coveredName
+            cell.textField?.isHidden = covers(item)
         }
-        cell.alphaValue = cutNames.contains(entry.name) ? Opacity.dimmed : 1
+        cell.alphaValue = isCut(item) ? Opacity.dimmed : 1
+    }
+
+    /// Whether `item`'s row shows a disclosure triangle: a folder's in a folder, not a
+    /// package's, a link's or a server's share, and not in filtered rows, which show no
+    /// folder's rows (0148-list-tree.md).
+    private static func showsDisclosure(_ item: ListingItem) -> Bool {
+        item.entry.type == .directory && item.pane.location.isFolder
+            && item.listing.filter.isEmpty
+    }
+
+    /// Whether `item`'s row is an expanded folder's.
+    private func isExpanded(_ item: ListingItem) -> Bool {
+        tree?.branch(named: item.entry.name, in: item.pane) != nil
+    }
+
+    /// Shows the name cell's disclosure triangle for `item`, pointing down while its folder is
+    /// expanded, or hides it.
+    private func showDisclosure(for item: ListingItem, in cell: NSTableCellView) {
+        guard let button = (cell as? ListingNameCellView)?.disclosureButton else {
+            preconditionFailure("the list's name cell has no disclosure triangle: \(cell)")
+        }
+        let shown = Self.showsDisclosure(item)
+        button.isHidden = !shown
+        guard shown else { return }
+        if button.target == nil {
+            button.target = self
+            button.action = #selector(disclosureClicked(_:))
+        }
+        button.state = isExpanded(item) ? .on : .off
+    }
+
+    /// Expands or collapses the folder of the row whose triangle was clicked; with Option, its
+    /// whole subtree, as Finder does. The press goes to the triangle, not the table, so the
+    /// selection stays as it was.
+    @objc private func disclosureClicked(_ sender: NSButton) {
+        guard let item = item(atRow: tableView.row(for: sender)) else {
+            preconditionFailure("a disclosure triangle sits outside the rows")
+        }
+        let all = currentModifierFlags().contains(.option)
+        if isExpanded(item) {
+            item.pane.collapse(item.entry.name, all: all)
+        } else {
+            item.pane.expand(item.entry.name, all: all)
+        }
+        // The click flipped the triangle itself; an expand that did nothing flips it back.
+        sender.state = isExpanded(item) ? .on : .off
     }
 
     /// What `column`'s cell shows for `item`.
@@ -1046,6 +1195,11 @@ public final class ListingViewController: NSViewController, NSTableViewDataSourc
             parts.append(Self.notDownloadedLabel)
         }
         rowView.setAccessibilityLabel(parts.joined(separator: ", "))
+        // How deep the row sits and whether its folder is open, as an outline's rows say.
+        if !showsNamesOnly {
+            rowView.setAccessibilityDisclosureLevel(item.depth)
+            rowView.setAccessibilityDisclosed(Self.showsDisclosure(item) && isExpanded(item))
+        }
     }
 
     /// The names `readFileLabels` read, kept: a read takes about 3 µs, and a tagged row's label
@@ -1153,8 +1307,9 @@ public final class ListingViewController: NSViewController, NSTableViewDataSourc
     }
 
     /// The frame of `row`'s name label, in the table's coordinates: in the Name column after
-    /// the icon, centered in the row, and ending where `ListingCellLayout.fitName` ends it for the
-    /// row's entry.
+    /// the icon, which a list's row has after its disclosure triangle and its depth's indent,
+    /// centered in the row, and ending where `ListingCellLayout.fitName` ends it for the row's
+    /// entry.
     func nameFrame(atRow row: Int) -> NSRect {
         guard let item = item(atRow: row) else {
             preconditionFailure("no row \(row) to frame the name of")
@@ -1163,6 +1318,7 @@ public final class ListingViewController: NSViewController, NSTableViewDataSourc
         precondition(column >= 0, "the table has no Name column")
         let cell = tableView.frameOfCell(atColumn: column, row: row)
         let entry = item.entry
+        let nameX = rows.nameX + (showsNamesOnly ? 0 : ListingCellLayout.leading(depth: item.depth))
         let shownRoom = showsNamesOnly && Self.showsChevron(entry) ? chevronRoom : nil
         let eject = ejectableVolume(item) != nil
         var tagDotsX: Double?
@@ -1171,13 +1327,12 @@ public final class ListingViewController: NSViewController, NSTableViewDataSourc
                 cellWidth: cell.width, columnChevronRoom: showsNamesOnly ? chevronRoom : nil,
                 chevronRoom: shownRoom, badge: entry.isDataless, eject: eject)
             tagDotsX = ListingCellLayout.tagDotsX(
-                nameX: rows.nameX, nameWidth: ListingCellLayout.nameWidth(entry.name),
+                nameX: nameX, nameWidth: ListingCellLayout.nameWidth(entry.name),
                 width: RowTagDotsView.size(count: entry.tagLabels.count).width, end: end)
         }
         let end = ListingCellLayout.nameEnd(
             cellWidth: cell.width, chevronRoom: shownRoom, badge: entry.isDataless,
             eject: eject, tagDotsX: tagDotsX)
-        let nameX = rows.nameX
         let labelHeight = ListingCellLayout.labelHeight
         return NSRect(
             x: cell.minX + nameX, y: cell.minY + (cell.height - labelHeight) / 2,
@@ -1226,7 +1381,7 @@ public final class ListingViewController: NSViewController, NSTableViewDataSourc
         ListingCellLayout.makeCell(
             for: column, rows: rows,
             chevronImage: showsNamesOnly && column == .name ? iconCache.folderChevron : nil,
-            chevronRoom: chevronRoom)
+            chevronRoom: chevronRoom, disclosure: !showsNamesOnly && column == .name)
     }
 }
 
@@ -1239,7 +1394,8 @@ extension ListingViewController: @preconcurrency NSServicesMenuRequestor {
     public func writeSelection(
         to pboard: NSPasteboard, types: [NSPasteboard.PasteboardType]
     ) -> Bool {
-        guard let urls = ClipboardCommands.selectedURLs(in: pane), !urls.isEmpty else {
+        guard let urls = ClipboardCommands.selectedURLs(in: pane.commandPane), !urls.isEmpty
+        else {
             return false
         }
         PasteboardFileClipboard(pasteboard: pboard).write(urls)

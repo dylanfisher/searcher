@@ -285,7 +285,8 @@ private struct TextFieldWindow {
     let view = try #require(menu.items.first { $0.title == "View" }?.submenu)
     #expect(
         view.items.filter { !$0.isHidden }.map(\.title) == [
-            "as List", "as Columns", "Columns Start at Home Folder", "", "Show Sidebar",
+            "as List", "as Columns", "Columns Start at Home Folder", "", "Expand All",
+            "Collapse All", "", "Show Sidebar",
             "Focus Sidebar", "Show Favorites in Sidebar", "Show Locations in Sidebar",
             "Show Workspaces in Sidebar", "Show Toolbar", "Show Status Bar", "",
             "Show Hidden Files",

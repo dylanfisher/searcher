@@ -22,7 +22,9 @@ or whether the table or the listing decides the sort when a new listing arrives.
   selection by name. (Amended 2026-12-07: once a folder is expanded, the rows come from the
   pane's `ListTree`, the pane's own rows with each expanded folder's under its row, each in the
   pane's sort; `Pane.setSort` sorts every expanded folder too. See
-  [0148](0148-list-tree.md).)
+  [0148](0148-list-tree.md). Amended again 2026-12-07, TV.4: with a tree, `paneDidChange()`
+  reloads when the tree's `version` moves, not the pane's `stateVersion`, and selects the
+  tree's selected rows, every folder's.)
 - **Sizes** use `ByteCountFormatter` with the file count style and every unit allowed, which reads
   "Zero bytes", "500 bytes" and "4.2 MB" with "KB" as Finder writes it. Anything without a size
   reads "--".

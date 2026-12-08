@@ -1,0 +1,463 @@
+import AppKit
+import Base
+import BrowserTestSupport
+import Foundation
+import TestSupport
+import Testing
+
+@testable import Browser
+@testable import Interface
+
+// The list's disclosure triangles, indented rows and expand keys, through a real window: its
+// pane and list over a real temporary folder, the real listing service, icon cache and folder
+// monitors, and the app's queue (0148-list-tree.md).
+
+/// A window at a temporary folder holding `paths`, a folder's ending in a slash, its list pane
+/// focused, its list and its folders watched. By default: `a.txt`, `docs` with `inner.txt`,
+/// `sub` holding `deep.txt` and `zeta.txt`, and `other.txt`.
+@MainActor
+private struct TreeView {
+    let folder: TemporaryFolder
+    let pane: Pane
+    let controller: BrowserWindowController
+    let paneController: PaneViewController
+
+    init(
+        _ paths: [String] = [
+            "a.txt", "docs/", "docs/inner.txt", "docs/sub/", "docs/sub/deep.txt",
+            "docs/zeta.txt", "other.txt",
+        ]
+    ) async throws {
+        folder = try TemporaryFolder("ListTreeViewTests")
+        for path in paths {
+            let url = folder.url.appending(path: path)
+            if path.hasSuffix("/") {
+                try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false)
+            } else {
+                try Data(path.utf8).write(to: url)
+            }
+        }
+        let settings = untouchedSettings()
+        let pane = Pane(
+            location: Location(path: folder.url.path), service: ListingService(),
+            systemActions: StubSystemActions(), settings: settings, isFocused: true)
+        self.pane = pane
+        let queue = FileOperationQueue(prompts: .unexpected) { _ in }
+        var made: [PaneViewController] = []
+        controller = BrowserWindowController(
+            workspace: Workspace(tab: Tab(pane: pane)), workspaces: WorkspaceList(),
+            favorites: Favorites(settings: settings),
+            volumes: StubSidebarVolumes([]).list(), settings: settings, fileOperations: queue,
+            clipboard: CutState(clipboard: MemoryClipboard()),
+            takePaneController: { _, pane in
+                let controller = PaneViewController(
+                    pane: pane, iconCache: .shared, formatter: .init(),
+                    tableView: ListingTableView(), monitorsFolders: true)
+                made.append(controller)
+                return controller
+            })
+        let window = try #require(controller.window)
+        window.contentView?.layoutSubtreeIfNeeded()
+        paneController = try #require(made.first)
+        list.tableView.registry = try AppCommands.registry()
+        // No real event is being handled: no modifier is held unless a test says so.
+        list.currentModifierFlags = { [] }
+        await settle { pane.state.isLoaded && pane.monitor != nil }
+    }
+
+    var list: ListingViewController { paneController.listingViewController }
+    var table: ListingTableView { list.tableView }
+
+    /// The expanded folder `docs`'s pane.
+    var docs: Pane {
+        get throws { try #require(pane.listTree?.branch(named: "docs", in: pane)).pane }
+    }
+
+    func url(_ path: String) -> URL { folder.url.appending(path: path) }
+
+    /// The table's rows: each one's name and depth, as the list shows them.
+    var rows: [Row] {
+        (0..<table.numberOfRows).compactMap { row in
+            list.item(atRow: row).map { Row(name: $0.entry.name, depth: $0.depth) }
+        }
+    }
+
+    struct Row: Equatable {
+        let name: String
+        let depth: Int
+    }
+
+    /// The table row showing `name`, the first one of that name.
+    func row(_ name: String) throws -> Int {
+        try #require(rows.firstIndex { $0.name == name })
+    }
+
+    /// The name cell of `name`'s row, laid out as on screen.
+    func nameCell(_ name: String) throws -> ListingNameCellView {
+        controller.window?.contentView?.layoutSubtreeIfNeeded()
+        table.layoutSubtreeIfNeeded()
+        let column = table.column(withIdentifier: SortColumn.name.identifier)
+        return try #require(
+            table.view(atColumn: column, row: try row(name), makeIfNecessary: true)
+                as? ListingNameCellView)
+    }
+
+    /// Stops every monitor before the folder goes.
+    func stop() {
+        pane.monitor?.stop()
+        for branch in pane.listTree?.branchPanes ?? [] { branch.monitor?.stop() }
+    }
+}
+
+@MainActor
+private func selectAlone(_ name: String, in pane: Pane) {
+    pane.select(Selection([ExactName(name)], cursor: ExactName(name)))
+}
+
+/// The settled names `pane` has selected; empty while the selection settles.
+@MainActor
+private func selectedNames(_ pane: Pane) -> Set<String> {
+    guard pane.selection.isSettled, case .only(let names) = pane.selection.members else {
+        return []
+    }
+    return Set(names.map(\.name))
+}
+
+private let docsOpen: [TreeView.Row] = [
+    .init(name: "a.txt", depth: 0), .init(name: "docs", depth: 0),
+    .init(name: "inner.txt", depth: 1), .init(name: "sub", depth: 1),
+    .init(name: "zeta.txt", depth: 1), .init(name: "other.txt", depth: 0),
+]
+
+/// → on a folder shows its rows under it, a level in, sorted by the list's column; the
+/// selection stays on the folder and its triangle points down.
+@MainActor @Test func rightArrowOnAFolderShowsItsRowsIndentedUnderIt() async throws {
+    let view = try await TreeView()
+    defer { view.stop() }
+    selectAlone("docs", in: view.pane)
+
+    view.table.run(ColumnCommands.intoFolder.id)
+
+    await settle { view.rows.count == 6 }
+    #expect(view.rows == docsOpen)
+    let top = try view.nameCell("a.txt")
+    let nested = try view.nameCell("inner.txt")
+    let topText = try #require(top.textField).frame.minX
+    let nestedText = try #require(nested.textField).frame.minX
+    // Text fields may sit a hair off their whole points.
+    #expect(abs(nestedText - topText - ListingCellLayout.indentPerLevel) < 0.01)
+    let topIcon = try #require(top.imageView).frame.minX
+    #expect(try #require(nested.imageView).frame.minX - topIcon == ListingCellLayout.indentPerLevel)
+    let nestedName = view.list.nameFrame(atRow: try view.row("inner.txt")).minX
+    let topName = view.list.nameFrame(atRow: try view.row("a.txt")).minX
+    #expect(abs(nestedName - topName - ListingCellLayout.indentPerLevel) < 0.01)
+    let triangle = try #require(try view.nameCell("docs").disclosureButton)
+    #expect(!triangle.isHidden && triangle.state == .on)
+    #expect(try #require(try view.nameCell("sub").disclosureButton).state == .off)
+    #expect(try #require(top.disclosureButton).isHidden)
+    #expect(selectedNames(view.pane) == ["docs"])
+}
+
+/// A file made on disk in an expanded folder shows in its rows: the folder's pane is watched.
+@MainActor @Test func aFileMadeInAnExpandedFolderAppearsThroughItsMonitor() async throws {
+    let view = try await TreeView()
+    defer { view.stop() }
+    view.pane.expand("docs")
+    let docs = try view.docs
+    await settle { view.rows.count == 6 && docs.monitor != nil }
+
+    let url = view.url("docs/new.txt")
+    try await Task.detached { try Data().write(to: url) }.value
+
+    await settle { view.rows.contains(.init(name: "new.txt", depth: 1)) }
+    #expect(try view.row("new.txt") == view.row("inner.txt") + 1)
+}
+
+/// ← on an expanded folder takes its rows away; on a row inside it, nothing collapses, as in
+/// Finder.
+@MainActor @Test func leftArrowCollapsesTheSelectedFolder() async throws {
+    let view = try await TreeView()
+    defer { view.stop() }
+    view.pane.expand("docs")
+    await settle { view.rows.count == 6 }
+    selectAlone("inner.txt", in: try view.docs)
+
+    view.table.run(ColumnCommands.toParent.id)
+
+    #expect(view.rows == docsOpen)
+    selectAlone("docs", in: view.pane)
+    view.table.run(ColumnCommands.toParent.id)
+    #expect(view.rows.map(\.name) == ["a.txt", "docs", "other.txt"])
+}
+
+/// A click on a folder's triangle expands it and a second collapses it, and the selection
+/// stays where it was; an Option-click expands every folder below it too.
+@MainActor @Test func aClickOnATriangleTogglesItsFolderAndKeepsTheSelection() async throws {
+    let view = try await TreeView()
+    defer { view.stop() }
+    selectAlone("a.txt", in: view.pane)
+    await settle { selectedNames(view.pane) == ["a.txt"] }
+
+    try #require(try view.nameCell("docs").disclosureButton).performClick(nil)
+
+    await settle { view.rows.count == 6 }
+    #expect(view.rows == docsOpen)
+    #expect(selectedNames(view.pane) == ["a.txt"])
+    #expect(view.table.selectedRowIndexes == [try view.row("a.txt")])
+    try #require(try view.nameCell("docs").disclosureButton).performClick(nil)
+    #expect(view.rows.map(\.name) == ["a.txt", "docs", "other.txt"])
+    #expect(selectedNames(view.pane) == ["a.txt"])
+
+    view.list.currentModifierFlags = { .option }
+    try #require(try view.nameCell("docs").disclosureButton).performClick(nil)
+
+    await settle { view.rows.contains(.init(name: "deep.txt", depth: 2)) }
+    #expect(selectedNames(view.pane) == ["a.txt"])
+}
+
+/// Option-→ expands the selected folder and every folder below it; Option-← collapses it and
+/// forgets them, so a plain → then shows its own rows alone.
+@MainActor @Test func expandAllAndCollapseAllActOnTheSubtree() async throws {
+    let view = try await TreeView()
+    defer { view.stop() }
+    selectAlone("docs", in: view.pane)
+
+    view.table.run(ViewCommands.expandAll.id)
+
+    await settle { view.rows.count == 7 }
+    #expect(try view.row("deep.txt") == view.row("sub") + 1)
+    #expect(view.rows[try view.row("deep.txt")].depth == 2)
+    view.table.run(ViewCommands.collapseAll.id)
+    #expect(view.rows.count == 3)
+    view.table.run(ColumnCommands.intoFolder.id)
+    await settle { view.rows.count == 6 }
+    #expect(view.rows == docsOpen)
+}
+
+/// Rename on a row of an expanded folder renames that folder's file, through the name field
+/// over its row.
+@MainActor @Test func renameOnANestedRowRenamesTheNestedFile() async throws {
+    let view = try await TreeView()
+    defer { view.stop() }
+    view.pane.expand("docs")
+    await settle { view.rows.count == 6 }
+    let docs = try view.docs
+    selectAlone("inner.txt", in: docs)
+    await settle { selectedNames(docs) == ["inner.txt"] && docs.monitor != nil }
+    #expect(view.table.canRunCommand(FileCommands.rename.id))
+
+    view.table.run(FileCommands.rename.id)
+
+    let rename = view.list.renameField
+    #expect(rename.isEditing)
+    #expect(rename.field.stringValue == "inner.txt")
+    let field = rename.field.frame
+    let name = view.list.nameFrame(atRow: try view.row("inner.txt"))
+    let clip = try #require(view.table.enclosingScrollView?.contentView)
+    #expect(clip.convert(name, from: view.table).minX == field.minX)
+    let editor = try #require(view.controller.window?.firstResponder as? NSTextView)
+    editor.insertText("renamed", replacementRange: NSRange(location: NSNotFound, length: 0))
+    #expect(
+        rename.control(
+            rename.field, textView: editor,
+            doCommandBy: #selector(NSResponder.insertNewline(_:))))
+
+    await settle { FileManager.default.fileExists(atPath: view.url("docs/renamed.txt").path) }
+    #expect(!FileManager.default.fileExists(atPath: view.url("docs/inner.txt").path))
+    #expect(FileManager.default.fileExists(atPath: view.url("a.txt").path))
+    await settle { view.rows.contains(.init(name: "renamed.txt", depth: 1)) }
+    await settle { selectedNames(docs) == ["renamed.txt"] }
+}
+
+/// A click on a row just after a patch in an expanded folder above it moved the rows below
+/// selects the row clicked, in its own folder's pane.
+@MainActor @Test func aClickRightAfterAPatchAboveSelectsTheRowClicked() async throws {
+    let view = try await TreeView()
+    defer { view.stop() }
+    view.pane.expand("docs")
+    let docs = try view.docs
+    await settle { view.rows.count == 6 && docs.monitor != nil }
+    let url = view.url("docs/added.txt")
+    try await Task.detached { try Data().write(to: url) }.value
+    await settle { view.rows.count == 7 }
+
+    view.table.selectRowIndexes([try view.row("other.txt")], byExtendingSelection: false)
+
+    await settle { selectedNames(view.pane) == ["other.txt"] }
+    #expect(docs.selection.isEmpty)
+    view.table.selectRowIndexes([try view.row("zeta.txt")], byExtendingSelection: false)
+    await settle { selectedNames(docs) == ["zeta.txt"] }
+    #expect(view.pane.selection.isEmpty)
+    #expect(view.table.selectedRowIndexes == [try view.row("zeta.txt")])
+}
+
+/// A Shift-click from a row of an expanded folder to a row below it selects in both folders.
+@MainActor @Test func aShiftClickAcrossAFolderBorderSelectsInBothFolders() async throws {
+    let view = try await TreeView()
+    defer { view.stop() }
+    view.pane.expand("docs")
+    await settle { view.rows.count == 6 }
+    let docs = try view.docs
+    selectAlone("zeta.txt", in: docs)
+    view.list.currentModifierFlags = { .shift }
+
+    view.table.selectRowIndexes(
+        IndexSet(try view.row("zeta.txt")...(try view.row("other.txt"))),
+        byExtendingSelection: false)
+
+    await settle {
+        selectedNames(docs) == ["zeta.txt"] && selectedNames(view.pane) == ["other.txt"]
+    }
+    #expect(view.pane.selectsAcrossFolders)
+    #expect(docs.selection.anchor == ExactName("zeta.txt"))
+}
+
+/// Go to Item on a row of an expanded folder scrolls that row to the middle of the list.
+@MainActor @Test func goToItemInAnExpandedFolderCentersItsRow() async throws {
+    let names = (0..<200).map { "docs/f\(1000 + $0).txt" }
+    let view = try await TreeView(["docs/"] + names + ["zz.txt"])
+    defer { view.stop() }
+    view.pane.expand("docs")
+    await settle { view.rows.count == 202 }
+    let row = try view.row("f1150.txt")
+    #expect(!view.table.visibleRect.intersects(view.table.rect(ofRow: row)))
+
+    try view.docs.jump(to: "f1150.txt")
+
+    let visible = view.table.visibleRect
+    let middle = view.table.rect(ofRow: row).midY
+    #expect(middle > visible.minY + visible.height / 4)
+    #expect(middle < visible.maxY - visible.height / 4)
+}
+
+/// Back in the list from column view, the rows are the folder's own, with nothing expanded.
+@MainActor @Test func switchingToColumnsAndBackShowsAFlatList() async throws {
+    let view = try await TreeView()
+    defer { view.stop() }
+    view.pane.expand("docs")
+    await settle { view.rows.count == 6 }
+
+    view.pane.setViewMode(.column)
+    view.pane.setViewMode(.list)
+
+    await settle { view.pane.state.isLoaded && view.rows.count == 3 }
+    #expect(view.rows.map(\.name) == ["a.txt", "docs", "other.txt"])
+    #expect(view.rows.allSatisfy { $0.depth == 0 })
+    #expect(view.pane.listTree == nil)
+    #expect(try #require(try view.nameCell("docs").disclosureButton).state == .off)
+}
+
+/// Each row tells accessibility how deep it sits and whether its folder is open
+/// (0040-list-accessibility.md).
+@MainActor @Test func rowsReportTheirDisclosureLevelAndState() async throws {
+    let view = try await TreeView()
+    defer { view.stop() }
+    view.pane.expand("docs")
+    await settle { view.rows.count == 6 }
+    view.controller.window?.contentView?.layoutSubtreeIfNeeded()
+    view.table.layoutSubtreeIfNeeded()
+
+    func rowView(_ name: String) throws -> NSTableRowView {
+        try #require(view.table.rowView(atRow: try view.row(name), makeIfNecessary: false))
+    }
+    #expect(try rowView("inner.txt").accessibilityDisclosureLevel() == 1)
+    #expect(try rowView("docs").accessibilityDisclosureLevel() == 0)
+    #expect(try rowView("docs").isAccessibilityDisclosed())
+    #expect(try !rowView("sub").isAccessibilityDisclosed())
+}
+
+/// Typing "ac" where "a" lands in an expanded folder's rows keeps the "a": the query goes on in
+/// the list's rows.
+@MainActor @Test func typeSelectGoesOnWhenItsFirstLetterLandsInAFolder() async throws {
+    let view = try await TreeView(["docs/", "docs/ab.txt", "docs/ac.txt", "zz.txt"])
+    defer { view.stop() }
+    view.pane.expand("docs")
+    await settle { view.rows.count == 4 }
+    var beeps = 0
+    view.table.beep = { beeps += 1 }
+
+    view.table.keyDown(with: try keyEvent("a"))
+    view.table.keyDown(with: try keyEvent("c"))
+
+    #expect(view.table.typeSelect.query == "ac")
+    #expect(try view.docs.selectedEntries.map(\.name) == ["ac.txt"])
+    #expect(beeps == 0)
+}
+
+/// The status bar counts a selection in an expanded folder's rows.
+@MainActor @Test func theStatusBarCountsANestedSelection() async throws {
+    let view = try await TreeView()
+    defer { view.stop() }
+    view.pane.expand("docs")
+    await settle { view.rows.count == 6 }
+
+    selectAlone("inner.txt", in: try view.docs)
+
+    await settle { view.controller.statusBar.text.hasPrefix("1 of 3 selected") }
+}
+
+/// The row menu of a nested row selects that row in its own folder, and Copy, services and
+/// Quick Look take its file.
+@MainActor @Test func theRowMenuServicesAndQuickLookTakeANestedRowsFile() async throws {
+    let view = try await TreeView()
+    defer { view.stop() }
+    view.pane.expand("docs")
+    await settle { view.rows.count == 6 }
+    let docs = try view.docs
+
+    _ = view.list.contextMenu(forRow: try view.row("zeta.txt"))
+
+    await settle { selectedNames(docs) == ["zeta.txt"] }
+    #expect(view.pane.selection.isEmpty)
+    #expect(view.list.validRequestor(forSendType: .fileURL, returnType: nil) != nil)
+    let pasteboard = testPasteboard()
+    defer { pasteboard.releaseGlobally() }
+    #expect(view.list.writeSelection(to: pasteboard, types: [.fileURL]))
+    #expect(
+        PasteboardFileClipboard(pasteboard: pasteboard).fileURLs().map(\.path)
+            == [view.url("docs/zeta.txt").path])
+    let quickLook = view.list.quickLook
+    quickLook.begin(StubPanel())
+    #expect(quickLook.itemCount == 1)
+    #expect(quickLook.url(at: 0).path == view.url("docs/zeta.txt").path)
+    quickLook.end()
+}
+
+/// A drop on a folder among an expanded folder's rows goes into it; on any other of its rows
+/// it is refused until TV.5.
+@MainActor @Test func aNestedRowTakesADropOnlyIntoAFolder() async throws {
+    let view = try await TreeView()
+    defer { view.stop() }
+    view.pane.expand("docs")
+    await settle { view.rows.count == 6 }
+    let mounts = MountTable(read: {
+        [VolumeIdentity(device: "/dev/disk3s1", mountPoint: "/", kind: .local)]
+    })
+    await settle { mounts.isRead }
+    view.list.mountTable = mounts
+    let source = try TemporaryFolder("ListTreeViewTests-source")
+    let file = source.url.appending(path: "x.txt")
+    try Data().write(to: file)
+
+    let pasteboard = testPasteboard()
+    defer { pasteboard.releaseGlobally() }
+    let info = dragInfo(of: [file], on: pasteboard)
+    func validate(_ name: String, _ operation: NSTableView.DropOperation) throws
+        -> NSDragOperation
+    {
+        view.list.tableView(
+            view.table, validateDrop: info, proposedRow: try view.row(name),
+            proposedDropOperation: operation)
+    }
+    #expect(try validate("sub", .on) != [])
+    #expect(try validate("zeta.txt", .on) == [])
+    #expect(try validate("zeta.txt", .above) == [])
+    #expect(try validate("other.txt", .on) != [])
+}
+
+/// Stands in for the system Quick Look panel, which never shows.
+@MainActor
+private final class StubPanel: PreviewPanel {
+    var currentPreviewItemIndex = 0
+    func reloadData() {}
+}

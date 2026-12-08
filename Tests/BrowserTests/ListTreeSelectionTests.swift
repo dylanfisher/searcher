@@ -379,7 +379,75 @@ private func selectAlone(_ name: String, in pane: Pane) {
         #expect(selectionWork(panes) - work < 40)
         #expect(tree(pane).mainWork - treeWork < 200)
     }
+
+    /// The rows the list highlights after Select All over two wide expanded folders are every
+    /// flat row, found a run at a time, with no work per row.
+    @MainActor @Test func theSelectedRowsOfSelectAllCostARunPerFolder() async {
+        let fixture = PaneFixture(
+            at: "/w",
+            folders: [
+                "/w": [folder("b1"), folder("b2")], "/w/b1": wideEntries(4_000, prefix: "p"),
+                "/w/b2": wideEntries(4_000, prefix: "q"),
+            ])
+        let pane = fixture.pane
+        await settle { pane.state.isLoaded }
+        pane.expand("b1")
+        pane.expand("b2")
+        await settle { tree(pane).count == 8_002 }
+        pane.commandPane.selectAll()
+        let treeWork = tree(pane).mainWork
+
+        #expect(tree(pane).selectedRows == IndexSet(integersIn: 0..<8_002))
+        #expect(tree(pane).selectedCount == 8_002)
+
+        #expect(tree(pane).mainWork - treeWork < 100)
+    }
 #endif
+
+// MARK: - The list's view
+
+/// → with folders selected in the list's rows and in an expanded folder's expands each.
+@MainActor @Test func expandingTheSelectedFoldersExpandsThemInEveryFolder() async {
+    let fixture = await expandedPane()
+    let pane = fixture.pane
+    let docs = branchPane("docs", in: pane, of: pane)
+    selectAlone("sub", in: docs)
+    pane.commandPane.moveSelection(by: 2, extending: true)
+    #expect(selected(pane) == ["other"])
+
+    pane.expandSelectedFolders()
+
+    await settle { tree(pane).count == 9 }
+    #expect(tree(pane).branch(named: "sub", in: docs) != nil)
+    #expect(tree(pane).branch(named: "other", in: pane) != nil)
+    pane.collapseSelectedFolders()
+    #expect(tree(pane).count == 7)
+    #expect(tree(pane).branch(named: "other", in: pane) == nil)
+}
+
+/// A click's flat rows go to their own folders' panes: rows of one folder are that folder's
+/// alone, and rows across a border are each folder's part, with the cursor on the row clicked.
+@MainActor @Test func aClicksRowsGoToTheirOwnFoldersPanes() async {
+    let fixture = await expandedPane()
+    let pane = fixture.pane
+    let docs = branchPane("docs", in: pane, of: pane)
+    selectAlone("a.txt", in: pane)
+    // a.txt, docs, inner.txt, sub, x.txt, other, z.txt
+    tree(pane).select(rows: [2], cursorRow: 2, keepsAnchor: false, as: .once)
+    await settle { docs.selection.isSettled }
+    #expect(selected(docs) == ["inner.txt"])
+    #expect(pane.selection.isEmpty)
+
+    tree(pane).select(rows: IndexSet(2...5), cursorRow: 5, keepsAnchor: true, as: .once)
+
+    await settle { docs.selection.isSettled && pane.selection.isSettled }
+    #expect(selected(docs) == ["inner.txt", "sub", "x.txt"])
+    #expect(selected(pane) == ["other"])
+    #expect(tree(pane).cursorPane === pane)
+    #expect(tree(pane).cursorRow == 5)
+    #expect(docs.selection.anchor == ExactName("inner.txt"))
+    #expect(tree(pane).selectedRows == IndexSet(2...5))
+}
 
 // MARK: - Selections made outside the tree
 

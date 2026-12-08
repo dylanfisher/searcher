@@ -25,7 +25,8 @@ extension ListingViewController {
 
     /// What a drop does where it is: into the folder of a folder row it is on, to the app of an
     /// app's row, which opens the files, else into the pane's folder, for which the whole list is
-    /// highlighted; a package that isn't an app takes nothing, as a file doesn't. Reads only the
+    /// highlighted; a package that isn't an app takes nothing, as a file doesn't, and an expanded
+    /// folder's rows take nothing but a drop on a folder among them. Reads only the
     /// drag's pasteboard, the listing and the mount table, so it makes no file-system call.
     public func tableView(
         _ tableView: NSTableView, validateDrop info: any NSDraggingInfo, proposedRow row: Int,
@@ -121,6 +122,13 @@ extension ListingViewController {
         var target: Pane? = pane
         var app: Location?
         var folderRow: ListingItem?
+        // A row of an expanded folder takes a drop into a folder it is, and nothing else until
+        // TV.5 puts the rest into its containing folder (0148-list-tree.md).
+        if let item = item(atRow: row), item.depth > 0,
+            dropOperation != .on || item.listing.kind(atRow: item.row).type != .folder
+        {
+            return nil
+        }
         if dropOperation == .on, let item = item(atRow: row) {
             let kind = item.listing.kind(atRow: item.row).type
             if kind == .folder {

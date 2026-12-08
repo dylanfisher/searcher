@@ -74,3 +74,9 @@ selection in one `selectRowIndexes` per change; a second call per change would b
 and the tests that count selection changes per key guard that. A patch or load that shifts the
 selected rows' indexes also makes the table post. Whether VoiceOver reads a row view's label in
 place of its cells is left to Dylan's VoiceOver check.
+
+Amendment (TV.4, 2026-12-07): a list's row view also reports its disclosure level, 0 for the
+list's own rows and one more per expanded folder above it, and whether its folder is expanded,
+set with its label (`setAccessibilityDisclosureLevel`, `setAccessibilityDisclosed`), as an
+outline's rows do. The triangle is an `NSButton` with the disclosure bezel, which AppKit makes a
+disclosure triangle element. Column view's rows report neither ([0148](0148-list-tree.md)).

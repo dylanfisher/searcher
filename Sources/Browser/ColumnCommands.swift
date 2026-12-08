@@ -1,6 +1,6 @@
-/// Moving between columns in column view: → into the column of the selected folder, ← to the
-/// column on the left, adding the parent folder's column past the first. Both do nothing in list
-/// view.
+/// → and ←. In column view: → into the column of the selected folder, ← to the column on the
+/// left, adding the parent folder's column past the first. In list view, as Finder's: → expands
+/// the selected folders and ← collapses them (0148-list-tree.md).
 public enum ColumnCommands: CommandSet {
     public static let intoFolder = Command(
         id: CommandID("column.intoFolder"), title: "Into Selected Folder",
@@ -11,10 +11,18 @@ public enum ColumnCommands: CommandSet {
     public static var bindings: [CommandBinding] {
         [
             CommandBinding(intoFolder) {
-                $0.pane.containingTrail?.moveRight(isKeyRepeat: $0.isKeyRepeat)
+                if let trail = $0.pane.containingTrail {
+                    trail.moveRight(isKeyRepeat: $0.isKeyRepeat)
+                } else if $0.pane.listPane.viewMode == .list {
+                    $0.pane.expandSelectedFolders()
+                }
             },
             CommandBinding(toParent) {
-                $0.pane.containingTrail?.moveLeft(isKeyRepeat: $0.isKeyRepeat)
+                if let trail = $0.pane.containingTrail {
+                    trail.moveLeft(isKeyRepeat: $0.isKeyRepeat)
+                } else if $0.pane.listPane.viewMode == .list {
+                    $0.pane.collapseSelectedFolders()
+                }
             },
         ]
     }

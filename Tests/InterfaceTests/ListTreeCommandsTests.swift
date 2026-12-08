@@ -177,17 +177,18 @@ private func selectAlone(_ names: String..., in pane: Pane) {
     #expect(!exists(window.path("docs/untitled folder")))
 }
 
-/// The rename field edits the list's own rows until TV.5, so Rename is off for a row of an
-/// expanded folder, rather than start the field on no row.
-@MainActor @Test func renameIsOffForARowOfAnExpandedFolder() async throws {
+/// Rename is on for a row of an expanded folder, and opens the name field over that row, in
+/// its own folder's pane (ListTreeViewTests renames through it).
+@MainActor @Test func renameOpensTheFieldOnARowOfAnExpandedFolder() async throws {
     let window = try await TreeWindow()
     selectAlone("inner.txt", in: try window.docs)
 
-    #expect(!window.table.canRunCommand(FileCommands.rename.id))
+    #expect(window.table.canRunCommand(FileCommands.rename.id))
     window.table.run(FileCommands.rename.id)
 
-    selectAlone("a.txt", in: window.pane)
-    #expect(window.table.canRunCommand(FileCommands.rename.id))
+    let rename = window.paneController.listingViewController.renameField
+    #expect(rename.isEditing)
+    #expect(rename.field.stringValue == "inner.txt")
 }
 
 /// Shift-↓ across a border and Shift-↑ back leaves the selection in one folder again, and a

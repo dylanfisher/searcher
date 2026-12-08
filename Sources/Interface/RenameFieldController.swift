@@ -158,9 +158,12 @@ final class RenameFieldController: NSObject, NSTextFieldDelegate {
         }
     }
 
-    /// The entry named `name` in the folder at `location`, renamed through `queue`.
+    /// The entry named `name` in the folder at `location`, `pane`'s, renamed through `queue`.
+    /// The pane is the list's, or an expanded folder's for a row of that folder
+    /// (0148-list-tree.md).
     private struct Edit {
         let name: String
+        let pane: Pane
         let location: Location
         let queue: FileOperationQueue
         /// The workspace of the window the field opened in, whose panel lists the rename.
@@ -188,17 +191,18 @@ final class RenameFieldController: NSObject, NSTextFieldDelegate {
     /// Whether the field shows, editing or showing a new name until its row arrives.
     var isShown: Bool { state.edit != nil }
 
-    private var pane: Pane { list.pane }
     private var table: ListingTableView { list.tableView }
 
-    /// Opens the field on the pane's one selected entry, renaming through `queue`, and gives it
-    /// the keys. Closes a field already open first. Does nothing while a rename runs or the
-    /// field waits for its row: the entry still listed under its old name is gone.
+    /// Opens the field on the one selected entry of the pane commands act on, the list's or an
+    /// expanded folder's, renaming through `queue`, and gives it the keys. Closes a field
+    /// already open first. Does nothing while a rename runs or the field waits for its row: the
+    /// entry still listed under its old name is gone.
     func begin(queue: FileOperationQueue) {
         switch state {
         case .renaming, .waitingForRow: return
         case .idle, .editing: break
         }
+        let pane = list.pane.commandPane
         let entries = pane.selectedEntries
         guard entries.count == 1, let entry = entries.first else {
             preconditionFailure("Rename started with \(entries.count) entries selected")
@@ -206,7 +210,7 @@ final class RenameFieldController: NSObject, NSTextFieldDelegate {
         close()
         editCount += 1
         let edit = Edit(
-            name: entry.name, location: pane.location, queue: queue,
+            name: entry.name, pane: pane, location: pane.location, queue: queue,
             workspace: list.workspaceID, id: editCount)
         state = .editing(edit)
         field.stringValue = entry.name
@@ -216,7 +220,7 @@ final class RenameFieldController: NSObject, NSTextFieldDelegate {
             preconditionFailure("Rename started in a list with no window")
         }
         clipView.addSubview(field)
-        list.coveredName = entry.name
+        list.coveredName = (pane, entry.name)
         guard let row = place() else {
             preconditionFailure("the selected entry \(entry.name) has no row")
         }
@@ -239,12 +243,12 @@ final class RenameFieldController: NSObject, NSTextFieldDelegate {
     /// Puts the field over its row again, or closes it if the row is gone.
     func layout() {
         guard let edit = state.edit else { return }
-        guard pane.location == edit.location, place() != nil else {
+        guard edit.pane.location == edit.location, place() != nil else {
             close()
             return
         }
-        if case .waitingForRow(_, let relisted?) = state, pane.stateVersion != relisted,
-            case .loaded = pane.state
+        if case .waitingForRow(_, let relisted?) = state, edit.pane.stateVersion != relisted,
+            case .loaded = edit.pane.state
         {
             close()
         }
@@ -308,7 +312,7 @@ final class RenameFieldController: NSObject, NSTextFieldDelegate {
             table.window?.makeFirstResponder(table)
         }
         updateEmphasis()
-        let pane = pane
+        let pane = edit.pane
         Task { [weak self] in
             // The click that moved the keys may have taken the pane to another folder first,
             // which closed the field; `rename` names the entry in the pane's folder.
@@ -351,7 +355,7 @@ final class RenameFieldController: NSObject, NSTextFieldDelegate {
     /// the message under it, and returns the row; nil when the rows don't have the entry.
     @discardableResult
     private func place() -> Int? {
-        guard let edit = state.edit, let row = list.listing?.row(named: edit.name),
+        guard let edit = state.edit, let row = list.row(of: edit.pane, named: edit.name),
             let clipView = field.superview
         else { return nil }
         let name = list.nameFrame(atRow: row)
@@ -476,8 +480,8 @@ final class RenameFieldController: NSObject, NSTextFieldDelegate {
                 self.close()
                 return
             }
-            self.pane.reload()
-            self.state = .waitingForRow(edit, relisted: self.pane.stateVersion)
+            edit.pane.reload()
+            self.state = .waitingForRow(edit, relisted: edit.pane.stateVersion)
             self.waitForPatch(edit)
         }
     }

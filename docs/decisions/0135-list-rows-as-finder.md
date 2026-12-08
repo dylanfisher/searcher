@@ -90,3 +90,10 @@ in both apps.
 - The sidebar didn't change under SDK 27: its rows are 24 points in both apps and in both SDK
   linkings (`fb-1028c-1.jpg`, `fb-1029-3.jpg`, `fb-1029-2.jpg`).
 - Finder's list view has a per-folder icon size; 16 × 16 is its default, and the one matched.
+
+Amendment (TV.4, 2026-12-07): every list row leaves 16 points before its icon for a disclosure
+triangle, a file's row too, as Finder's list view leaves it, so the icon starts 18 points into
+the cell and the name 37; each level of an expanded folder's rows moves them 16 points further
+in (`ListingCellLayout.disclosureWidth`, `indentPerLevel`). Both are read from memory of Finder,
+not measured from a screenshot; Dylan checks them by hand ([0148](0148-list-tree.md)). Column
+view is unchanged.

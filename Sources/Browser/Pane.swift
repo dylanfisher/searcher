@@ -533,7 +533,8 @@ public final class Pane {
         if let tree = containingTree { return tree.owner.navigateSelectingFirstRow(to: location) }
         navigate(to: location)
         if let trail = columnTrail { return trail.selectFirstRowOnceListed() }
-        guard selection.isEmpty else { return }
+        // A selection in an expanded folder's rows is kept too.
+        guard commandPane.selection.isEmpty, !selectsAcrossFolders else { return }
         selectsFirstRowAt = selectionVersion
         selectFirstRowIfWanted()
     }
@@ -666,6 +667,24 @@ public final class Pane {
     /// expanded below it for the next expand unless `all` forgets them.
     public func collapse(_ name: String, all: Bool = false) {
         (containingTree ?? listTree)?.collapse(name, in: self, all: all)
+    }
+
+    /// Expands the selected folder rows of the list, in every folder of its tree, as → does in
+    /// list view; with `all`, every folder below them too, as Option-→ does. Packages, links
+    /// and files are left as they are.
+    public func expandSelectedFolders(all: Bool = false) {
+        let list = listPane
+        if let tree = list.listTree { return tree.expandSelectedFolders(all: all) }
+        for entry in list.selectedEntries where entry.type == .directory {
+            list.expand(entry.name, all: all)
+        }
+    }
+
+    /// Collapses the selected expanded folder rows of the list, in every folder of its tree, as
+    /// ← does in list view; with `all`, forgetting what was expanded below them, as Option-←
+    /// does. A selected row inside an expanded folder doesn't collapse that folder.
+    public func collapseSelectedFolders(all: Bool = false) {
+        listPane.listTree?.collapseSelectedFolders(all: all)
     }
 
     /// Closes every expanded folder's pane and drops the tree.

@@ -99,6 +99,7 @@ final class QuickLookController: NSObject, @preconcurrency QLPreviewPanelDataSou
     /// the selection holds a server's row with no location (`Pane.selectsUnmountedShare`) or
     /// rows of several folders (`Pane.selectsAcrossFolders`).
     func toggle() {
+        let pane = pane.commandPane
         if isPanelOpen() {
             closePanel()
         } else if pane.selection.isEmpty || pane.selectsUnmountedShare
@@ -154,11 +155,15 @@ final class QuickLookController: NSObject, @preconcurrency QLPreviewPanelDataSou
     /// Takes the selection's rows as the items, reloading the panel when they or the item shown
     /// changed, or when `reloading`. A provisional selection knows only the rows near the cursor,
     /// so the items wait until the pane settles it off the main thread and reports the change.
-    /// The rows of any other selection are exact, so no names are read.
+    /// The rows of any other selection are exact, so no names are read. With folders expanded,
+    /// the items are the pane holding the selection's, an expanded folder's for a nested row;
+    /// a selection spanning folders shows none until TV.5 (0148-list-tree.md).
     private func refresh(reloading: Bool) {
+        let pane = pane.commandPane
         guard let panel, !pane.selection.isProvisional else { return }
         let listing = pane.state.listing
         var rows = listing.map { pane.selection.rows(in: $0) } ?? []
+        if pane.selectsAcrossFolders { rows = [] }
         var mountPoints: [Int: Location] = [:]
         if case .server = pane.location, let listing {
             for row in rows {

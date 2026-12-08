@@ -111,3 +111,9 @@ field can't be reached, and the tests run the commands with a queue of their own
 row vanishes while the rename runs, the field closes and a failure then isn't shown in the
 field; the operations panel shows it. On a volume that reports no changes the field shows the
 new name over the old row for up to 4 s.
+
+Amendment (TV.4, 2026-12-07): the field opens on the one selected entry of `Pane.commandPane`,
+which for a row of an expanded folder is that folder's pane, and renames in it; it finds its
+row through the list's tree and hides that pane's label only. `nameFrame(atRow:)` adds the
+row's disclosure room and indent, so the field sits over a nested row's name
+([0148](0148-list-tree.md)).

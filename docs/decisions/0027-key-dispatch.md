@@ -67,3 +67,8 @@ title. The pane's `keyDown` still knows the registry chord, so both keys work. A
 Cmd-W to Close Pane (`tmp/behavior.md`) replaces Window's standard Close Window item with that
 command. Shifted punctuation (Cmd-Shift-.) as a menu key equivalent is untested; the step that
 binds one checks that AppKit matches it.
+
+Amendment (TV.4, 2026-12-07): → and ← are still the commands `ColumnCommands.intoFolder` and
+`toParent`, run through the registry; in list view they expand and collapse the selected folders
+instead of doing nothing. Option-→ and Option-← are new chords, of `ViewCommands.expandAll` and
+`collapseAll`, with View menu items, off in column view ([0148](0148-list-tree.md)).

@@ -546,12 +546,19 @@ public final class BrowserWindowController: NSWindowController, NSWindowDelegate
             statusBar.text = ""
             return
         }
-        let countsSelection = pane === focusedPane.commandPane
-        guard !countsSelection || !pane.selection.isProvisional else { return }
+        // A list with folders expanded counts its own rows and the rows selected in every
+        // folder it shows (0148-list-tree.md).
+        let countsSelection = pane === focusedPane.commandPane.listPane
+        var selected = 0
+        if countsSelection, let tree = pane.listTree {
+            guard let count = tree.selectedCount else { return }
+            selected = count
+        } else if countsSelection {
+            guard !pane.selection.isProvisional else { return }
+            selected = pane.selection.rows(in: listing).count
+        }
         let counts = StatusCounts(
-            items: listing.count,
-            selected: countsSelection ? pane.selection.rows(in: listing).count : 0,
-            available: available(for: pane))
+            items: listing.count, selected: selected, available: available(for: pane))
         guard counts != statusCounts else { return }
         statusCounts = counts
         statusTextCount += 1
