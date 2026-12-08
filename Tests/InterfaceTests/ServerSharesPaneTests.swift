@@ -193,8 +193,7 @@ func aMountedShareAndTheTwoTheServerListsAreThreeRowsOneEjecting(_ viewMode: Vie
     #expect(ejects == [false, false, true])
     let name = try #require(list.tableView.tableColumns.first { $0.title == "Name" })
     for row in 0..<3 {
-        let cell = try #require(
-            list.tableView(list.tableView, viewFor: name, row: row) as? NSTableCellView)
+        let cell = try list.cell(row: row, column: name)
         if let cell = cell as? ColumnNameCellView {
             // Every share has a chevron, as in Finder, mounted or not.
             #expect(!cell.chevron.isHidden)
@@ -202,9 +201,7 @@ func aMountedShareAndTheTwoTheServerListsAreThreeRowsOneEjecting(_ viewMode: Vie
         guard viewMode == .list else { continue }
         for title in ["Kind", "Size", "Date Modified"] {
             let column = try #require(list.tableView.tableColumns.first { $0.title == title })
-            let text =
-                (list.tableView(list.tableView, viewFor: column, row: row)
-                as? NSTableCellView)?.textField?.stringValue
+            let text = try list.cell(row: row, column: column).textField?.stringValue
             #expect(text == (title == "Kind" ? "Volume" : "--"))
         }
     }
@@ -1059,8 +1056,7 @@ func aShareMountedUnderAnotherHostIsStillReached(_ viewMode: ViewMode) async thr
     let name = try #require(table.tableColumns.first { $0.title == "Name" })
     let row = try #require(window.pane.state.listing?.row(named: "main"))
     func rowSpinnerShows() throws -> Bool {
-        let cell = try #require(
-            list.tableView(table, viewFor: name, row: row) as? NSTableCellView)
+        let cell = try list.cell(row: row, column: name)
         return !ListingViewController.connectingSpinner(in: cell).isHidden
     }
     window.select(["main"])

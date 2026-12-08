@@ -62,8 +62,7 @@ private struct Fixture {
     func cell(row: Int, column title: String) throws -> NSTableCellView {
         let table = list.tableView
         let column = try #require(table.tableColumns.first { $0.title == title })
-        let view = list.tableView(table, viewFor: column, row: row)
-        return try #require(view as? NSTableCellView)
+        return try list.cell(row: row, column: column)
     }
 }
 
@@ -263,9 +262,7 @@ private struct Fixture {
     let list = try #require(controller.paneViewController(for: id)).listingViewController
     let table = list.tableView
     let name = try #require(table.tableColumns.first { $0.title == "Name" })
-    // A settle that timed out leaves no row, and asking for a missing row's cell traps.
-    try #require(table.numberOfRows > 0)
-    let row = try #require(list.tableView(table, viewFor: name, row: 0) as? NSTableCellView)
+    let row = try list.cell(row: 0, column: name)
     let shareType = try #require(UTType(TypeIconCache.shareTypeIdentifier))
     #expect(row.imageView?.image === cache.icon(for: shareType))
     #expect(cache.shareIcon !== cache.icon(for: .volume))

@@ -47,9 +47,17 @@ func controller(
 private func cell(_ controller: ListingViewController, row: Int, column: Int) throws
     -> NSTableCellView
 {
-    let table = controller.tableView
-    let view = controller.tableView(table, viewFor: table.tableColumns[column], row: row)
-    return try #require(view as? NSTableCellView)
+    try controller.cell(row: row, column: controller.tableView.tableColumns[column])
+}
+
+/// A wait for rows that timed out goes on to ask for a cell; the missing row fails the test
+/// rather than reaching the delegate, which traps on it and ends the test process.
+@MainActor @Test func askingForTheCellOfAMissingRowFailsTheTest() async throws {
+    let controller = await controller(showing: [file("a")])
+
+    withKnownIssue("row 1 isn't there") {
+        _ = try cell(controller, row: 1, column: 0)
+    }
 }
 
 /// Each row's cell text, column by column in the table's column order.
