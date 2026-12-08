@@ -193,6 +193,48 @@ private func unlock(under folder: String) {
         out.items["Café notes.txt"]?.attributes["com.example.notes"] == Data("xattr value".utf8))
 }
 
+/// Items of two folders, as a list's tree selects them, make one "Archive.zip" in the first
+/// item's folder, holding each item at its top (0148-list-tree.md).
+@MainActor @Test func itemsOfTwoFoldersMakeArchiveZipInTheFirstOnesFolder() async throws {
+    let folder = try TemporaryFolder("FileOperationCompressTests")
+    let root = folder.url.path + "/items"
+    try makeFolder(root + "/docs")
+    try Data("inner\n".utf8).write(to: URL(fileURLWithPath: root + "/docs/inner.txt"))
+    try Data("other\n".utf8).write(to: URL(fileURLWithPath: root + "/other.txt"))
+    let items = [root + "/docs/inner.txt", root + "/other.txt"]
+
+    let state = await Harness().perform(.compress(items))
+
+    #expect(state.phase == .done)
+    let archive = root + "/docs/Archive.zip"
+    #expect(state.record.changes == [.created(archive, from: .compress(of: items))])
+    #expect(try names(in: root) == ["docs", "other.txt"])
+    let out = try await expanded(archive, into: folder.url.path + "/out")
+    #expect(Set(out.items.keys) == ["inner.txt", "other.txt"])
+    #expect(out.items["other.txt"]?.bytes == Data("other\n".utf8))
+}
+
+/// Two items of one name from two folders would take one place in the archive, so the
+/// compress fails before it makes anything, naming the second.
+@MainActor @Test func twoItemsOfOneNameFromTwoFoldersFailTheCompress() async throws {
+    let folder = try TemporaryFolder("FileOperationCompressTests")
+    let root = folder.url.path
+    try makeFolder(root + "/docs")
+    for path in ["/docs/notes.txt", "/Notes.txt"] {
+        try Data(path.utf8).write(to: URL(fileURLWithPath: root + path))
+    }
+
+    let state = await Harness().perform(.compress([root + "/docs/notes.txt", root + "/Notes.txt"]))
+
+    #expect(state.phase == .failed)
+    #expect(
+        state.errors == [
+            FileOperationError(reason: .exists, path: root + "/Notes.txt", errno: EEXIST)
+        ])
+    #expect(try names(in: root + "/docs") == ["notes.txt"])
+    #expect(state.record.changes.isEmpty)
+}
+
 @MainActor @Test func aSecondCompressOfTheSameItemsTakesTheNextName() async throws {
     let folder = try TemporaryFolder("FileOperationCompressTests")
     let root = folder.url.path

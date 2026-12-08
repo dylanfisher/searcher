@@ -59,10 +59,10 @@ public enum NavigationCommands: CommandSet {
         ]
     }
 
-    /// Whether Open acts on `pane`'s selection: its rows are of one folder, and each has a
-    /// location, or the one selected is a share that can be mounted.
+    /// Whether Open acts on `pane`'s selection: each row has a location, or the one selected
+    /// is a share that can be mounted. Rows of several folders of a list's tree each open from
+    /// their own folder (0148-list-tree.md).
     @MainActor private static func canOpen(_ pane: Pane) -> Bool {
-        !pane.selectsAcrossFolders
-            && (!pane.selectsUnmountedShare || pane.selectedUnmountedShare != nil)
+        !pane.selectsUnmountedShare || pane.selectedUnmountedShare != nil
     }
 }

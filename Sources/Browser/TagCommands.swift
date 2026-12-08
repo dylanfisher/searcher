@@ -38,7 +38,7 @@ public enum TagCommands: CommandSet {
                 run: { context in
                     guard FileCommands.canChangeSelection(context),
                         let queue = context.fileOperations,
-                        let paths = FileCommands.selectedPaths(in: context.pane)
+                        let paths = FileCommands.selectedPaths(in: context.pane, outermost: false)
                     else { return }
                     queue.submit(.toggleTag(tag, on: paths))
                 })

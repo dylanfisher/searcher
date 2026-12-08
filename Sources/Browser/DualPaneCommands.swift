@@ -58,13 +58,13 @@ public enum DualPaneCommands: CommandSet {
 
     /// The type of `pane`'s one selected entry when it is a folder or a link; nil for any other
     /// selection, a package among them, for a server's row with no location
-    /// (`Pane.selectsUnmountedShare`), and for rows of several folders
-    /// (`Pane.selectsAcrossFolders`).
+    /// (`Pane.selectsUnmountedShare`), and for more than one row, of the list's own folder or
+    /// of several folders of its tree (`Pane.selectedItemCount`).
     @MainActor
     private static func selectedFolderOrLink(in pane: Pane) -> DirectoryEntry.FileType? {
         let rows = pane.selectedRows
         guard rows.count == 1, let row = rows.first, let listing = pane.state.listing,
-            !pane.selectsUnmountedShare, !pane.selectsAcrossFolders
+            !pane.selectsUnmountedShare, pane.selectedItemCount == 1
         else {
             return nil
         }

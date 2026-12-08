@@ -98,7 +98,8 @@ public struct QuickActions: Sendable {
     public static func files(in context: CommandContext) -> [String]? {
         let pane = context.pane
         guard context.commandRuns != nil, pane.location.isFolder,
-            let selected = ClipboardCommands.selectedURLs(in: pane), !selected.isEmpty
+            let selected = ClipboardCommands.selectedURLs(in: pane, outermost: false),
+            !selected.isEmpty
         else { return nil }
         let paths = selected.map(\.path)
         return paths.contains { $0.contains("\n") } ? nil : paths

@@ -41,6 +41,27 @@ public final class ListTree {
     private var anchorBranch: TreeBranch
     /// Set while the tree changes its panes' selections itself, so `paneDidSelect` leaves them.
     private var isSelecting = false
+    /// Goes up with each selection the user or a command makes in the tree's rows, so the
+    /// cursor after a trash knows when one was made; a collapse dropping rows isn't one.
+    private var choices = 0
+    /// Set by Move to Trash on the tree's selection: which trash it was, `choices` then, the
+    /// cursor's entry and its path, and the entries after and before what the trash takes, by
+    /// flat row (`moveCursorPastSelectionOnceGone`).
+    private var cursorAfterTrash:
+        (
+            trash: Int, choices: Int, cursor: TreeEntry, cursorPath: String,
+            next: [TreeEntry]
+        )?
+    /// Counts the trashes `moveCursorPastSelectionOnceGone` noted.
+    private var trashCount = 0
+    /// The folders that went from a branch's rows, as `expanded` held them and the folders
+    /// expanded below them, by the folder's path, so a rename that the rows show before the
+    /// queue reports it can still keep the folder expanded (`itemsDidMove(in:)`).
+    private var departed: [String: [Location: [String: Location]]] = [:]
+    /// The new names `itemsDidMove(in:)` remembered, with the old name each had, under the
+    /// folder whose rows hold them, until a branch opens for them or they are forgotten: rows
+    /// that still list the old name, from before the rename showed, don't forget the new one.
+    private var arriving: [Location: [String: String]] = [:]
     /// Where a branch's rows find its expanded folders' rows. Tests suspend a queue of their
     /// own here to hold one.
     var remapQueue = DispatchQueue.global(qos: .userInitiated)
@@ -122,6 +143,15 @@ public final class ListTree {
             node = parent
         }
         return flat
+    }
+
+    /// The flat row of the folder row whose rows `pane`, an expanded folder's pane, shows; nil
+    /// for the list pane and a pane that isn't the tree's.
+    public func folderRow(of pane: Pane) -> Int? {
+        guard let branch = branches[ObjectIdentifier(pane)], let parent = branch.parent else {
+            return nil
+        }
+        return flatRow(of: parent.pane, row: branch.row)
     }
 
     private func countWork(_ work: Int) {
@@ -270,11 +300,70 @@ public final class ListTree {
         }
     }
 
+    /// The folder `name` at `location` went from `branch`'s rows, as rows that tell show: it is
+    /// forgotten with the folders expanded below it, which are kept in `departed` for a rename
+    /// the queue reports after the rows show it.
+    private func depart(_ name: String, at location: Location, from branch: TreeBranch) {
+        guard let path = location.path else {
+            preconditionFailure("a branch at \(location), which isn't a folder")
+        }
+        departed[path] = expanded.filter { key, _ in
+            key.path.map { isPath($0, atOrUnder: path) } ?? false
+        }
+        expanded[branch.pane.location]?[name] = nil
+        arriving[branch.pane.location]?[name] = nil
+        forget(under: location)
+    }
+
+    /// Keeps each folder that `record` moved expanded at its new path, as Finder keeps a
+    /// renamed folder open, with the folders expanded below it: a rename, and the undo and redo
+    /// of one, report their records here (0148-list-tree.md). The folder is remembered under
+    /// its new name and expands when its parent's rows list it. Its old name stays until those
+    /// rows show it gone, so a rename that fails changes nothing; one whose rows showed it gone
+    /// before the record came finds the folder in `departed`.
+    public func itemsDidMove(in record: OperationRecord) {
+        for change in record.changes {
+            guard case .moved(let from, let to) = change else { continue }
+            let old = Location(path: from)
+            let new = Location(path: to)
+            guard let oldParent = old.parent, let newParent = new.parent else { continue }
+            let gone = departed.removeValue(forKey: from)
+            let moved: [Location: [String: Location]]
+            if expanded[oldParent]?[old.name] != nil {
+                moved = expanded.filter { key, _ in
+                    key.path.map { isPath($0, atOrUnder: from) } ?? false
+                }
+            } else if let gone {
+                moved = gone
+            } else {
+                continue
+            }
+            for (folder, names) in moved {
+                expanded[Self.moved(folder, from: from, to: to)] = names.mapValues {
+                    Self.moved($0, from: from, to: to)
+                }
+            }
+            expanded[newParent, default: [:]][new.name] = new
+            arriving[newParent, default: [:]][new.name] = old.name
+            if let branch = branches.values.first(where: { $0.pane.location == newParent }) {
+                remap(branch)
+            }
+        }
+    }
+
+    /// `location`, at or under `from`, at the same place under `to`.
+    private static func moved(_ location: Location, from: String, to: String) -> Location {
+        guard let path = location.path, isPath(path, atOrUnder: from) else { return location }
+        return Location(path: to + path.dropFirst(from.count))
+    }
+
     // MARK: - Following the panes
 
-    /// The list pane reports a change: its rows are mapped again when they changed.
+    /// The list pane reports a change: its rows are mapped again when they changed, and the
+    /// cursor goes on past a trash that has landed.
     func ownerDidChange() {
         remapIfStale(root)
+        selectNextIfTrashLanded()
     }
 
     /// A branch's pane changed: its rows are mapped again when they changed, and the list pane
@@ -310,8 +399,8 @@ public final class ListTree {
         let decides = Self.decides(state)
         guard let listing = state.listing, listing.filter.isEmpty, !names.isEmpty || scans else {
             finishRemap(
-                branch, listing: state.listing, at: version, found: [:], folders: [],
-                settles: settles, decides: decides)
+                branch, listing: state.listing, at: version, looked: [], found: [:],
+                folders: [], settles: settles, decides: decides)
             return
         }
         branch.remapIsRunning = true
@@ -338,8 +427,8 @@ public final class ListTree {
                     // An expand or collapse since asks for rows this result doesn't hold.
                     guard generation == branch.childrenGeneration else { return self.remap(branch) }
                     self.finishRemap(
-                        branch, listing: listing, at: version, found: found, folders: folders,
-                        settles: settles, decides: decides)
+                        branch, listing: listing, at: version, looked: Set(names), found: found,
+                        folders: folders, settles: settles, decides: decides)
                     self.owner.reportChange()
                     if branch.remapIsWanted {
                         branch.remapIsWanted = false
@@ -374,7 +463,9 @@ public final class ListTree {
     }
 
     /// Takes `listing` as `branch`'s rows at `version`, with `found` the rows of the folders
-    /// expanded or remembered in it and `folders` its folder rows while it expands all.
+    /// expanded or remembered in it, of the names `looked` for, and `folders` its folder rows
+    /// while it expands all. A folder remembered since the search started, as a rename
+    /// remembers its new name (`itemsDidMove(in:)`), waits for the next one.
     ///
     /// Filtered rows show no folder's rows, so the tree is flat while a filter is typed. Rows
     /// that `decides` tell which folders went: an expanded folder they don't list as a folder
@@ -385,8 +476,8 @@ public final class ListTree {
     /// its branch but keep it expanded, as a collapse of its parent would, so rows that tell
     /// expand it again.
     private func finishRemap(
-        _ branch: TreeBranch, listing: Listing?, at stateVersion: Int, found: [String: Int],
-        folders: [(name: String, row: Int)], settles: Bool, decides: Bool
+        _ branch: TreeBranch, listing: Listing?, at stateVersion: Int, looked: Set<String>,
+        found: [String: Int], folders: [(name: String, row: Int)], settles: Bool, decides: Bool
     ) {
         let showsFolders = listing?.filter.isEmpty ?? false
         var children: [TreeBranch] = []
@@ -395,8 +486,7 @@ public final class ListTree {
                 child.row = row
                 children.append(child)
             } else if decides {
-                expanded[branch.pane.location]?[child.name] = nil
-                forget(under: child.pane.location)
+                depart(child.name, at: child.pane.location, from: branch)
                 close(child)
             } else {
                 close(child)
@@ -405,9 +495,14 @@ public final class ListTree {
         if decides {
             let open = Set(children.map(\.name))
             for (name, location) in expanded[branch.pane.location] ?? [:]
-            where !open.contains(name) && found[name] == nil {
-                expanded[branch.pane.location]?[name] = nil
-                forget(under: location)
+            where !open.contains(name) && looked.contains(name) && found[name] == nil {
+                // A rename's new name, while the rows still list the old one, hasn't come yet.
+                if let old = arriving[branch.pane.location]?[name],
+                    listing?.row(named: old) != nil
+                {
+                    continue
+                }
+                depart(name, at: location, from: branch)
             }
         }
         var made: [TreeBranch] = []
@@ -419,6 +514,7 @@ public final class ListTree {
             for (name, row) in wanted where !shown.contains(name) {
                 guard let location = folder(atRow: row, of: listing, in: branch) else { continue }
                 let child = makeBranch(named: name, atRow: row, at: location, in: branch)
+                arriving[branch.pane.location]?[name] = nil
                 child.expandsAll = branch.expandsAll
                 shown.insert(name)
                 made.append(child)
@@ -442,8 +538,8 @@ public final class ListTree {
 
     /// The pane holding the whole selection: the one pane of the tree with rows selected, or
     /// the list pane when none has. Nil while the selection spans folders. Commands act on it
-    /// (`Pane.commandPane`), so each reads a selection inside one folder from that folder's
-    /// pane, in its own rows.
+    /// (`Pane.commandPane`): one that takes the selection reads every folder's part through
+    /// `selectedItems(outermost:)`, and one that acts in a folder acts in the list pane's.
     public var selectionPane: Pane? {
         var found: TreeBranch?
         for branch in selecting.values where !branch.pane.selection.isEmpty {
@@ -453,16 +549,104 @@ public final class ListTree {
         return (found ?? root).pane
     }
 
-    /// Whether rows of more than one folder are selected. Every command that acts on the
-    /// selection is off then, as for a server's row with no location
-    /// (`Pane.selectsAcrossFolders`).
-    public var selectsAcrossFolders: Bool { selectionPane == nil }
+    /// Whether any pane of the tree has rows selected. Reads no row, so a menu can ask it.
+    public var hasSelection: Bool {
+        selecting.values.contains { !$0.pane.selection.isEmpty }
+    }
+
+    /// One selected row: its pane, the rows the tree shows of that pane, its row in them and
+    /// its flat row. A pane outside a tree gives its own rows, where the row is the flat row
+    /// (`Pane.selectedItems(outermost:)`).
+    public struct SelectedItem {
+        public let pane: Pane
+        public let listing: Listing
+        public let row: Int
+        public let flatRow: Int
+
+        public var entry: DirectoryEntry { listing[row] }
+    }
+
+    /// The rows selected in every pane, in the order the list shows them: the one source for
+    /// every command that takes the selection (0148-list-tree.md). Each entry is read from the
+    /// rows the tree shows (`listing(of:)`), never from a pane's rows a queue hop newer. With
+    /// `outermost`, a row inside a selected expanded folder is left out, since the folder
+    /// holds it: a trash, move, copy, duplicate or compress of both would act on it twice. A
+    /// binary search per level for each row, nothing per unselected row.
+    public func selectedItems(outermost: Bool) -> [SelectedItem] {
+        var items: [SelectedItem] = []
+        // Past the rows of the last selected expanded folder, when `outermost`.
+        var inside = 0
+        for flat in selectedRows where !(outermost && flat < inside) {
+            let item = item(atRow: flat)
+            guard let branch = branches[ObjectIdentifier(item.pane)], let listing = branch.listing
+            else { preconditionFailure("row \(flat) is in a pane with no rows") }
+            items.append(
+                SelectedItem(pane: item.pane, listing: listing, row: item.row, flatRow: flat))
+            if outermost, let folder = expandedChild(atRow: item.row, of: branch) {
+                inside = flat + 1 + folder.shownRows
+            }
+        }
+        return items
+    }
+
+    /// Whether the flat row `flat` is inside an expanded folder whose row is selected, so it
+    /// goes wherever the folder goes: a drag of the selection leaves it out, as
+    /// `selectedItems(outermost: true)` does.
+    public func isInsideSelectedFolder(_ flat: Int) -> Bool {
+        guard let gone = rowsGoing(with: flat) else { return false }
+        return gone.lowerBound < flat
+    }
+
+    /// The branch of `branch`'s expanded folder at its row `row`; nil when that row isn't one.
+    private func expandedChild(atRow row: Int, of branch: TreeBranch) -> TreeBranch? {
+        var work = 0
+        let index = branch.childIndex(atOrAfter: row, work: &work)
+        countWork(work)
+        guard index < branch.children.count, branch.children[index].row == row else { return nil }
+        return branch.children[index]
+    }
+
+    /// Whether `branch`'s row `row`, in the rows the tree shows, is selected in its pane, by
+    /// the row's name, so a pane whose rows changed in the queue hop before the tree maps them
+    /// answers for the same entry.
+    private func isSelected(row: Int, of branch: TreeBranch) -> Bool {
+        let pane = branch.pane
+        guard selecting[ObjectIdentifier(pane)] === branch, let mapped = branch.listing else {
+            return false
+        }
+        countWork(1)
+        return pane.selection.contains(ExactName(mapped[row].name))
+    }
+
+    /// The flat rows that go with the flat row `flat` when the selection goes: nil when it
+    /// stays, else the rows of the outermost selected row at or above it, from that row through
+    /// the rows of its folder when it is an expanded one. A step per level above it.
+    private func rowsGoing(with flat: Int) -> Range<Int>? {
+        let item = item(atRow: flat)
+        guard let branch = branches[ObjectIdentifier(item.pane)] else { return nil }
+        var going: Range<Int>?
+        if isSelected(row: item.row, of: branch) {
+            let shown = expandedChild(atRow: item.row, of: branch)?.shownRows ?? 0
+            going = flat..<(flat + 1 + shown)
+        }
+        var node = branch
+        while let parent = node.parent {
+            if isSelected(row: node.row, of: parent),
+                let folder = flatRow(of: parent.pane, row: node.row)
+            {
+                going = folder..<(folder + 1 + node.shownRows)
+            }
+            node = parent
+        }
+        return going
+    }
 
     /// `pane`, one of the tree's, took a selection made in its rows alone: a click, Go to Item,
     /// type-to-select, a command selecting what it made, or a step of Undo Selection. The other
     /// panes' selections go, so the selection is that pane's.
     func paneDidSelect(_ pane: Pane) {
         guard !isSelecting, let branch = branches[ObjectIdentifier(pane)] else { return }
+        choices += 1
         isSelecting = true
         defer { isSelecting = false }
         for other in selecting.values where other !== branch {
@@ -504,6 +688,7 @@ public final class ListTree {
     /// Rows a pane lists that the tree hasn't mapped yet aren't taken in, as Select All never
     /// takes in an entry that wasn't shown (`Selection.Members.allExcept`).
     func selectAll() {
+        choices += 1
         isSelecting = true
         defer { isSelecting = false }
         for branch in branches.values {
@@ -554,17 +739,14 @@ public final class ListTree {
         return flat
     }
 
-    /// How many rows are selected in every pane, for the status bar; nil while a pane's
-    /// selection is provisional, which knows only the rows near its cursor.
+    /// How many rows are selected in every pane, for the status bar: the rows
+    /// `selectedItems(outermost: false)` gives, counted without reading them. Nil while a
+    /// pane's selection is provisional, which knows only the rows near its cursor.
     public var selectedCount: Int? {
-        var count = 0
-        for branch in selecting.values where !branch.pane.selection.isEmpty {
-            let pane = branch.pane
-            guard !pane.selection.isProvisional else { return nil }
-            guard let listing = pane.state.listing else { continue }
-            count += pane.selection.rows(in: listing).count
+        guard !selecting.values.contains(where: { $0.pane.selection.isProvisional }) else {
+            return nil
         }
-        return count
+        return selectedRows.count
     }
 
     /// The panes of the expanded folders, the list pane's left out, so the view can start each
@@ -647,6 +829,7 @@ public final class ListTree {
             let rows = paneRows(parts.values.first?.rows ?? [], of: cursorAt, in: listing)
             return pane.select(rows: rows, cursor: cursorName, anchor: anchorName, as: source)
         }
+        choices += 1
         isSelecting = true
         defer { isSelecting = false }
         // The cursor's and the anchor's panes take them with no row selected, as a Cmd-click
@@ -657,6 +840,11 @@ public final class ListTree {
         for (id, other) in selecting where parts[id] == nil {
             other.pane.set(Selection(), recordingAs: nil)
         }
+        // Taken before the panes change, so what each change reports, such as Quick Look's
+        // items, reads the panes and the cursor this selection has.
+        selecting = parts.mapValues(\.branch)
+        cursorBranch = cursorAt
+        anchorBranch = anchorAt
         for (_, part) in parts {
             let pane = part.branch.pane
             guard let listing = pane.state.listing else { continue }
@@ -666,9 +854,6 @@ public final class ListTree {
                     cursor: part.branch === cursorAt ? cursorName : nil,
                     anchor: part.branch === anchorAt ? anchorName : nil), recordingAs: nil)
         }
-        selecting = parts.mapValues(\.branch)
-        cursorBranch = cursorAt
-        anchorBranch = anchorAt
     }
 
     /// Expands the folders selected in every pane, as → does in list view; with `all`, every
@@ -734,6 +919,7 @@ public final class ListTree {
     /// changes, and changes only the panes those rows are in, so a move costs the rows that
     /// change. Records no step of the selection history (TV.6).
     private func move(toRow target: Int, from current: Int?, extending: Bool, _ byKey: Bool) {
+        choices += 1
         isSelecting = true
         defer { isSelecting = false }
         let (targetBranch, name) = entry(atRow: target)
@@ -742,14 +928,14 @@ public final class ListTree {
                 other.pane.set(Selection(), recordingAs: nil)
             }
             let pane = targetBranch.pane
+            selecting = [ObjectIdentifier(pane): targetBranch]
+            cursorBranch = targetBranch
+            anchorBranch = targetBranch
             pane.set(
                 pane.onMain {
                     Selection([name], cursor: name).resolved(
                         in: pane.state.listing, after: .sameEntries)
                 }, recordingAs: nil, byKey: byKey)
-            selecting = [ObjectIdentifier(pane): targetBranch]
-            cursorBranch = targetBranch
-            anchorBranch = targetBranch
             return
         }
         let anchorFlat =
@@ -783,7 +969,11 @@ public final class ListTree {
                 changes[id] = change
             }
         }
-        for (id, change) in changes {
+        // Taken before the panes change, as `select(rows:cursorRow:keepsAnchor:as:)` takes them.
+        for (id, change) in changes { selecting[id] = change.branch }
+        cursorBranch = targetBranch
+        anchorBranch = anchorAt
+        for (_, change) in changes {
             let pane = change.branch.pane
             guard let listing = pane.state.listing else { continue }
             let cursor = change.branch === targetBranch ? name : pane.selection.cursor
@@ -796,10 +986,7 @@ public final class ListTree {
                         selecting: selected, deselecting: deselected, in: listing,
                         cursor: cursor, anchor: anchor)
                 }, recordingAs: nil, byKey: byKey)
-            selecting[id] = change.branch
         }
-        cursorBranch = targetBranch
-        anchorBranch = anchorAt
     }
 
     /// The branch and entry name of the flat row `flat`.
@@ -855,6 +1042,83 @@ public final class ListTree {
         selecting[ObjectIdentifier(pane)] = parent
     }
 
+    // MARK: - The cursor after a trash
+
+    /// An entry of a branch's rows, by name; the branch is gone once it closes.
+    private struct TreeEntry {
+        weak var branch: TreeBranch?
+        let name: ExactName
+    }
+
+    /// Notes where the cursor goes once the selection, about to be trashed, leaves the rows, as
+    /// `Pane.moveCursorPastSelectionOnceGone` does in one folder, over flat rows: to the first
+    /// row after the cursor's run of selected rows that stays, or the last before it that stays
+    /// when none after does. A row inside a selected expanded folder goes with it. Returns the
+    /// trash's number, for `trashDidFinish`.
+    func moveCursorPastSelectionOnceGone() -> Int {
+        trashCount += 1
+        cursorAfterTrash = nil
+        guard let cursor = cursorBranch.pane.selection.cursor,
+            let cursorFlat = flatRow(of: cursorBranch, named: cursor),
+            let run = selectedRows.rangeView.first(where: { $0.contains(cursorFlat) })
+        else { return trashCount }
+        var after = run.upperBound
+        while after < count, let going = rowsGoing(with: after) { after = going.upperBound }
+        var before = run.lowerBound - 1
+        while before >= 0, let going = rowsGoing(with: before) { before = going.lowerBound - 1 }
+        let next = [after < count ? after : nil, before >= 0 ? before : nil].compactMap {
+            $0.map { flat in
+                let (branch, name) = entry(atRow: flat)
+                return TreeEntry(branch: branch, name: name)
+            }
+        }
+        cursorAfterTrash = (
+            trashCount, choices, TreeEntry(branch: cursorBranch, name: cursor),
+            cursorBranch.pane.location.folderChild(named: cursor.name).folderPath, next
+        )
+        return trashCount
+    }
+
+    /// Trash `trash` ended as `state` says, as `Pane.trashDidFinish` takes it: unless it
+    /// trashed or deleted the cursor's entry, or a folder holding it, the cursor moves nowhere.
+    func trashDidFinish(_ trash: Int, _ state: OperationState) {
+        guard let pending = cursorAfterTrash, pending.trash == trash else { return }
+        let removedCursor = state.record.changes.contains { change in
+            switch change {
+            case .trashed(let path, _), .deleted(let path):
+                isPath(pending.cursorPath, atOrUnder: path)
+            case .created, .moved, .replaced, .putBack, .uncreated, .tagged: false
+            }
+        }
+        if state.phase != .done || !removedCursor {
+            cursorAfterTrash = nil
+        }
+    }
+
+    /// Moves the cursor as `moveCursorPastSelectionOnceGone` noted, once the rows no longer
+    /// list the trashed cursor's entry, or its folder has closed, and nothing is left selected.
+    /// A selection made since the trash keeps the cursor where it was put.
+    private func selectNextIfTrashLanded() {
+        guard let pending = cursorAfterTrash else { return }
+        guard pending.choices == choices else {
+            cursorAfterTrash = nil
+            return
+        }
+        if let branch = pending.cursor.branch, branches[ObjectIdentifier(branch.pane)] === branch,
+            branch.pane.state.listing?.row(named: pending.cursor.name.name) != nil
+        {
+            return
+        }
+        guard !hasSelection else { return }
+        cursorAfterTrash = nil
+        for entry in pending.next {
+            guard let branch = entry.branch, branches[ObjectIdentifier(branch.pane)] === branch,
+                branch.pane.state.listing?.row(named: entry.name.name) != nil
+            else { continue }
+            return branch.pane.select(Selection([entry.name], cursor: entry.name))
+        }
+    }
+
     // MARK: - The list pane's settings
 
     /// The list pane's sort changed: every branch sorts the same way.
@@ -892,5 +1156,7 @@ public final class ListTree {
         close(root)
         branches = [:]
         expanded = [:]
+        departed = [:]
+        arriving = [:]
     }
 }

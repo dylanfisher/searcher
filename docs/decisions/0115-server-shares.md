@@ -452,3 +452,10 @@ refused as one holding an unmounted share is: `Pane.selectsAcrossFolders` stands
 services, Open With, user commands and drags refuse it too. Copy Path, Reveal in Finder and Get
 Info, which act on the folder with nothing selected, are off for it. A gate added later, such
 as Quick Actions', reads `selectsAcrossFolders` beside `selectsUnmountedShare`.
+
+## Amendment: the gate for a selection across folders went (TV.5, 2026-12-07)
+
+[0148](0148-list-tree.md): every command now takes a selection spanning folders of a list's
+tree on each item's own path, so `Pane.selectsAcrossFolders` and every gate that read it went.
+`selectsUnmountedShare` stays: a list at a server still refuses a selection holding a share
+with no location, read from the list pane's own rows, the only ones that can be a share.

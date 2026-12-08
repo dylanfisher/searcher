@@ -193,10 +193,13 @@ public struct OperationPlan: Equatable, Sendable {
 
     private static let empty = OperationPlan(items: [], lane: nil, failures: [])
 
-    /// Plans a compress of `sources`, all in one folder, as one item: the folder the archive is
-    /// made in, waiting in the lane of its volume, since it writes there. Each source is looked
-    /// for with `inspect`; one that is gone or can't be read fails the whole compress, since an
-    /// archive without it isn't the one asked for.
+    /// Plans a compress of `sources` as one item: the first source's folder, which the archive
+    /// is made in, waiting in the lane of its volume, since it writes there. Each source is
+    /// looked for with `inspect`; one that is gone or can't be read fails the whole compress,
+    /// since an archive without it isn't the one asked for. Sources of several folders, as a
+    /// list's tree selects, sit side by side in the archive, so one whose name another took,
+    /// by the comparison a volume that doesn't tell case apart makes, fails it as `exists`
+    /// before anything is made (0148-list-tree.md).
     private static func compressing(
         _ sources: [String], volumeOf: (String) throws(ListingError) -> VolumeIdentity,
         inspect: (String) throws(FileOperationError) -> ConflictRequest.Item?,
@@ -204,9 +207,16 @@ public struct OperationPlan: Equatable, Sendable {
     ) throws -> OperationPlan {
         guard let first = sources.first else { return empty }
         let folder = parentPath(of: first)
-        precondition(
-            sources.allSatisfy { parentPath(of: $0) == folder },
-            "a compress takes items of one folder, not \(sources)")
+        var names: Set<String> = []
+        let taken = sources.filter {
+            !names.insert(FileOperation.comparable(lastComponent(of: $0))).inserted
+        }
+        guard taken.isEmpty else {
+            return OperationPlan(
+                items: [], lane: nil,
+                failures: taken.map { FileOperationError(reason: .exists, path: $0, errno: EEXIST) }
+            )
+        }
         let lane: VolumeIdentity
         do {
             lane = try volumeOf(folder)

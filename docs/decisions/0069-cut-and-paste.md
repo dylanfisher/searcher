@@ -77,3 +77,10 @@ checks the count. A file reference URL (`file:///.file/id=…`) on the pasteboar
 handled on its own; Finder writes path URLs. Names joined by newlines can't show
 a name that holds a newline unambiguously; the file URLs are what a paste reads. A paste is one
 queued copy or move, so whatever undoes a copy or move undoes a paste.
+
+## Amendment: a selection across a list's folders (TV.5, 2026-12-07)
+
+[0148](0148-list-tree.md): Copy and Cut write every selected row's file URL, each from its own
+folder of a list's tree, in the order the list shows them, leaving out a row inside a selected
+expanded folder, which the folder's URL carries. Paste and Move Items Here put the files in
+the list's own folder, as with a selection in one expanded folder.

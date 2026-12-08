@@ -330,7 +330,7 @@ private let docsOpen: [TreeView.Row] = [
     await settle {
         selectedNames(docs) == ["zeta.txt"] && selectedNames(view.pane) == ["other.txt"]
     }
-    #expect(view.pane.selectsAcrossFolders)
+    #expect(view.pane.listTree?.selectionPane == nil)
     #expect(docs.selection.anchor == ExactName("zeta.txt"))
 }
 
@@ -459,9 +459,10 @@ private let docsOpen: [TreeView.Row] = [
     quickLook.end()
 }
 
-/// A drop on a folder among an expanded folder's rows goes into it; on any other of its rows
-/// it is refused until TV.5.
-@MainActor @Test func aNestedRowTakesADropOnlyIntoAFolder() async throws {
+/// A drop on a folder among an expanded folder's rows goes into it; on any other of its rows,
+/// on a file or between rows, it goes into the expanded folder (ListTreeAcrossFoldersTests
+/// drops one there).
+@MainActor @Test func everyNestedRowTakesADrop() async throws {
     let view = try await TreeView()
     defer { view.stop() }
     view.pane.expand("docs")
@@ -486,8 +487,8 @@ private let docsOpen: [TreeView.Row] = [
             proposedDropOperation: operation)
     }
     #expect(try validate("sub", .on) != [])
-    #expect(try validate("zeta.txt", .on) == [])
-    #expect(try validate("zeta.txt", .above) == [])
+    #expect(try validate("zeta.txt", .on) != [])
+    #expect(try validate("zeta.txt", .above) != [])
     #expect(try validate("other.txt", .on) != [])
 }
 

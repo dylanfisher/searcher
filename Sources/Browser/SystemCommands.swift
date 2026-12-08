@@ -110,11 +110,11 @@ public enum SystemCommands: CommandSet {
     /// Whether Copy Path, Reveal in Finder and Get Info have something to act on: the pane's
     /// folder, or at a server, which has no folder, selected shares each mounted where its row
     /// says (0114-server-location.md, 0115-server-shares.md). A folder's rows always have
-    /// their URLs, so they aren't built to tell. Nothing while the selection spans folders of a
-    /// list's tree (`Pane.selectsAcrossFolders`, 0148-list-tree.md).
+    /// their URLs, so they aren't built to tell. Rows of several folders of a list's tree each
+    /// give their own URL (0148-list-tree.md).
     @MainActor
     private static func hasItems(in pane: Pane) -> Bool {
-        !pane.selectsAcrossFolders && (pane.location.isFolder || items(in: pane) != nil)
+        pane.location.isFolder || items(in: pane) != nil
     }
 
     /// The selected entries' URLs in display order, or the folder's when nothing is selected or
@@ -123,7 +123,9 @@ public enum SystemCommands: CommandSet {
     /// it. Built from the names, with no file-system call.
     @MainActor
     private static func items(in pane: Pane) -> [URL]? {
-        guard let urls = ClipboardCommands.selectedURLs(in: pane) else { return nil }
+        guard let urls = ClipboardCommands.selectedURLs(in: pane, outermost: false) else {
+            return nil
+        }
         guard urls.isEmpty else { return urls }
         return pane.location.isFolder ? [folderURL(of: pane)] : nil
     }

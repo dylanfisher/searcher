@@ -147,20 +147,19 @@ public final class OpenWith {
         }
     }
 
-    /// The types of the entries selected in `pane`, from their kinds, so finding them reads no
-    /// file. Empty when nothing is selected, when a selected row has no location
-    /// (`Pane.selectsUnmountedShare`) and when the rows are of several folders
-    /// (`Pane.selectsAcrossFolders`), which turns Open With off.
+    /// The types of the entries selected in `pane`, in every folder of a list's tree, from
+    /// their kinds, so finding them reads no file (`Pane.selectedItems(outermost:)`). Empty
+    /// when nothing is selected and when a selected row has no location
+    /// (`Pane.selectsUnmountedShare`), which turns Open With off.
     public static func types(in pane: Pane) -> Set<UTType> {
-        guard let listing = pane.state.listing, !pane.selectsUnmountedShare,
-            !pane.selectsAcrossFolders
-        else { return [] }
-        return Set(pane.selectedRows.map { listing.kind(atRow: $0).type })
+        guard !pane.selectsUnmountedShare else { return [] }
+        return Set(
+            pane.selectedItems(outermost: false).map { $0.listing.kind(atRow: $0.row).type })
     }
 
     /// Opens the entries selected in `pane` in the app at `application`.
     public static func open(selectionOf pane: Pane, withApplicationAt application: URL) {
-        guard let urls = ClipboardCommands.selectedURLs(in: pane) else { return }
+        guard let urls = ClipboardCommands.selectedURLs(in: pane, outermost: false) else { return }
         pane.systemActions.open(urls, withApplicationAt: application)
     }
 

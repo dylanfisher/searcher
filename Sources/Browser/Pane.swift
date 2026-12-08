@@ -148,7 +148,8 @@ public final class Pane {
     /// The pane keys and commands act on: this one in list mode, the focused column's in column
     /// mode. Its rows, selection, sort and filter are the ones a key changes. With folders
     /// expanded, the pane holding the whole selection (`ListTree.selectionPane`), or this one
-    /// while the selection spans folders (`selectsAcrossFolders`).
+    /// while the selection spans folders, whose commands read every folder's part through
+    /// `selectedItems(outermost:)`.
     public var commandPane: Pane { columnTrail?.focused.pane ?? listTree?.selectionPane ?? self }
     /// The folder the window and the tab are titled after: in list mode the pane's; in column
     /// mode the folder selected alone in the focused column from the moment it is selected,
@@ -534,7 +535,7 @@ public final class Pane {
         navigate(to: location)
         if let trail = columnTrail { return trail.selectFirstRowOnceListed() }
         // A selection in an expanded folder's rows is kept too.
-        guard commandPane.selection.isEmpty, !selectsAcrossFolders else { return }
+        guard !hasSelection else { return }
         selectsFirstRowAt = selectionVersion
         selectFirstRowIfWanted()
     }
@@ -1009,9 +1010,10 @@ public final class Pane {
         openSelection(foldersIn: nil, inNewTabs: inNewTabs)
     }
 
-    /// The one selected entry when it is a package; nil for any other selection.
+    /// The one selected entry when it is a package; nil for any other selection, one of rows
+    /// in several folders of the list's tree among them.
     public var selectedPackage: DirectoryEntry? {
-        guard !selectsAcrossFolders else { return nil }
+        guard selectedItemCount == 1 else { return nil }
         let entries = selectedEntries
         guard entries.count == 1, entries[0].type == .package else { return nil }
         return entries[0]
@@ -1088,7 +1090,9 @@ public final class Pane {
     private func openSelection(
         foldersIn other: Pane?, inNewTabs: @MainActor ([Location]) -> Void
     ) {
-        let entries = selectedEntries
+        // Rows of several folders of the list's tree open each from its own folder.
+        let items = selectedItems(outermost: false)
+        let entries = items.map(\.entry)
         if entries.count == 1, entries[0].type == .directory {
             // A server's row opens only while its share is mounted where the row says.
             guard let folder = childLocation(of: entries[0]) else { return }
@@ -1107,9 +1111,10 @@ public final class Pane {
         }
         var folders: [Location] = []
         var files: [URL] = []
-        for entry in entries {
+        for item in items {
+            let entry = item.entry
             // A share that isn't mounted has nothing to open.
-            guard let child = childLocation(of: entry) else { continue }
+            guard let child = item.pane.childLocation(of: entry) else { continue }
             if entry.type == .directory {
                 folders.append(child)
             } else {
@@ -1226,11 +1231,30 @@ public final class Pane {
         return selectedEntries.contains { childLocation(of: $0) == nil }
     }
 
-    /// Whether the selection holds rows of more than one folder of the list's tree
-    /// (`ListTree.selectsAcrossFolders`). Every gate that reads `selectsUnmountedShare` reads
-    /// this too, so each command that acts on the selected items is off for it, until each
-    /// takes every item's own path (0148-list-tree.md).
-    public var selectsAcrossFolders: Bool { tree?.selectsAcrossFolders ?? false }
+    /// The selected rows in the order the list shows them, each with the pane whose rows hold
+    /// it: in a list's tree, every folder's (`ListTree.selectedItems(outermost:)`), so a
+    /// command acts on each item's own path; otherwise this pane's own. With `outermost`, a row
+    /// inside a selected expanded folder is left out, since the folder holds it. Every command
+    /// that takes the selection reads it here (0148-list-tree.md).
+    public func selectedItems(outermost: Bool) -> [ListTree.SelectedItem] {
+        if let tree { return tree.selectedItems(outermost: outermost) }
+        guard let listing = state.listing else { return [] }
+        return selectedRows.map {
+            ListTree.SelectedItem(pane: self, listing: listing, row: $0, flatRow: $0)
+        }
+    }
+
+    /// How many rows are selected: in every folder of the list's tree, or this pane's. Reads
+    /// no entry.
+    public var selectedItemCount: Int {
+        tree?.selectedRows.count ?? selectedRows.count
+    }
+
+    /// Whether any row is selected: in any folder of the list's tree, or this pane's. Reads no
+    /// row, so a menu can ask it.
+    public var hasSelection: Bool {
+        tree?.hasSelection ?? !selection.isEmpty
+    }
 
     // MARK: - Listing
 

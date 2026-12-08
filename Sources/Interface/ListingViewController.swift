@@ -619,9 +619,8 @@ public final class ListingViewController: NSViewController, NSTableViewDataSourc
 
     /// Offers the selection to services that take files or text and return nothing, such as
     /// New Terminal at Folder. AppKit asks this when it shows the Services menu or a context
-    /// menu, so it reads only whether anything is selected, and at a server whether each
-    /// selected row has a location (`Pane.selectsUnmountedShare`) and the rows are of one folder
-    /// (`Pane.selectsAcrossFolders`).
+    /// menu, so it reads only whether anything is selected, in any folder of the list's tree,
+    /// and at a server whether each selected row has a location (`Pane.selectsUnmountedShare`).
     public override func validRequestor(
         forSendType sendType: NSPasteboard.PasteboardType?,
         returnType: NSPasteboard.PasteboardType?
@@ -629,8 +628,7 @@ public final class ListingViewController: NSViewController, NSTableViewDataSourc
         // The pane holding the selection: an expanded folder's for a nested row.
         let pane = pane.commandPane
         if returnType == nil, let sendType, Self.serviceSendTypes.contains(sendType),
-            pane.state.listing != nil, !pane.selection.isEmpty, !pane.selectsUnmountedShare,
-            !pane.selectsAcrossFolders
+            pane.state.listing != nil, pane.hasSelection, !pane.selectsUnmountedShare
         {
             return self
         }
@@ -849,7 +847,8 @@ public final class ListingViewController: NSViewController, NSTableViewDataSourc
             // Share… is in the menu only while each selected row has its URL.
             menu = try ContextMenuBuilder.build(
                 items, registry: tableView.registry, target: tableView,
-                selection: ClipboardCommands.selectedURLs(in: pane.commandPane) ?? [])
+                selection: ClipboardCommands.selectedURLs(in: pane.commandPane, outermost: false)
+                    ?? [])
         } catch {
             preconditionFailure("\(error)")
         }
@@ -1399,7 +1398,9 @@ extension ListingViewController: @preconcurrency NSServicesMenuRequestor {
     public func writeSelection(
         to pboard: NSPasteboard, types: [NSPasteboard.PasteboardType]
     ) -> Bool {
-        guard let urls = ClipboardCommands.selectedURLs(in: pane.commandPane), !urls.isEmpty
+        guard
+            let urls = ClipboardCommands.selectedURLs(in: pane.commandPane, outermost: false),
+            !urls.isEmpty
         else {
             return false
         }

@@ -142,3 +142,14 @@ Finder picks, and its `Archive.zip` for several items weren't checked against Fi
 machine. Off APFS, several items cost a copy each before archiving.
 Undoing a compress fills the Trash with archives, and redo archives again. A new kind of item
 for the queue to make goes in `Origin`, as this one did.
+
+## Amendment: items of several folders (TV.5, 2026-12-07)
+
+[0148](0148-list-tree.md): a list's tree can select items of several folders. Compress of them
+makes one "Archive.zip" in the first item's folder, in the order the list shows them, written
+in a hidden folder there as for items of one folder, and the items sit side by side at the
+archive's top. Two items of one name, compared without case as `FileOperation.comparable`
+does, fail the plan as `exists`, naming the second, before anything is made: they would take
+one place in the archive. Where Finder puts such an archive wasn't checked; the first item's
+folder needs no new field in `FileOperation.compress` or `Origin.compress`, whose redo already
+takes the folder from the archive's path.

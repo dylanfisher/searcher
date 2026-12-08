@@ -243,3 +243,65 @@ file is refused here, where Finder puts it in its folder (TV.5).
 No bench was run for this step; TV.7 measures B2 (expand to child rows, W1), B6 and B10 with a
 tree open. The scroll path adds a binary search per level to each row filled, and a
 `branch(named:in:)` lookup per folder row for its triangle; nothing per entry.
+
+## Amendment: commands on a selection spanning folders (TV.5, 2026-12-07)
+
+- **One source for the selection.** `ListTree.selectedItems(outermost:)` gives the rows
+  selected in every pane, in the order the list shows them, each with its pane and its entry
+  read from the rows the tree shows (`listing(of:)`), so no command looks up a flat row in a
+  pane's rows a queue hop newer. `Pane.selectedItems(outermost:)` gives it for a pane in a tree
+  and the pane's own rows otherwise, and every command that takes the selection reads it there:
+  `FileCommands.selectedPaths`, `ClipboardCommands.selectedURLs` and so services, drags, Open,
+  Open With, Copy Path, Reveal in Finder, Get Info, tags, Quick Actions, user commands and
+  Quick Look. The status bar counts the same rows (`selectedCount`). `selectsAcrossFolders`
+  went, and with it every gate that read it ([0115](0115-server-shares.md), amended); a
+  one-item command (Rename, Show Package Contents, Open in Other Pane) is off for more than one
+  row by `Pane.selectedItemCount`, whichever folders hold them. A menu that only asks whether
+  anything is selected reads `hasSelection`, which reads no row.
+- **A folder holds its rows.** With `outermost`, a row inside a selected expanded folder is
+  left out: Move to Trash, Duplicate, Compress, Copy and Move to Other Pane, Copy and Cut queue
+  the folder only, since acting on both would trash or move the row twice, or copy it twice
+  over. A drag leaves such a row out too (`isInsideSelectedFolder`). The commands that hand
+  each item to someone else, not to the queue (tags, Open, Open With, Get Info, Copy Path,
+  Reveal in Finder, Quick Look, services, Quick Actions, user commands), take every row.
+- **Where a command acts.** Item commands act on each item's own path: Duplicate puts each copy
+  beside its item, as Finder does. Folder commands act in the list pane's folder, the window's,
+  as TV.2 decided for a selection in one expanded folder: New Folder, Paste and Move Items Here
+  (`FileCommands.destination`). Open Terminal, a user command's `$folder` and working folder,
+  and Calculate Sizes act on `commandPane`'s folder, which for a selection spanning folders is
+  the list pane's too. Compress of items of several folders makes one "Archive.zip" in the
+  first item's folder, in row order ([0146](0146-compress.md), amended), and selects it there;
+  Duplicate of items of several folders selects nothing, since no one pane lists every copy.
+- **Undo.** Operations hold paths ([0072](0072-undo.md)), so the undo of a trash, move or copy
+  of rows in several folders puts back exactly the paths it changed, as for any operation;
+  `trashTakesARootAndANestedFileAndUndoBringsBothBack` and
+  `aFolderAndItsChildSelectedTrashOneItem` check it through a window on a disk image.
+- **The cursor after a trash** goes to the next flat row that stays, or the last one before the
+  cursor's run when none after does (`ListTree.moveCursorPastSelectionOnceGone`), as
+  `Pane+CursorAfterTrash` does in one folder ([0077](0077-selection-history.md)): a row inside a
+  selected expanded folder goes with it, so a trashed folder's rows are passed over. It waits
+  until the cursor's entry has left its rows, or its folder has closed, and nothing is left
+  selected in any folder; a selection made in the tree since cancels it, and a collapse that
+  drops rows doesn't count as one. Removing a folder that holds the cursor counts as removing
+  the cursor.
+- **Drops on nested rows.** A drop on a file of an expanded folder, or between its rows, goes
+  into that folder, and the table highlights that folder's row (`folderRow(of:)`), as Finder
+  highlights the folder the drop goes into; what it drops is selected there. A drop on a nested
+  folder goes into it, and one on a nested app opens with it, as at the top level
+  ([0071](0071-drag-and-drop.md), amended).
+- **Renaming an expanded folder keeps it expanded.** A rename, and the undo and redo of one,
+  hand their records to the tree (`itemsDidMove(in:)`): each `.moved` folder that is expanded is
+  remembered under its new name, with the folders expanded below it at their new paths, and
+  expands when its parent's rows list it. The old name stays until the rows show it gone, so a
+  rename that fails changes nothing. The record can come after the rows: a folder whose rows
+  showed it gone is kept in `departed`, by path, until the tree closes, and a remap judges only
+  the names it looked for, so a name remembered while it ran waits for the next. The rename
+  field reports to its pane's tree; Undo and Redo report to every list in the window they were
+  pressed in, so an undo pressed in another window leaves the folder collapsed here.
+
+For Dylan to check by hand against Finder: a drop on a nested file highlights the containing
+folder's row (from memory); the archive of items of several folders goes in the first item's
+folder (not checked: Finder may pick the window's folder or the common folder); Duplicate of
+items of several folders selects nothing here, where Finder is believed to select every copy;
+Copy of a folder and a row inside it puts the folder alone on the clipboard; the cursor after
+trashing a whole expanded folder lands on the row after its rows.

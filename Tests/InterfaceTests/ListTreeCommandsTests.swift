@@ -10,8 +10,8 @@ import Testing
 
 // The commands on a list's tree, through a real window: its pane and list over a real temporary
 // folder, the table's commands with the window's context, and the app's queue, whose trash
-// records the paths it is given and leaves them where they are (0148-list-tree.md). Nothing
-// shows the tree yet (TV.4), so the tree is expanded through `Pane.expand`.
+// records the paths it is given and leaves them where they are (0148-list-tree.md). The tree is
+// expanded through `Pane.expand`.
 
 /// The paths a queue's trash was given, in order.
 private final class TrashedPaths: @unchecked Sendable {
@@ -104,16 +104,12 @@ private func selectAlone(_ names: String..., in pane: Pane) {
         Selection(Set(names.map(ExactName.init)), cursor: names.last.map(ExactName.init)))
 }
 
-/// Shift-↓ across a folder's last row selects in two folders; every command that acts on the
-/// selection is off for it. The commands still on are exactly those on with nothing selected,
-/// less the ones on then that take the selection when there is one (Copy Path, Reveal in
-/// Finder and Get Info act on the folder, Open on nothing), so a command that takes the
-/// selection and misses the gate fails here.
-@MainActor @Test func shiftDownAcrossABorderTurnsOffEveryCommandOnTheSelection() async throws {
+/// Shift-↓ across a folder's last row selects in two folders; every command on for two rows of
+/// one folder is on for them, and those that take the selection take each item's own path, in
+/// the order the list shows them. Rename takes one item, so it is off for two in either case.
+@MainActor @Test func shiftDownAcrossABorderTurnsOnEveryCommandOnTheSelection() async throws {
     let window = try await TreeWindow()
     let docs = try window.docs
-    window.pane.select(Selection())
-    let withNothing = window.enabledCommands
     selectAlone("inner.txt", "zeta.txt", in: docs)
     let inOneFolder = window.enabledCommands
     selectAlone("zeta.txt", in: docs)
@@ -122,25 +118,15 @@ private func selectAlone(_ names: String..., in pane: Pane) {
 
     #expect(docs.selectedEntries.map(\.name) == ["zeta.txt"])
     #expect(window.pane.selectedEntries.map(\.name) == ["other.txt"])
-    #expect(window.pane.selectsAcrossFolders)
-    let acrossFolders = window.enabledCommands
-    let onWithNothing: Set = [
-        SystemCommands.copyPath.id, SystemCommands.revealInFinder.id, SystemCommands.getInfo.id,
-        NavigationCommands.open.id,
-    ]
-    #expect(acrossFolders == withNothing.subtracting(onWithNothing))
-    let gated = Set<CommandID>(
-        [
-            ClipboardCommands.copy.id, ClipboardCommands.cut.id, FileCommands.moveToTrash.id,
-            FileCommands.duplicate.id, FileCommands.compress.id,
-            FileCommands.copyToOtherPane.id, FileCommands.moveToOtherPane.id,
-        ]
-    ).union(onWithNothing).union(TagCommands.commands.map(\.command.id))
-    #expect(gated.isSubset(of: inOneFolder))
-    // The list pane holds one row of the selection, which Rename would otherwise take.
+    #expect(window.pane.listTree?.selectionPane == nil)
+    // Undo Selection keeps no step for a tree's selection until TV.6.
+    #expect(
+        window.enabledCommands.subtracting([SelectionCommands.undoSelection.id])
+            == inOneFolder.subtracting([SelectionCommands.undoSelection.id]))
     #expect(!window.table.canRunCommand(FileCommands.rename.id))
-    #expect(ClipboardCommands.selectedURLs(in: window.pane) == nil)
-    #expect(FileCommands.selectedPaths(in: window.pane) == nil)
+    let paths = [window.path("docs/zeta.txt"), window.path("other.txt")]
+    #expect(ClipboardCommands.selectedURLs(in: window.pane, outermost: true)?.map(\.path) == paths)
+    #expect(FileCommands.selectedPaths(in: window.pane, outermost: true) == paths)
 }
 
 @MainActor @Test func downFromAFoldersLastChildInTheWindowLandsOnTheParentsNextRow()
@@ -198,11 +184,11 @@ private func selectAlone(_ names: String..., in pane: Pane) {
     let docs = try window.docs
     selectAlone("zeta.txt", in: docs)
     window.table.run(SelectionCommands.extendDown.id)
-    #expect(window.pane.selectsAcrossFolders)
+    #expect(window.pane.listTree?.selectionPane == nil)
 
     window.table.run(SelectionCommands.extendUp.id)
 
-    #expect(!window.pane.selectsAcrossFolders)
+    #expect(window.pane.listTree?.selectionPane === docs)
     #expect(window.pane.selectedEntries.isEmpty)
     #expect(window.table.canRunCommand(FileCommands.moveToTrash.id))
     window.table.run(FileCommands.moveToTrash.id)

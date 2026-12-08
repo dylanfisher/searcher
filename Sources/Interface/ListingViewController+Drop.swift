@@ -9,15 +9,19 @@ extension ListingViewController {
 
     /// A row drags out as its file URL, a folder's ending in a slash, built from the listing
     /// without reading the disk (docs/decisions/0071-drag-and-drop.md). A selected row drags with
-    /// the selection, so none of it drags while the selection holds a server's row with no
-    /// location, or rows of several folders of a list's tree, rather than part of it
-    /// (docs/decisions/0115-server-shares.md, 0148-list-tree.md).
+    /// the selection, rows of every folder of a list's tree among it, so none of it drags while
+    /// the selection holds a server's row with no location, rather than part of it
+    /// (docs/decisions/0115-server-shares.md). A row inside a selected expanded folder drags
+    /// with the folder, not again on its own, as Copy leaves it out (0148-list-tree.md).
     public func tableView(
         _ tableView: NSTableView, pasteboardWriterForRow row: Int
     ) -> (any NSPasteboardWriting)? {
-        guard let item = item(atRow: row),
-            !((item.pane.selectsUnmountedShare || item.pane.selectsAcrossFolders)
-                && item.pane.selection.contains(ExactName(item.entry.name))),
+        guard let item = item(atRow: row) else { return nil }
+        let isSelected = item.pane.selection.contains(ExactName(item.entry.name))
+        guard
+            !(isSelected
+                && (item.pane.selectsUnmountedShare
+                    || pane.listTree?.isInsideSelectedFolder(row) == true)),
             let url = ClipboardCommands.fileURL(of: item.entry, in: item.pane)
         else { return nil }
         return PasteboardFileClipboard.item(for: url)
@@ -25,9 +29,10 @@ extension ListingViewController {
 
     /// What a drop does where it is: into the folder of a folder row it is on, to the app of an
     /// app's row, which opens the files, else into the pane's folder, for which the whole list is
-    /// highlighted; a package that isn't an app takes nothing, as a file doesn't, and an expanded
-    /// folder's rows take nothing but a drop on a folder among them. Reads only the
-    /// drag's pasteboard, the listing and the mount table, so it makes no file-system call.
+    /// highlighted; a package that isn't an app takes nothing, as a file doesn't. Any other drop
+    /// on an expanded folder's rows, on a file or between them, goes into that folder, whose
+    /// row is highlighted, as Finder does (0148-list-tree.md). Reads only the drag's
+    /// pasteboard, the listing and the mount table, so it makes no file-system call.
     public func tableView(
         _ tableView: NSTableView, validateDrop info: any NSDraggingInfo, proposedRow row: Int,
         proposedDropOperation dropOperation: NSTableView.DropOperation
@@ -38,8 +43,8 @@ extension ListingViewController {
                 SpringLoader.Target(pane: $0.pane, location: $0.pane.location, name: $0.entry.name)
             }, info: info)
         guard let drop else { return [] }
-        if drop.pane != nil, row != -1 || dropOperation != .on {
-            tableView.setDropRow(-1, dropOperation: .on)
+        if let target = drop.dropRow, row != target || dropOperation != .on {
+            tableView.setDropRow(target, dropOperation: .on)
         }
         switch drop.content {
         case .files(_, let operation):
@@ -93,9 +98,10 @@ extension ListingViewController {
         return true
     }
 
-    /// A drop the list takes: the folder it goes into, the pane when that is the pane's folder,
-    /// the folder row when it goes into one, which springs open while the drag hovers, and what
-    /// it carries.
+    /// A drop the list takes: the folder it goes into, the pane when that is a pane's folder,
+    /// the list's own or an expanded folder's, the folder row when it goes into one, which
+    /// springs open while the drag hovers, the row the table highlights for it when not the
+    /// one proposed (-1 for the whole list), and what it carries.
     private struct Drop {
         enum Content {
             /// File URLs' paths, and whether they copy or move.
@@ -109,6 +115,7 @@ extension ListingViewController {
         let folder: String
         let pane: Pane?
         var folderRow: ListingItem?
+        var dropRow: Int?
         let content: Content
     }
 
@@ -122,13 +129,7 @@ extension ListingViewController {
         var target: Pane? = pane
         var app: Location?
         var folderRow: ListingItem?
-        // A row of an expanded folder takes a drop into a folder it is, and nothing else until
-        // TV.5 puts the rest into its containing folder (0148-list-tree.md).
-        if let item = item(atRow: row), item.depth > 0,
-            dropOperation != .on || item.listing.kind(atRow: item.row).type != .folder
-        {
-            return nil
-        }
+        var dropRow: Int? = -1
         if dropOperation == .on, let item = item(atRow: row) {
             let kind = item.listing.kind(atRow: item.row).type
             if kind == .folder {
@@ -137,9 +138,19 @@ extension ListingViewController {
                 folder = child
                 target = nil
                 folderRow = item
+                dropRow = nil
             } else if item.entry.type == .package, kind.conforms(to: .application) {
                 app = item.pane.location.folderChild(named: item.entry.name)
             }
+        }
+        // Any other drop on a row of an expanded folder goes into that folder, highlighted.
+        if folderRow == nil, app == nil, let item = item(atRow: row), item.depth > 0 {
+            guard let row = pane.listTree?.folderRow(of: item.pane) else {
+                preconditionFailure("a row at depth \(item.depth) with no folder row")
+            }
+            folder = item.pane.location
+            target = item.pane
+            dropRow = row
         }
         // A server has no folder to drop into; a share row is one (0114-server-location.md).
         guard folder.isFolder else { return nil }
@@ -162,13 +173,14 @@ extension ListingViewController {
                     allowed: info.draggingSourceOperationMask, mounts: mountTable)
             else { return nil }
             return Drop(
-                folder: folder.folderPath, pane: target, folderRow: folderRow,
+                folder: folder.folderPath, pane: target, folderRow: folderRow, dropRow: dropRow,
                 content: .files(paths, operation))
         }
         guard pasteboard.canReadObject(forClasses: [NSFilePromiseReceiver.self]),
             info.draggingSourceOperationMask.contains(.copy)
         else { return nil }
         return Drop(
-            folder: folder.folderPath, pane: target, folderRow: folderRow, content: .promises)
+            folder: folder.folderPath, pane: target, folderRow: folderRow, dropRow: dropRow,
+            content: .promises)
     }
 }

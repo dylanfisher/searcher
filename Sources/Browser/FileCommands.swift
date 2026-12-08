@@ -62,13 +62,15 @@ public enum FileCommands: CommandSet {
                 run: { context in
                     let pane = context.pane
                     guard canChangeSelection(context), let queue = context.fileOperations,
-                        let paths = selectedPaths(in: pane)
+                        let paths = selectedPaths(in: pane, outermost: true)
                     else { return }
                     let trash = pane.moveCursorPastSelectionOnceGone()
                     let finished = queue.submit(.trash(paths))
-                    Task { [weak pane] in
+                    // The list pane, which holds the tree, outlives an expanded folder's pane
+                    // that the trash closes.
+                    Task { [weak list = pane.listPane] in
                         let state = await finished.value
-                        pane?.trashDidFinish(trash, state)
+                        list?.trashDidFinish(trash, state)
                     }
                 }),
             CommandBinding(
@@ -88,18 +90,19 @@ public enum FileCommands: CommandSet {
                 run: { context in
                     let pane = context.pane
                     guard canChangeSelection(context), let queue = context.fileOperations,
-                        let paths = selectedPaths(in: pane)
+                        let paths = selectedPaths(in: pane, outermost: true)
                     else { return }
-                    run(.duplicate(paths), selectingIn: pane, queue: queue)
+                    run(.duplicate(paths), selectingIn: madePane(in: pane), queue: queue)
                 }),
             CommandBinding(
                 compress, isEnabled: { canChangeSelection($0) },
                 run: { context in
                     let pane = context.pane
                     guard canChangeSelection(context), let queue = context.fileOperations,
-                        let paths = selectedPaths(in: pane)
+                        let paths = selectedPaths(in: pane, outermost: true)
                     else { return }
-                    run(.compress(paths), selectingIn: pane, queue: queue)
+                    let first = pane.selectedItems(outermost: true).first?.pane
+                    run(.compress(paths), selectingIn: first ?? pane, queue: queue)
                 }),
             CommandBinding(
                 rename, isEnabled: { canRename($0) },
@@ -126,19 +129,22 @@ public enum FileCommands: CommandSet {
         let version = pane.selectionVersion
         let state = await queue.perform(
             .rename(pane.location.folderChild(named: name).folderPath, to: newName))
+        pane.tree?.itemsDidMove(in: state.record)
         pane.select(names(madeBy: state.record), whenListedAtSelectionVersion: version)
         return state
     }
 
     /// Queues `operation` and selects what it made in `pane` once the pane lists it, then runs
-    /// `selected`. Nothing runs if it made nothing or the selection changed first.
+    /// `selected`. Nothing runs if it made nothing or the selection changed first, or with no
+    /// `pane`.
     @MainActor
     static func run(
-        _ operation: FileOperation, selectingIn pane: Pane, queue: FileOperationQueue,
+        _ operation: FileOperation, selectingIn pane: Pane?, queue: FileOperationQueue,
         then selected: (@MainActor () -> Void)? = nil
     ) {
-        let version = pane.selectionVersion
+        let version = pane?.selectionVersion
         let finished = queue.submit(operation)
+        guard let pane, let version else { return }
         Task { [weak pane] in
             let state = await finished.value
             pane?.select(
@@ -217,7 +223,8 @@ public enum FileCommands: CommandSet {
         _ operation: ([String], String) -> FileOperation
     ) {
         guard let folder = otherPaneFolder(context, moving: moving),
-            let queue = context.fileOperations, let paths = selectedPaths(in: context.pane)
+            let queue = context.fileOperations,
+            let paths = selectedPaths(in: context.pane, outermost: true)
         else { return }
         let operation = operation(paths, folder)
         Task {
@@ -237,21 +244,31 @@ public enum FileCommands: CommandSet {
         }
     }
 
-    /// The selected entries' paths; nil when one is a server's row whose share isn't mounted
-    /// where the row says, or the selection spans folders of a list's tree, so a command
-    /// refuses the selection rather than act on part of it (docs/decisions/0115-server-shares.md,
-    /// 0148-list-tree.md).
+    /// The pane Duplicate selects its copies in, as they are made beside their items: the
+    /// pane holding the selection, or none for rows of several folders of a list's tree, whose
+    /// copies no one pane lists (0148-list-tree.md).
     @MainActor
-    static func selectedPaths(in pane: Pane) -> [String]? {
-        guard !pane.selectsAcrossFolders else { return nil }
+    private static func madePane(in pane: Pane) -> Pane? {
+        let items = pane.selectedItems(outermost: true)
+        return items.allSatisfy { $0.pane === items.first?.pane } ? items.first?.pane : nil
+    }
+
+    /// The selected entries' paths, each in its own folder, in the order the list shows them
+    /// (`Pane.selectedItems(outermost:)`); nil when one is a server's row whose share isn't
+    /// mounted where the row says, so a command refuses the selection rather than act on part
+    /// of it (docs/decisions/0115-server-shares.md, 0148-list-tree.md). With `outermost`, a
+    /// row inside a selected expanded folder is left out, since the folder holds it.
+    @MainActor
+    static func selectedPaths(in pane: Pane, outermost: Bool) -> [String]? {
         var paths: [String] = []
-        for entry in pane.selectedEntries {
-            guard let location = pane.childLocation(of: entry) else { return nil }
+        for item in pane.selectedItems(outermost: outermost) {
+            guard let location = item.pane.childLocation(of: item.entry) else { return nil }
             paths.append(location.folderPath)
         }
         return paths
     }
 
+    /// How many of `pane`'s own rows are selected, the ones its rows list now.
     @MainActor
     private static func selectedCount(in pane: Pane) -> Int {
         guard let listing = pane.state.listing else { return 0 }
@@ -259,12 +276,12 @@ public enum FileCommands: CommandSet {
     }
 
     /// Whether a command that acts on the selection can run: there is a queue and a selection,
-    /// each selected row has a location (`Pane.selectsUnmountedShare`), and the rows are of one
-    /// folder (`Pane.selectsAcrossFolders`).
+    /// in any folder of a list's tree, and each selected row has a location
+    /// (`Pane.selectsUnmountedShare`).
     @MainActor
     private static func canTakeSelection(_ context: CommandContext) -> Bool {
-        context.fileOperations != nil && selectedCount(in: context.pane) > 0
-            && !context.pane.selectsUnmountedShare && !context.pane.selectsAcrossFolders
+        context.fileOperations != nil && context.pane.selectedItemCount > 0
+            && !context.pane.selectsUnmountedShare
     }
 
     /// Whether a command that trashes, duplicates, compresses, renames or moves the selection
@@ -275,13 +292,12 @@ public enum FileCommands: CommandSet {
         context.pane.location.isFolder && canTakeSelection(context)
     }
 
-    /// Whether Rename can run: one row of the pane's folder is selected, the list's own or an
-    /// expanded folder's, whose pane the name field renames in (0148-list-tree.md).
+    /// Whether Rename can run: one row is selected, the list's own or an expanded folder's,
+    /// whose pane the name field renames in (0148-list-tree.md).
     @MainActor
     private static func canRename(_ context: CommandContext) -> Bool {
         context.pane.location.isFolder && context.fileOperations != nil
-            && context.editName != nil && selectedCount(in: context.pane) == 1
-            && !context.pane.selectsAcrossFolders
+            && context.editName != nil && context.pane.selectedItemCount == 1
     }
 
     /// The path of the selected tab's other pane's folder, when there is one, a queue and a

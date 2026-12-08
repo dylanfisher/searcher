@@ -96,20 +96,20 @@ private func selectAlone(_ name: String, in pane: Pane) {
     let pane = fixture.pane
     let docs = branchPane("docs", in: pane, of: pane)
     selectAlone("x.txt", in: docs)
-    #expect(!pane.selectsAcrossFolders)
+    #expect(tree(pane).selectionPane != nil)
 
     pane.commandPane.moveSelection(by: 1, extending: true)
 
     #expect(selected(docs) == ["x.txt"])
     #expect(selected(pane) == ["other"])
-    #expect(pane.selectsAcrossFolders && docs.selectsAcrossFolders)
-    // No one pane holds the whole selection, so commands go to the list pane, which turns off
-    // each that acts on the selection.
+    #expect(tree(pane).selectionPane == nil)
+    // No one pane holds the whole selection, so commands go to the list pane, which reads
+    // every folder's part.
     #expect(pane.commandPane === pane)
     pane.commandPane.moveSelection(by: -1, extending: true)
     #expect(selected(docs) == ["x.txt"])
     #expect(pane.selection.isEmpty)
-    #expect(!pane.selectsAcrossFolders)
+    #expect(tree(pane).selectionPane != nil)
     #expect(pane.commandPane === docs)
     // Up past the folder's first row takes in the folder's own row, from the anchor.
     pane.commandPane.moveSelection(by: -3, extending: true)
@@ -127,7 +127,7 @@ private func selectAlone(_ name: String, in pane: Pane) {
 
     #expect(selected(pane) == ["a.txt", "docs", "other", "z.txt"])
     #expect(selected(docs) == ["inner.txt", "sub", "x.txt"])
-    #expect(pane.selectsAcrossFolders)
+    #expect(tree(pane).selectionPane == nil)
     docs.apply(.patches([.update(file("new.txt"))]), at: docs.location)
     await settle { tree(pane).count == 8 }
     #expect(selected(docs) == ["inner.txt", "sub", "x.txt"])
@@ -187,7 +187,7 @@ private func selectAlone(_ name: String, in pane: Pane) {
 
     #expect(pane.selection.isEmpty)
     #expect(pane.commandPane === pane)
-    #expect(!pane.selectsAcrossFolders)
+    #expect(tree(pane).selectionPane != nil)
     // The folder isn't selected, but the next move starts from its row.
     pane.commandPane.moveSelection(by: 1)
     #expect(selected(pane) == ["other"])
@@ -203,7 +203,7 @@ private func selectAlone(_ name: String, in pane: Pane) {
     pane.collapse("docs")
 
     #expect(selected(pane) == ["other"])
-    #expect(!pane.selectsAcrossFolders)
+    #expect(tree(pane).selectionPane != nil)
     #expect(pane.commandPane === pane)
 }
 
@@ -220,7 +220,7 @@ private func selectAlone(_ name: String, in pane: Pane) {
     #expect(docs.filter.isEmpty)
     await settle { docs.isClosed }
     #expect(pane.commandPane === pane)
-    #expect(!pane.selectsAcrossFolders)
+    #expect(tree(pane).selectionPane != nil)
     #expect(!selected(pane).contains("x.txt"))
     pane.setFilter("")
     await settle { tree(pane).count == 7 }
@@ -532,7 +532,7 @@ func aClickWhileTheTreeIsAHopBehindSelectsTheRowClicked(_ click: StaleClick) asy
     selectAlone("other", in: pane)
     pane.commandPane.moveSelection(by: -1, extending: true)
     #expect(selected(docs) == ["x.txt"])
-    #expect(pane.selectsAcrossFolders)
+    #expect(tree(pane).selectionPane == nil)
     let other = try #require(pane.state.listing?.row(named: "other"))
 
     pane.select(
@@ -540,7 +540,7 @@ func aClickWhileTheTreeIsAHopBehindSelectsTheRowClicked(_ click: StaleClick) asy
 
     #expect(docs.selection.isEmpty)
     #expect(selected(pane) == ["other"])
-    #expect(!pane.selectsAcrossFolders)
+    #expect(tree(pane).selectionPane != nil)
 }
 
 /// Navigating to the folder the list shows, with names to select, selects them among the

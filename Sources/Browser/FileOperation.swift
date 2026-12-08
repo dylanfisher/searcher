@@ -15,9 +15,10 @@ public enum FileOperation: Equatable, Sendable {
     case newFolder(in: String)
     /// Copies each item beside itself with Finder's duplicate name, "name copy.ext".
     case duplicate([String])
-    /// Makes a zip archive of the items, all in one folder, beside them, as Finder's Compress
-    /// does: "name.ext.zip" for one item, "Archive.zip" for several, the first free name
-    /// (`UniqueName.archive`, docs/decisions/0146-compress.md).
+    /// Makes a zip archive of the items in the first one's folder, beside them, as Finder's
+    /// Compress does: "name.ext.zip" for one item, "Archive.zip" for several, the first free
+    /// name (`UniqueName.archive`, docs/decisions/0146-compress.md). Items of several folders,
+    /// as a list's tree selects, are archived side by side, so no two may share a name.
     case compress([String])
     /// Deletes each item without the Trash. Issued only after the user answered a
     /// delete-immediately question.

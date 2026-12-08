@@ -5,8 +5,11 @@ extension Pane {
     /// Notes where the cursor goes once the selection, about to be trashed, leaves the rows: to
     /// the row after the cursor's run of selected rows in the current sort, or the row before it
     /// when the run ends the list. Does nothing on the press itself, since the rows go only when
-    /// the trash lands. Returns the trash's number, for `trashDidFinish`.
+    /// the trash lands. Returns the trash's number, for `trashDidFinish`. In a list's tree the
+    /// tree notes it over flat rows, so the cursor goes to the next row the list shows, in
+    /// whichever folder (`ListTree.moveCursorPastSelectionOnceGone`).
     func moveCursorPastSelectionOnceGone() -> Int {
+        if let tree { return tree.moveCursorPastSelectionOnceGone() }
         trashCount += 1
         cursorAfterTrash = nil
         guard let listing = state.listing, let cursor = selection.cursor,
@@ -28,6 +31,7 @@ extension Pane {
     /// reason. A trash that worked keeps waiting, since the folder change it makes usually
     /// arrives after it ends.
     func trashDidFinish(_ trash: Int, _ state: OperationState) {
+        if let tree { return tree.trashDidFinish(trash, state) }
         guard let pending = cursorAfterTrash, pending.trash == trash else { return }
         let cursorPath = pending.cursorPath
         let removedCursor = state.record.changes.contains { change in

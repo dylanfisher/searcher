@@ -81,3 +81,12 @@ its own plan thread and each in its volume's lane; no cap on plan threads is nee
 commands. Two presses of Cmd-Shift-C before the first is answered ask two questions at once,
 which the sheet that answers them has to queue or refuse. The new names are selected through
 `Pane`, so the view follows them as it follows any selection change.
+
+## Amendment: a selection across a list's folders (TV.5, 2026-12-07)
+
+[0148](0148-list-tree.md): with folders expanded in a list, the selection can hold rows of
+several folders. Move to Trash, Duplicate, Compress, tags and Copy and Move to Other Pane take
+each selected row's own path, in the order the list shows them
+(`FileCommands.selectedPaths(in:outermost:)`), a row inside a selected expanded folder left
+out but for tags; Rename stays a one-item command. Duplicate selects its copies only when one
+pane holds the whole selection; Compress selects its archive in the first item's folder.
