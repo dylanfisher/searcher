@@ -542,6 +542,33 @@ private func unlock(under folder: String) {
         try await image.detach()
     }
 
+    /// Off APFS, where nothing clones, several items holding a read-only folder are copied
+    /// whole and archived, and the hidden folder with the copies goes
+    /// (docs/decisions/0150-copying-read-only-folders.md).
+    @Test func aReadOnlyFolderAmongSeveralItemsIsArchivedOffAPFS() async throws {
+        let image = try await DiskImage("FileOperationCompressTests", megabytes: 4)
+        defer { unlock(under: image.mountPoint) }
+        let root = image.mountPoint + "/items"
+        try makeFolder(root)
+        let items = try makeItems(in: root)
+        let locked = try makeLockedFolder(in: root)
+        let before = try names(in: root)
+
+        let state = await Harness().perform(.compress([items[0], locked, items[2]]))
+
+        #expect(state.phase == .done)
+        #expect(state.errors == [])
+        #expect(try names(in: root) == before.union(["Archive.zip"]))
+        let out = try TemporaryFolder("FileOperationCompressTests")
+        defer { unlock(under: out.url.path) }
+        let expandedItems = try await expanded(root + "/Archive.zip", into: out.url.path + "/out")
+        #expect(
+            expandedItems.items
+                == (try manifest(of: root, leaving: ["Archive.zip", "Café notes.txt"])))
+        #expect(expandedItems.items["Locked/sub"]?.mode == S_IFDIR | 0o555)
+        try await image.detach()
+    }
+
     /// Redo after an item it compresses is gone fails naming it, makes nothing, and is dropped,
     /// as a copy's redo is (0072, edge case 12).
     @Test func redoAfterAnItemIsGoneFailsNamingItAndMakesNothing() async throws {

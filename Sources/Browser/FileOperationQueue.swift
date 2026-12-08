@@ -175,7 +175,7 @@ public actor FileOperationQueue {
         /// (`FileCopier.clone`).
         var clone: @Sendable (String, String) throws(FileOperationError) -> Bool =
             FileCopier.clone(_:to:)
-        /// Deletes a folder the queue made with whatever is in it, read-only folders and
+        /// Deletes an item the queue made with whatever is in it, read-only folders and
         /// locked files included (`Trasher.deleteMadeItem`).
         var deleteMade: @Sendable (String) throws(FileOperationError) -> Void =
             Trasher.deleteMadeItem
@@ -1084,7 +1084,8 @@ public actor FileOperationQueue {
         if staged.movesWithin {
             try fileSystem.move(staged.stagedItem, staged.source)
         } else {
-            try fileSystem.deletePermanently(staged.stagedItem)
+            // A copy keeps its source's modes and flags, read-only folders included.
+            try fileSystem.deleteMade(staged.stagedItem)
         }
         try fileSystem.deletePermanently(staged.staging)
     }
@@ -1579,7 +1580,7 @@ public actor FileOperationQueue {
                 for item in sources {
                     guard control.waitWhilePaused() else { throw CancellationError() }
                     let copy = join(source, lastComponent(of: item))
-                    // A clone takes a read-only folder whole; a copy can't fill one.
+                    // A clone writes no data; a volume that can't clone gets a copy.
                     if try !fileSystem.clone(item, copy) {
                         _ = try copier.copy(item, to: copy, progress: progress)
                     }

@@ -1,7 +1,8 @@
 # 0146. Compress: ditto as Finder's Compress, written in a hidden folder, undone to the Trash
 
 - **Date:** 2026-12-07
-- **Status:** accepted
+- **Status:** accepted; amended by [0150](0150-copying-read-only-folders.md) (a copy takes a
+  read-only folder, so several items holding one compress off APFS)
 
 ## Context
 
@@ -73,9 +74,10 @@ to the other row-menu symbols, so its Compress item shows the zipper page.
   a link alone, are copied into a folder that is then archived without `--keepParent`, which
   puts the items at the top of the archive and keeps a link a link. Each copy is a
   `clonefile(2)` of the whole item (`FileCopier.clone`) where the volume can clone, and a
-  `FileCopier` copy where it can't (`ENOTSUP`, `EXDEV`). A clone writes no data and keeps a
-  read-only folder whole with its contents. `FileCopier`'s recursive `copyfile` sets a folder's
-  mode before filling it, so it fails on a read-only folder that holds anything.
+  `FileCopier` copy where it can't (`ENOTSUP`, `EXDEV`). A clone writes no data. Both keep a
+  read-only folder whole with its contents. (Amended 2026-12-07, CP.1, 0150: `FileCopier`'s
+  recursive `copyfile` set a folder's mode before filling it, so the copy failed on a read-only
+  folder that held anything.)
 - **Hidden and whole.** Everything is written in a new `.searcher-compress-<UUID>` folder beside
   the items: the copies, and the archive as `Archive.zip`. Once ditto exits 0 the name is picked
   (`UniqueName.archive`) and the archive moves out with `FileMover.move`, which never replaces
@@ -128,10 +130,9 @@ to the other row-menu symbols, so its Compress item shows the zipper page.
 
 ## Consequences
 
-Off APFS, several items holding a read-only folder with anything in it fail the compress with
-`permissionDenied` and leave nothing, since `FileCopier` can't copy such a folder. Copy and
-Duplicate copy with `FileCopier` too, so they likely share the limit; that is FileCopier's to
-fix, not this record's.
+(Amended 2026-12-07, CP.1, 0150: off APFS, several items holding a read-only folder with
+anything in it failed the compress with `permissionDenied`, since `FileCopier` couldn't copy
+such a folder. It can now.)
 
 A crash or a quit past the 2 s deadline while ditto runs leaves a hidden `.searcher-compress-*`
 folder holding a partial archive; the sweep leaves it, since it isn't empty. A one-folder

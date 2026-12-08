@@ -92,6 +92,38 @@ private func unlock(_ root: String) {
     _ = chflags(root + "/locked.txt", 0)
 }
 
+/// A read-only folder `read-only` holding a file and an owner-only read-only folder `inner`
+/// with a file of its own, and a locked folder `locked` holding a file, with a creation date on
+/// each folder.
+private func makeClosedTree(_ root: String) throws {
+    try makeFolder(root + "/read-only/inner")
+    try makeFolder(root + "/locked")
+    try makeFile(root + "/read-only/file", size: 100, seed: 1)
+    try makeFile(root + "/read-only/inner/file", size: 200, seed: 2)
+    try makeFile(root + "/locked/file", size: 300, seed: 3)
+    for path in ["/read-only", "/read-only/inner", "/locked"] {
+        try setDates(root + path, created: 946_684_800, modified: 981_173_106)
+    }
+    try check(chmod(root + "/read-only/inner", 0o500), "chmod")
+    try check(chmod(root + "/read-only", 0o555), "chmod")
+    try check(chflags(root + "/locked", UInt32(UF_IMMUTABLE)), "chflags")
+}
+
+/// Takes the lock off and gives the owner write on every folder under `root`, so the tree can
+/// be removed.
+private func reopen(_ root: String) {
+    _ = lchflags(root, 0)
+    _ = chmod(root, 0o755)
+    let found = FileManager.default.enumerator(atPath: root)
+    while let relative = found?.nextObject() as? String {
+        let path = root + "/" + relative
+        var info = stat()
+        guard lstat(path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR else { continue }
+        _ = lchflags(path, 0)
+        _ = chmod(path, 0o755)
+    }
+}
+
 /// What a copy has to keep of one entry.
 private struct Entry: Equatable, CustomStringConvertible {
     let mode: mode_t
@@ -456,6 +488,91 @@ private func preScan(_ path: String) async throws -> Int64 {
         #expect(try bytesWritten(under: base + "/existing file") == 10)
     }
 
+    /// Read-only and locked folders that hold something copy whole, as Finder copies them, each
+    /// folder ending with its own mode, flags and creation date.
+    @Test(arguments: Destination.allCases)
+    func readOnlyAndLockedFoldersCopyWholeWithTheirModesAndFlags(to destination: Destination)
+        async throws
+    {
+        let folder = try TemporaryFolder("FileCopierTests")
+        let source = folder.url.path + "/tree"
+        try makeClosedTree(source)
+        defer { reopen(folder.url.path + "/tree") }
+        let image = destination == .otherVolume ? try await DiskImage("FileCopierTests") : nil
+        defer { withExtendedLifetime(image) {} }
+        let target = (image?.mountPoint ?? folder.url.path) + "/copy"
+        defer { reopen(target) }
+
+        let done = try await copy(FileCopier(), source, to: target)
+
+        let copied = try snapshot(target)
+        #expect(copied == (try snapshot(source)))
+        #expect(copied["read-only"]?.mode == S_IFDIR | 0o555)
+        #expect(copied["read-only/inner"]?.mode == S_IFDIR | 0o500)
+        #expect(copied["locked"]?.hiddenAndLocked == UInt32(UF_IMMUTABLE))
+        #expect(copied["read-only/inner"]?.created == 946_684_800)
+        #expect(done == CopyProgress(bytes: 600, files: 3))
+    }
+
+    /// A cancel once a read-only folder or a locked one is finished, with its contents in it and
+    /// its mode and flags set again, still removes the whole copy.
+    @Test(arguments: Destination.allCases)
+    func aCancelAfterAReadOnlyFolderIsFinishedLeavesNothing(to destination: Destination)
+        async throws
+    {
+        let folder = try TemporaryFolder("FileCopierTests")
+        let source = folder.url.path + "/tree"
+        try makeClosedTree(source)
+        defer { reopen(folder.url.path + "/tree") }
+        let image = destination == .otherVolume ? try await DiskImage("FileCopierTests") : nil
+        defer { withExtendedLifetime(image) {} }
+        let target = (image?.mountPoint ?? folder.url.path) + "/copy"
+        defer { reopen(target) }
+        /// Whether the copy of the folder at `relative` holds its file and is closed again.
+        @Sendable func isFinished(_ relative: String) -> Bool {
+            var info = stat()
+            guard exists(target + relative + "/file"), lstat(target + relative, &info) == 0
+            else { return false }
+            return info.st_mode & 0o777 == 0o555 || info.st_flags & UInt32(UF_IMMUTABLE) != 0
+        }
+        let clock = ManualClock()
+        let copier = FileCopier(clock: clock)
+        let cancelled = OSAllocatedUnfairLock(initialState: false)
+
+        await #expect(throws: CancellationError.self) {
+            try await copy(copier, source, to: target) { _ in
+                // Makes the next change due too, so every finished file is reported.
+                clock.advance(by: FileCopier.progressInterval)
+                if isFinished("/read-only") || isFinished("/locked") {
+                    cancelled.withLock { $0 = true }
+                    copier.cancel()
+                }
+            }
+        }
+
+        #expect(cancelled.withLock { $0 }, "no closed folder was finished before the end")
+        #expect(!exists(target))
+    }
+
+    /// A folder that can't be read fails the copy naming it, and nothing is left. Finder's copy
+    /// fails on it too.
+    @Test func aFolderThatCantBeReadFailsTheCopyNamingItAndLeavesNothing() async throws {
+        let folder = try TemporaryFolder("FileCopierTests")
+        let source = folder.url.path + "/tree"
+        try makeFolder(source + "/sub")
+        try makeFile(source + "/sub/file", size: 100)
+        try check(chmod(source + "/sub", 0), "chmod")
+        defer { _ = chmod(folder.url.path + "/tree/sub", 0o755) }
+
+        await #expect(
+            throws: FileOperationError(
+                reason: .permissionDenied, path: source + "/sub", errno: EACCES)
+        ) {
+            try await copy(FileCopier(), source, to: folder.url.path + "/copy")
+        }
+        #expect(!exists(folder.url.path + "/copy"))
+    }
+
     @Test func cancelBeforeTheCopyWritesNothing() async throws {
         let folder = try TemporaryFolder("FileCopierTests")
         try makeFile(folder.url.path + "/file.bin", size: 100)
@@ -468,8 +585,7 @@ private func preScan(_ path: String) async throws -> Int64 {
         #expect(!exists(folder.url.path + "/copy"))
     }
 
-    /// A clone keeps a read-only folder's mode with what is in it, which a copy can't make,
-    /// since it would have to write into the folder after setting its mode.
+    /// A clone keeps a read-only folder's mode with what is in it.
     @Test func cloneMakesAReadOnlyFolderWithItsContentsOnOneAPFSVolume() async throws {
         let folder = try TemporaryFolder("FileCopierTests")
         let root = folder.url.path
