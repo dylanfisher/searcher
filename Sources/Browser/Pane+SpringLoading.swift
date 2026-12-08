@@ -14,7 +14,7 @@ extension Pane {
         guard let listing = state.listing, let row = listing.row(named: name),
             let child = childLocation(of: listing[row])
         else { return }
-        let owner = containingTrail?.owner ?? self
+        let owner = containingTrail?.owner ?? listPane
         owner.isSpringing = true
         defer { owner.isSpringing = false }
         if owner.springOrigin == nil {
@@ -40,7 +40,7 @@ extension Pane {
     /// back to its column. Going back is no visit for the palette either. Does nothing when no
     /// folder sprang open.
     public func springBack() {
-        let owner = containingTrail?.owner ?? self
+        let owner = containingTrail?.owner ?? listPane
         guard let origin = owner.springOrigin else { return }
         owner.springOrigin = nil
         guard owner.springFolders.starts(with: origin.sprungTo) else { return }

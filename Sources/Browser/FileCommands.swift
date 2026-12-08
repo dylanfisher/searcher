@@ -149,12 +149,14 @@ public enum FileCommands: CommandSet {
 
     /// The pane whose folder New Folder, Paste and Move Items Here put what they make in: in
     /// column view, the column of the folder selected alone in the focused one, as in Finder;
-    /// otherwise the context's pane. Read when the command runs, so a selection made while the
-    /// operation runs doesn't move it (docs/decisions/0111-column-view-target-folder.md).
+    /// otherwise the context's pane, or with a row of an expanded folder selected the list
+    /// pane, as Finder makes them in the window's folder. Read when the command runs, so a
+    /// selection made while the operation runs doesn't move it
+    /// (docs/decisions/0111-column-view-target-folder.md, 0148-list-tree.md).
     @MainActor
     static func destination(in context: CommandContext) -> Pane {
         guard let trail = context.pane.containingTrail, trail.focused.pane === context.pane else {
-            return context.pane
+            return context.pane.listPane
         }
         trail.openHeldColumn()
         return trail.selectedFolderColumn ?? context.pane
@@ -165,7 +167,7 @@ public enum FileCommands: CommandSet {
     /// has no folder of its own to put an item in (0114-server-location.md).
     @MainActor
     static func hasDestinationFolder(_ context: CommandContext) -> Bool {
-        if context.pane.location.isFolder { return true }
+        if context.pane.listPane.location.isFolder { return true }
         guard let trail = context.pane.containingTrail, trail.focused.pane === context.pane else {
             return false
         }
@@ -236,10 +238,12 @@ public enum FileCommands: CommandSet {
     }
 
     /// The selected entries' paths; nil when one is a server's row whose share isn't mounted
-    /// where the row says, so a command refuses the selection rather than act on part of it
-    /// (docs/decisions/0115-server-shares.md).
+    /// where the row says, or the selection spans folders of a list's tree, so a command
+    /// refuses the selection rather than act on part of it (docs/decisions/0115-server-shares.md,
+    /// 0148-list-tree.md).
     @MainActor
     static func selectedPaths(in pane: Pane) -> [String]? {
+        guard !pane.selectsAcrossFolders else { return nil }
         var paths: [String] = []
         for entry in pane.selectedEntries {
             guard let location = pane.childLocation(of: entry) else { return nil }
@@ -255,11 +259,12 @@ public enum FileCommands: CommandSet {
     }
 
     /// Whether a command that acts on the selection can run: there is a queue and a selection,
-    /// and each selected row has a location (`Pane.selectsUnmountedShare`).
+    /// each selected row has a location (`Pane.selectsUnmountedShare`), and the rows are of one
+    /// folder (`Pane.selectsAcrossFolders`).
     @MainActor
     private static func canTakeSelection(_ context: CommandContext) -> Bool {
         context.fileOperations != nil && selectedCount(in: context.pane) > 0
-            && !context.pane.selectsUnmountedShare
+            && !context.pane.selectsUnmountedShare && !context.pane.selectsAcrossFolders
     }
 
     /// Whether a command that trashes, duplicates, compresses, renames or moves the selection
@@ -274,6 +279,7 @@ public enum FileCommands: CommandSet {
     private static func canRename(_ context: CommandContext) -> Bool {
         context.pane.location.isFolder && context.fileOperations != nil
             && context.editName != nil && selectedCount(in: context.pane) == 1
+            && !context.pane.selectsAcrossFolders
     }
 
     /// The path of the selected tab's other pane's folder, when there is one, a queue and a

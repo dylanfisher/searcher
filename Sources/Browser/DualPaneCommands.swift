@@ -31,7 +31,7 @@ public enum DualPaneCommands: CommandSet {
                     }
                 }),
             CommandBinding(sameFolderInOtherPane) { context in
-                otherPane(in: context)?.navigate(to: context.pane.location)
+                otherPane(in: context)?.navigate(to: context.pane.listPane.location)
             },
             // The key runs the binding without asking `isEnabled`, so `run` checks too.
             CommandBinding(
@@ -57,13 +57,14 @@ public enum DualPaneCommands: CommandSet {
     }
 
     /// The type of `pane`'s one selected entry when it is a folder or a link; nil for any other
-    /// selection, a package among them, and for a server's row with no location
-    /// (`Pane.selectsUnmountedShare`).
+    /// selection, a package among them, for a server's row with no location
+    /// (`Pane.selectsUnmountedShare`), and for rows of several folders
+    /// (`Pane.selectsAcrossFolders`).
     @MainActor
     private static func selectedFolderOrLink(in pane: Pane) -> DirectoryEntry.FileType? {
         let rows = pane.selectedRows
         guard rows.count == 1, let row = rows.first, let listing = pane.state.listing,
-            !pane.selectsUnmountedShare
+            !pane.selectsUnmountedShare, !pane.selectsAcrossFolders
         else {
             return nil
         }

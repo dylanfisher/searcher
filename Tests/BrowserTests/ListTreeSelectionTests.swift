@@ -1,0 +1,382 @@
+import Base
+import BrowserTestSupport
+import Foundation
+import TestSupport
+import Testing
+
+@testable import Browser
+
+/// `/t` holds folders `docs` and `other` and files `a.txt` and `z.txt`; `/t/docs` holds
+/// `inner.txt`, a folder `sub` and `x.txt`; `/t/docs/sub` holds `deep.txt`.
+private let folders: [String: [DirectoryEntry]] = [
+    "/": [folder("t")],
+    "/t": [folder("docs"), folder("other"), file("a.txt"), file("z.txt")],
+    "/t/docs": [file("inner.txt"), folder("sub"), file("x.txt")],
+    "/t/docs/sub": [file("deep.txt")],
+    "/t/other": [file("o.txt")],
+]
+
+/// A list pane at `/t`, loaded, with `docs` expanded: `a.txt`, `docs`, `inner.txt`, `sub`,
+/// `x.txt`, `other`, `z.txt`.
+@MainActor
+private func expandedPane() async -> PaneFixture {
+    let fixture = PaneFixture(at: "/t", folders: folders)
+    await settle { fixture.pane.state.isLoaded }
+    fixture.pane.expand("docs")
+    await settle { fixture.pane.listTree?.count == 7 }
+    return fixture
+}
+
+@MainActor
+private func tree(_ pane: Pane) -> ListTree {
+    guard let tree = pane.listTree else { preconditionFailure("the pane has no tree") }
+    return tree
+}
+
+@MainActor
+private func branchPane(_ name: String, in pane: Pane, of owner: Pane) -> Pane {
+    guard let branch = tree(owner).branch(named: name, in: pane) else {
+        preconditionFailure("\(name) isn't expanded")
+    }
+    return branch.pane
+}
+
+@MainActor
+private func selected(_ pane: Pane) -> [String] {
+    pane.selectedEntries.map(\.name)
+}
+
+@MainActor
+private func selectAlone(_ name: String, in pane: Pane) {
+    pane.select(Selection([ExactName(name)], cursor: ExactName(name)))
+}
+
+// MARK: - Moves over flat rows
+
+@MainActor @Test func downFromAFoldersLastChildLandsOnTheParentsNextRow() async {
+    let fixture = await expandedPane()
+    let pane = fixture.pane
+    let docs = branchPane("docs", in: pane, of: pane)
+    selectAlone("x.txt", in: docs)
+    #expect(pane.commandPane === docs)
+
+    pane.commandPane.moveSelection(by: 1)
+
+    #expect(selected(pane) == ["other"])
+    #expect(docs.selection.isEmpty)
+    #expect(pane.commandPane === pane)
+    pane.commandPane.moveSelection(by: -1)
+    #expect(selected(docs) == ["x.txt"])
+    #expect(pane.selection.isEmpty)
+    #expect(pane.commandPane === docs)
+}
+
+@MainActor @Test func homeEndAndPagesMoveOverTheTreesFlatRows() async {
+    let fixture = await expandedPane()
+    let pane = fixture.pane
+    let docs = branchPane("docs", in: pane, of: pane)
+    // The view sets the list pane's row count; a branch's own is never set.
+    pane.visibleRowCount = 3
+
+    pane.commandPane.selectLastRow(byKey: true)
+    #expect(selected(pane) == ["z.txt"])
+    pane.commandPane.selectFirstRow(byKey: true)
+    #expect(selected(pane) == ["a.txt"])
+    pane.commandPane.moveSelection(byPages: 1)
+    #expect(selected(docs) == ["sub"])
+    #expect(pane.selection.isEmpty)
+    pane.commandPane.moveSelection(byPages: 1)
+    #expect(selected(pane) == ["z.txt"])
+    pane.commandPane.moveSelection(byPages: -1)
+    #expect(selected(docs) == ["sub"])
+}
+
+@MainActor @Test func shiftDownAcrossABorderSelectsInTwoPanes() async {
+    let fixture = await expandedPane()
+    let pane = fixture.pane
+    let docs = branchPane("docs", in: pane, of: pane)
+    selectAlone("x.txt", in: docs)
+    #expect(!pane.selectsAcrossFolders)
+
+    pane.commandPane.moveSelection(by: 1, extending: true)
+
+    #expect(selected(docs) == ["x.txt"])
+    #expect(selected(pane) == ["other"])
+    #expect(pane.selectsAcrossFolders && docs.selectsAcrossFolders)
+    // No one pane holds the whole selection, so commands go to the list pane, which turns off
+    // each that acts on the selection.
+    #expect(pane.commandPane === pane)
+    pane.commandPane.moveSelection(by: -1, extending: true)
+    #expect(selected(docs) == ["x.txt"])
+    #expect(pane.selection.isEmpty)
+    #expect(!pane.selectsAcrossFolders)
+    #expect(pane.commandPane === docs)
+    // Up past the folder's first row takes in the folder's own row, from the anchor.
+    pane.commandPane.moveSelection(by: -3, extending: true)
+    #expect(selected(docs) == ["inner.txt", "sub", "x.txt"])
+    #expect(selected(pane) == ["docs"])
+    #expect(pane.selection.cursor == ExactName("docs"))
+}
+
+@MainActor @Test func selectAllThenAPatchAddingAChildRowLeavesItUnselected() async {
+    let fixture = await expandedPane()
+    let pane = fixture.pane
+    let docs = branchPane("docs", in: pane, of: pane)
+
+    pane.commandPane.selectAll()
+
+    #expect(selected(pane) == ["a.txt", "docs", "other", "z.txt"])
+    #expect(selected(docs) == ["inner.txt", "sub", "x.txt"])
+    #expect(pane.selectsAcrossFolders)
+    docs.apply(.patches([.update(file("new.txt"))]), at: docs.location)
+    await settle { tree(pane).count == 8 }
+    #expect(selected(docs) == ["inner.txt", "sub", "x.txt"])
+}
+
+@MainActor @Test func typeToSelectFindsRowsInEveryLevelInFlatOrder() async {
+    let fixture = await expandedPane()
+    let pane = fixture.pane
+    let docs = branchPane("docs", in: pane, of: pane)
+
+    #expect(SelectionCommands.selectFirstRow(startingWith: "inn", in: .init(pane: pane)))
+    #expect(selected(docs) == ["inner.txt"])
+    #expect(pane.commandPane === docs)
+    // `deep.txt` is in a folder that isn't expanded, so it has no row.
+    #expect(!SelectionCommands.selectFirstRow(startingWith: "dee", in: .init(pane: docs)))
+    #expect(SelectionCommands.selectFirstRow(startingWith: "o", in: .init(pane: docs)))
+    #expect(selected(pane) == ["other"])
+    #expect(docs.selection.isEmpty)
+}
+
+@MainActor @Test func goToItemInABranchSelectsThereAloneAndCentersTheList() async {
+    let fixture = await expandedPane()
+    let pane = fixture.pane
+    let docs = branchPane("docs", in: pane, of: pane)
+    selectAlone("a.txt", in: pane)
+    let request = pane.centeringRequest
+
+    docs.jump(to: "x.txt")
+
+    #expect(selected(docs) == ["x.txt"])
+    #expect(pane.selection.isEmpty)
+    #expect(pane.centeringRequest == request + 1)
+}
+
+@MainActor @Test func aSelectionInATreeRecordsNoSelectionStep() async {
+    let fixture = await expandedPane()
+    let pane = fixture.pane
+    #expect(!fixture.tab.canUndoSelection)
+
+    pane.commandPane.selectFirstRow(byKey: true)
+    pane.commandPane.moveSelection(by: 1)
+    pane.commandPane.moveSelection(by: 2, extending: true)
+    selectAlone("z.txt", in: pane)
+
+    #expect(!fixture.tab.canUndoSelection)
+}
+
+// MARK: - Rows that go
+
+@MainActor @Test func collapseDeselectsTheRowsItHidesAndLeavesTheCursorOnTheFolder() async {
+    let fixture = await expandedPane()
+    let pane = fixture.pane
+    let docs = branchPane("docs", in: pane, of: pane)
+    selectAlone("inner.txt", in: docs)
+
+    pane.collapse("docs")
+
+    #expect(pane.selection.isEmpty)
+    #expect(pane.commandPane === pane)
+    #expect(!pane.selectsAcrossFolders)
+    // The folder isn't selected, but the next move starts from its row.
+    pane.commandPane.moveSelection(by: 1)
+    #expect(selected(pane) == ["other"])
+}
+
+@MainActor @Test func aCollapseKeepsTheSelectionInRowsItDoesntHide() async {
+    let fixture = await expandedPane()
+    let pane = fixture.pane
+    let docs = branchPane("docs", in: pane, of: pane)
+    selectAlone("x.txt", in: docs)
+    pane.commandPane.moveSelection(by: 1, extending: true)
+
+    pane.collapse("docs")
+
+    #expect(selected(pane) == ["other"])
+    #expect(!pane.selectsAcrossFolders)
+    #expect(pane.commandPane === pane)
+}
+
+@MainActor @Test func typingAFilterDeselectsTheRowsInsideABranch() async {
+    let fixture = await expandedPane()
+    let pane = fixture.pane
+    let docs = branchPane("docs", in: pane, of: pane)
+    selectAlone("x.txt", in: docs)
+
+    // The filter field types into the pane commands act on, which hands it to the list.
+    pane.commandPane.setFilter("t")
+
+    #expect(pane.filter.text == "t")
+    #expect(docs.filter.isEmpty)
+    await settle { docs.isClosed }
+    #expect(pane.commandPane === pane)
+    #expect(!pane.selectsAcrossFolders)
+    #expect(!selected(pane).contains("x.txt"))
+    pane.setFilter("")
+    await settle { tree(pane).count == 7 }
+    let reopened = branchPane("docs", in: pane, of: pane)
+    #expect(reopened.selection.isEmpty)
+}
+
+// MARK: - A branch's navigation goes to the list pane
+
+@MainActor @Test func goToParentBackAndOpenFromABranchMoveTheListPane() async {
+    let fixture = await expandedPane()
+    let pane = fixture.pane
+    let docs = branchPane("docs", in: pane, of: pane)
+    selectAlone("sub", in: docs)
+    #expect(docs.tab === fixture.tab)
+
+    pane.commandPane.openSelection()
+
+    #expect(pane.location == Location(path: "/t/docs/sub"))
+    #expect(pane.listTree == nil && docs.isClosed)
+    #expect(pane.commandPane.canGoBack)
+    pane.navigate(to: Location(path: "/t"))
+    await settle { pane.state.isLoaded && pane.location == Location(path: "/t") }
+    pane.expand("docs")
+    await settle { tree(pane).count == 7 }
+    let again = branchPane("docs", in: pane, of: pane)
+    selectAlone("x.txt", in: again)
+    again.goBack()
+    #expect(pane.location == Location(path: "/t/docs/sub"))
+    pane.goBack()
+    await settle { pane.state.isLoaded && pane.location == Location(path: "/t") }
+    pane.expand("docs")
+    await settle { tree(pane).count == 7 }
+    branchPane("docs", in: pane, of: pane).goToParent()
+    #expect(pane.location == Location(path: "/"))
+}
+
+@MainActor @Test func sortViewModeAndNewFolderFromABranchActOnTheListPane() async throws {
+    let fixture = await expandedPane()
+    let pane = fixture.pane
+    let docs = branchPane("docs", in: pane, of: pane)
+    selectAlone("x.txt", in: docs)
+    let context = CommandContext(pane: pane.commandPane)
+    #expect(context.pane === docs)
+
+    #expect(FileCommands.destination(in: context) === pane)
+    #expect(FileCommands.hasDestinationFolder(context))
+    try #require(AppCommands.binding(for: ViewCommands.sortByKind)).run(context)
+    #expect(pane.sortColumn == .kind)
+    await settle { docs.sortColumn == .kind }
+    try #require(AppCommands.binding(for: ViewCommands.asColumns)).run(context)
+    #expect(pane.viewMode == .column)
+    #expect(docs.isClosed)
+}
+
+// MARK: - Open items of 0148
+
+/// A plain collapse of a folder that is expanded but closed, as under a filter, forgets it, so
+/// it doesn't open again when the filter clears; the folders expanded below it are kept.
+@MainActor @Test func collapsingAFolderClosedByAFilterForgetsItButNotTheFoldersBelow() async {
+    let fixture = await expandedPane()
+    let pane = fixture.pane
+    branchPane("docs", in: pane, of: pane).expand("sub")
+    await settle { tree(pane).count == 8 }
+    pane.setFilter("o")
+    await settle { tree(pane).count == 2 }
+
+    pane.collapse("docs")
+    pane.setFilter("")
+
+    await settle { tree(pane).count == 4 }
+    await drainMainQueue()
+    #expect(tree(pane).count == 4)
+    pane.expand("docs")
+    await settle { tree(pane).count == 8 }
+}
+
+/// Expand All stops when a filter closes its branches: the folders it reached come back
+/// expanded once the filter clears, and their folder rows stay as they are.
+@MainActor @Test func expandAllStopsAtAFilter() async {
+    let fixture = PaneFixture(
+        at: "/e",
+        folders: [
+            "/e": [folder("docs")], "/e/docs": [folder("sub")], "/e/docs/sub": [folder("deeper")],
+            "/e/docs/sub/deeper": [file("f")],
+        ], held: true)
+    let pane = fixture.pane
+    for path in ["/e", "/e/docs", "/e/docs/sub/deeper"] { fixture.lister.release(path) }
+    await settle { pane.state.isLoaded }
+    pane.expand("docs", all: true)
+    await settle { tree(pane).branch(named: "docs", in: pane) != nil }
+    #expect(await fixture.lister.waitForCall("/e/docs/sub"))
+
+    pane.setFilter("zz")
+    await settle { tree(pane).count == 0 }
+    pane.setFilter("")
+    fixture.lister.release("/e/docs/sub")
+
+    await settle { tree(pane).count == 3 }
+    await drainMainQueue()
+    #expect(tree(pane).count == 3)
+}
+
+/// Only a server's own listing tells which of its rows are there; kept rows at a server, which
+/// may not be all its shares, don't.
+@MainActor @Test func keptRowsAtAServerDontTellWhichFoldersWent() async {
+    let listing = await Task.detached { Listing([folder("main")]) }.value
+    let kept = ListingState.KeptRows(listing: listing, listedAt: Date(), isComplete: false)
+
+    #expect(ListTree.decides(.serverListed(listing, .unmatchedMounts)))
+    #expect(!ListTree.decides(.offline(kept)))
+    #expect(!ListTree.decides(.slow(kept)))
+}
+
+#if DEBUG
+    /// `count` files `w0000` on, with `prefix` for `w`.
+    private func wideEntries(_ count: Int, prefix: String) -> [DirectoryEntry] {
+        (0..<count).map { file(String(format: "\(prefix)%04d", $0)) }
+    }
+
+    /// The per-entry selection work every pane of `tree` has done on the main thread.
+    @MainActor
+    private func selectionWork(_ panes: [Pane]) -> Int {
+        panes.reduce(0) { $0 + $1.mainSelectionWork }
+    }
+
+    /// B6: a move over a tree costs the rows that change. With 4,000 rows in each of two
+    /// branches and all of them selected, plain and extending moves across a border do no work
+    /// per entry.
+    @MainActor @Test func aMoveAcrossBranchesCostsTheRowsThatChange() async {
+        let fixture = PaneFixture(
+            at: "/w",
+            folders: [
+                "/w": [folder("b1"), folder("b2")], "/w/b1": wideEntries(4_000, prefix: "p"),
+                "/w/b2": wideEntries(4_000, prefix: "q"),
+            ])
+        let pane = fixture.pane
+        await settle { pane.state.isLoaded }
+        pane.expand("b1")
+        pane.expand("b2")
+        await settle { tree(pane).count == 8_002 }
+        let b1 = branchPane("b1", in: pane, of: pane)
+        let b2 = branchPane("b2", in: pane, of: pane)
+        let panes = [pane, b1, b2]
+        pane.commandPane.selectAll()
+        selectAlone("p3999", in: b1)
+        let work = selectionWork(panes)
+        let treeWork = tree(pane).mainWork
+
+        pane.commandPane.moveSelection(by: 2, extending: true)
+        #expect(selected(b2) == ["q0000"])
+        pane.commandPane.moveSelection(by: -1)
+        pane.commandPane.moveSelection(by: 1)
+        #expect(selected(b2) == ["q0000"])
+
+        #expect(selectionWork(panes) - work < 40)
+        #expect(tree(pane).mainWork - treeWork < 200)
+    }
+#endif

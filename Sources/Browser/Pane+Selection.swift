@@ -34,7 +34,8 @@ extension Pane {
         guard state.listing?.row(named: name) != nil else { return }
         let name = ExactName(name)
         let version = selectionVersion
-        centeringRequest += 1
+        // An expanded folder's rows are in its list pane's view.
+        listPane.centeringRequest += 1
         select(Selection([name], cursor: name), recordingAs: source)
         // Selecting what is selected reports no change, but the row still has to be centered.
         if selectionVersion == version { reportChange() }
@@ -132,7 +133,9 @@ extension Pane {
 
     /// Takes a selection already resolved against the listing shown, keeping the one it replaces
     /// in the selection history as made by `source`; nil for a step the history itself restores.
-    /// `byKey` says a key made it (`selectionIsFromKeys`).
+    /// `byKey` says a key made it (`selectionIsFromKeys`). In a list's tree it records no step
+    /// until TV.6, and a selection the tree didn't make is this pane's alone
+    /// (`ListTree.paneDidSelect`).
     func set(
         _ selection: Selection, recordingAs source: SelectionHistory.Source? = .once,
         byKey: Bool = false
@@ -140,14 +143,17 @@ extension Pane {
         // Selecting the rows already selected doesn't move the version, but is still the user's
         // choice over names a command is waiting to select.
         namesToSelect = nil
+        let tree = tree
         guard selection != self.selection else {
             if !byKey { chooseSelectionMadeByKeys() }
+            tree?.paneDidSelect(self)
             return
         }
-        if let source {
+        if let source, tree == nil {
             tab?.paneWillChangeSelection(self, by: source)
         }
         self.selection = selection
+        tree?.paneDidSelect(self)
         selectionVersion += 1
         selectionIsFromKeys = byKey
         // A mount goes on only while its share stays selected alone.
@@ -206,6 +212,14 @@ extension Pane {
     {
         guard resolved.cursorRow(in: listing) == nil, listing.count > 0 else { return resolved }
         return resolved.cursorMoved(toRow: 0, in: listing)
+    }
+
+    /// Puts the cursor and anchor at the names given, keeping what is selected, without a
+    /// report: for a list's tree whose rows holding them close in the middle of a change that
+    /// reports itself (`ListTree`).
+    func placeCursor(_ cursor: ExactName?, anchor: ExactName?) {
+        selection = selection.placing(cursor: cursor, anchor: anchor)
+        selectionVersion += 1
     }
 
     private func finishSettling(_ settled: Selection, from selectionVersion: Int, state: Int) {
@@ -268,6 +282,7 @@ extension Pane {
     /// `isKeyRepeat` says the key is held, so the move joins the key's step in the selection
     /// history.
     public func moveSelection(by delta: Int, extending: Bool = false, isKeyRepeat: Bool = false) {
+        if let tree { return tree.moveSelection(by: delta, extending: extending, byKey: true) }
         guard let listing = state.listing else { return }
         set(
             onMain { selection.moved(by: delta, in: listing, extending: extending) },
@@ -276,8 +291,9 @@ extension Pane {
 
     /// Moves the cursor `pages` screens of rows, `visibleRowCount` rows each.
     public func moveSelection(byPages pages: Int, isKeyRepeat: Bool = false) {
-        // A pane squeezed below one row's height still moves a row per page.
-        moveSelection(by: pages * max(visibleRowCount, 1), isKeyRepeat: isKeyRepeat)
+        // A pane squeezed below one row's height still moves a row per page. An expanded
+        // folder's rows show in its list pane's view.
+        moveSelection(by: pages * max(listPane.visibleRowCount, 1), isKeyRepeat: isKeyRepeat)
     }
 
     /// Selects the first row alone. `byKey` says a key asked for it, as Home does; → into a
@@ -290,6 +306,7 @@ extension Pane {
     /// not at all when it is nil: → 's selection in the column it moves into is part of its
     /// step.
     func selectFirstRow(byKey: Bool, recordingAs source: SelectionHistory.Source?) {
+        if let tree { return tree.selectFirstRow(byKey: byKey) }
         guard let listing = state.listing else { return }
         set(
             onMain { selection.moved(toRow: 0, in: listing, extending: false) },
@@ -298,14 +315,17 @@ extension Pane {
 
     /// Selects the last row alone. `byKey` says a key asked for it, as End does.
     public func selectLastRow(byKey: Bool = false) {
+        if let tree { return tree.selectLastRow(byKey: byKey) }
         guard let listing = state.listing else { return }
         set(
             onMain { selection.moved(toRow: listing.count - 1, in: listing, extending: false) },
             byKey: byKey)
     }
 
-    /// Selects every row shown, keeping the cursor and anchor where they were.
+    /// Selects every row shown, keeping the cursor and anchor where they were; in a list's
+    /// tree, every row of every folder it shows.
     public func selectAll() {
+        if let tree { return tree.selectAll() }
         guard let listing = state.listing else { return }
         set(onMain { selection.all(in: listing) })
     }

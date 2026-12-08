@@ -82,10 +82,12 @@ public enum ClipboardCommands: CommandSet {
     /// The selected entries' file URLs. Each says whether it is a folder, from the listing, so
     /// building it reads nothing from the disk; a folder's ends in a slash, as Finder writes it.
     /// The list's services take these too. Nil when one is a server's row whose share isn't
-    /// mounted where the row says, so what asks refuses the selection rather than act on part
-    /// of it, as `FileCommands` does (docs/decisions/0115-server-shares.md).
+    /// mounted where the row says, or the selection spans folders of a list's tree, so what
+    /// asks refuses the selection rather than act on part of it, as `FileCommands` does
+    /// (docs/decisions/0115-server-shares.md, 0148-list-tree.md).
     @MainActor
     public static func selectedURLs(in pane: Pane) -> [URL]? {
+        guard !pane.selectsAcrossFolders else { return nil }
         var urls: [URL] = []
         for entry in pane.selectedEntries {
             guard let url = fileURL(of: entry, in: pane) else { return nil }
@@ -107,15 +109,16 @@ public enum ClipboardCommands: CommandSet {
         URL(fileURLWithPath: location.folderPath, isDirectory: entry.type.isFolderOnDisk)
     }
 
-    /// Whether Copy and Cut can run: there is a clipboard and a selection, and each selected
-    /// row has a location (`Pane.selectsUnmountedShare`).
+    /// Whether Copy and Cut can run: there is a clipboard and a selection, each selected row
+    /// has a location (`Pane.selectsUnmountedShare`), and the rows are of one folder
+    /// (`Pane.selectsAcrossFolders`).
     @MainActor
     private static func canTakeSelection(_ context: CommandContext) -> Bool {
         guard context.clipboard != nil, let listing = context.pane.state.listing else {
             return false
         }
         return !context.pane.selection.rows(in: listing).isEmpty
-            && !context.pane.selectsUnmountedShare
+            && !context.pane.selectsUnmountedShare && !context.pane.selectsAcrossFolders
     }
 
     /// Whether Cut can run: Copy can, and the pane is at a folder. A server's shares can't be

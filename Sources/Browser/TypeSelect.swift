@@ -62,4 +62,15 @@ public struct TypeSelect {
         let prefix = NameSortKey.fold(query).utf8
         return (0..<listing.count).first { listing.foldedName(atRow: $0).utf8.starts(with: prefix) }
     }
+
+    /// The first row a list's tree shows, in display order across every expanded folder, whose
+    /// folded name starts with `query` folded, as `firstRow(startingWith:in:)` finds it in one
+    /// folder's rows; nil when none does.
+    @MainActor
+    static func firstItem(startingWith query: String, in tree: ListTree) -> ListTree.Item? {
+        let prefix = NameSortKey.fold(query).utf8
+        return tree.firstItem { listing, row in
+            listing.foldedName(atRow: row).utf8.starts(with: prefix)
+        }
+    }
 }

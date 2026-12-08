@@ -117,11 +117,13 @@ public enum ViewCommands: CommandSet {
                 sortByNextColumn, isEnabled: { sortsByEveryColumn($0.pane) },
                 run: {
                     guard sortsByEveryColumn($0.pane) else { return }
-                    let next = $0.pane.sortColumn.next
-                    $0.pane.setSort(next, ascending: next.firstAscending)
+                    let pane = $0.pane.listPane
+                    let next = pane.sortColumn.next
+                    pane.setSort(next, ascending: next.firstAscending)
                 }),
             CommandBinding(reverseSortDirection) {
-                $0.pane.setSort($0.pane.sortColumn, ascending: !$0.pane.sortAscending)
+                let pane = $0.pane.listPane
+                pane.setSort(pane.sortColumn, ascending: !pane.sortAscending)
             },
             CommandBinding(toggleQuickLook) { $0.toggleQuickLook() },
             CommandBinding(filter) { $0.showFilter() },
@@ -147,10 +149,11 @@ public enum ViewCommands: CommandSet {
             run: { $0.pane.settings.appearance = appearance })
     }
 
-    /// The pane that has the view mode: the trail's owner when `pane` is a column's.
+    /// The pane that has the view mode: the trail's owner when `pane` is a column's, the list
+    /// pane when it is an expanded folder's.
     @MainActor
     private static func tile(of pane: Pane) -> Pane {
-        pane.containingTrail?.owner ?? pane
+        pane.containingTrail?.owner ?? pane.listPane
     }
 
     /// The binding of `command`, which sorts by `column` in its first direction, or reverses it
@@ -158,10 +161,11 @@ public enum ViewCommands: CommandSet {
     /// column view sorts by Name only.
     private static func sort(_ command: Command, by column: SortColumn) -> CommandBinding {
         CommandBinding(
-            command, isCurrent: { $0.pane.sortColumn == column },
+            command, isCurrent: { $0.pane.listPane.sortColumn == column },
             isEnabled: { column == .name || sortsByEveryColumn($0.pane) },
             run: {
-                let pane = $0.pane
+                // An expanded folder sorts as its list does.
+                let pane = $0.pane.listPane
                 guard column == .name || sortsByEveryColumn(pane) else { return }
                 let ascending =
                     pane.sortColumn == column ? !pane.sortAscending : column.firstAscending

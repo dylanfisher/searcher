@@ -10,12 +10,13 @@ extension ListingViewController {
     /// A row drags out as its file URL, a folder's ending in a slash, built from the listing
     /// without reading the disk (docs/decisions/0071-drag-and-drop.md). A selected row drags with
     /// the selection, so none of it drags while the selection holds a server's row with no
-    /// location, rather than part of it (docs/decisions/0115-server-shares.md).
+    /// location, or rows of several folders of a list's tree, rather than part of it
+    /// (docs/decisions/0115-server-shares.md, 0148-list-tree.md).
     public func tableView(
         _ tableView: NSTableView, pasteboardWriterForRow row: Int
     ) -> (any NSPasteboardWriting)? {
         guard let item = item(atRow: row),
-            !(item.pane.selectsUnmountedShare
+            !((item.pane.selectsUnmountedShare || item.pane.selectsAcrossFolders)
                 && item.pane.selection.contains(ExactName(item.entry.name))),
             let url = ClipboardCommands.fileURL(of: item.entry, in: item.pane)
         else { return nil }

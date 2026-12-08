@@ -527,13 +527,15 @@ public final class ListingViewController: NSViewController, NSTableViewDataSourc
     /// Offers the selection to services that take files or text and return nothing, such as
     /// New Terminal at Folder. AppKit asks this when it shows the Services menu or a context
     /// menu, so it reads only whether anything is selected, and at a server whether each
-    /// selected row has a location (`Pane.selectsUnmountedShare`).
+    /// selected row has a location (`Pane.selectsUnmountedShare`) and the rows are of one folder
+    /// (`Pane.selectsAcrossFolders`).
     public override func validRequestor(
         forSendType sendType: NSPasteboard.PasteboardType?,
         returnType: NSPasteboard.PasteboardType?
     ) -> Any? {
         if returnType == nil, let sendType, Self.serviceSendTypes.contains(sendType),
-            pane.state.listing != nil, !pane.selection.isEmpty, !pane.selectsUnmountedShare
+            pane.state.listing != nil, !pane.selection.isEmpty, !pane.selectsUnmountedShare,
+            !pane.selectsAcrossFolders
         {
             return self
         }

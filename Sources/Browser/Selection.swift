@@ -293,14 +293,25 @@ public struct Selection: Equatable, Sendable {
         let anchorRow = anchor.flatMap { Self.row(of: $0, in: listing) } ?? current ?? target
         let old = current.map { IndexSet(integersIn: min(anchorRow, $0)...max(anchorRow, $0)) }
         let new = IndexSet(integersIn: min(anchorRow, target)...max(anchorRow, target))
-        let deselected = old?.subtracting(new) ?? []
-        let selected = new.subtracting(old ?? [])
+        return changed(
+            selecting: new.subtracting(old ?? []), deselecting: old?.subtracting(new) ?? [],
+            in: listing, cursor: name, anchor: ExactName(listing[anchorRow].name))
+    }
+
+    /// The selection with the rows `selected` of `listing` added and `deselected` taken out, and
+    /// the cursor and anchor at the names given: an extending move's change in one folder of a
+    /// list's tree, whose cursor or anchor may be in another folder's rows (`ListTree`). Works
+    /// on the rows that change.
+    public func changed(
+        selecting selected: IndexSet, deselecting deselected: IndexSet, in listing: Listing,
+        cursor: ExactName?, anchor: ExactName?
+    ) -> Selection {
         var rows = rows(in: listing)
         rows.subtract(deselected)
         rows.formUnion(selected)
         var moved = self
-        moved.cursor = name
-        moved.anchor = ExactName(listing[anchorRow].name)
+        moved.cursor = cursor
+        moved.anchor = anchor
         moved.resolvedRows = rows
         guard unnamed == nil, pending == nil else {
             // The members aren't known yet, so the changed rows apply when they are.
@@ -319,6 +330,15 @@ public struct Selection: Equatable, Sendable {
             moved.named = .allExcept(excluded)
         }
         return moved
+    }
+
+    /// The same members with the cursor and anchor at the names given, selected or not: where a
+    /// list's tree puts them when the folder rows they were in close (`ListTree`).
+    public func placing(cursor: ExactName?, anchor: ExactName?) -> Selection {
+        var placed = self
+        placed.cursor = cursor
+        placed.anchor = anchor
+        return placed
     }
 
     /// Names a click's rows: the rows themselves, or the rows left out when they are most of the

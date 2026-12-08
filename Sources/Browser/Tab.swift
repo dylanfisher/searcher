@@ -93,7 +93,9 @@ public final class Tab {
         return TabState(
             layout: layout,
             panes: panes.mapValues { pane in
-                let shown = pane.commandPane
+                // The list's own selection: an expanded folder's names aren't entries of its
+                // folder, and TV.6 keeps them.
+                let shown = pane.columnTrail?.focused.pane ?? pane
                 let selection: Set<ExactName> =
                     if shown.selection.isSettled, case .only(let names) = shown.selection.members {
                         names
@@ -300,9 +302,10 @@ public final class Tab {
         selectionHistory.dropSteps(of: id(of: pane))
     }
 
-    /// The ID of `pane`'s leaf: its own, or its trail owner's for a column.
+    /// The ID of `pane`'s leaf: its own, its trail owner's for a column, or its list pane's for
+    /// an expanded folder.
     private func id(of pane: Pane) -> PaneID {
-        let owner = pane.containingTrail?.owner ?? pane
+        let owner = pane.containingTrail?.owner ?? pane.listPane
         guard let id = panes.first(where: { $0.value === owner })?.key else {
             preconditionFailure("a pane at \(owner.location) reported to a tab without it")
         }

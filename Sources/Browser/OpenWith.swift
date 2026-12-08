@@ -148,10 +148,13 @@ public final class OpenWith {
     }
 
     /// The types of the entries selected in `pane`, from their kinds, so finding them reads no
-    /// file. Empty when nothing is selected, and when a selected row has no location
-    /// (`Pane.selectsUnmountedShare`), which turns Open With off.
+    /// file. Empty when nothing is selected, when a selected row has no location
+    /// (`Pane.selectsUnmountedShare`) and when the rows are of several folders
+    /// (`Pane.selectsAcrossFolders`), which turns Open With off.
     public static func types(in pane: Pane) -> Set<UTType> {
-        guard let listing = pane.state.listing, !pane.selectsUnmountedShare else { return [] }
+        guard let listing = pane.state.listing, !pane.selectsUnmountedShare,
+            !pane.selectsAcrossFolders
+        else { return [] }
         return Set(pane.selectedRows.map { listing.kind(atRow: $0).type })
     }
 

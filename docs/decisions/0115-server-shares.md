@@ -439,3 +439,14 @@ Before 8d: how `f_mntfromname` writes a share with a space, `%`, Unicode, NFD, a
 a Bonjour host with a space; whether the second share of a session mounts with no prompt;
 `AllowUI` showing the sign-in window when the keychain is empty; a mount, and the share list,
 of a Mac whose Bonjour name has a space or an apostrophe, by its percent-encoded host.
+
+## Amendment: a selection across a list's folders (2026-12-07)
+
+[0148](0148-list-tree.md): with folders expanded in a list, a selection can hold rows of more
+than one folder. Until each command takes every item's own path (TV.5), such a selection is
+refused as one holding an unmounted share is: `Pane.selectsAcrossFolders` stands beside
+`selectsUnmountedShare`, every gate that reads one reads both, and
+`ClipboardCommands.selectedURLs(in:)` and `FileCommands.selectedPaths(in:)` give nil for it, so
+services, Open With, user commands and drags refuse it too. Copy Path, Reveal in Finder and Get
+Info, which act on the folder with nothing selected, are off for it. A gate added later, such
+as Quick Actions', reads `selectsAcrossFolders` beside `selectsUnmountedShare`.

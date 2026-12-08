@@ -89,3 +89,13 @@ puts Find; it shows disabled while the field has focus, though its key still sel
 field's text. A synthetic key event typing into the field in the UI bench is untried against an inactive app. Tests guard the
 main thread's share with `NameFilter.mainThreadMatches`, a debug-only count of matches run on the
 main thread, beside `Pane.mainSelectionWork`.
+
+## Amendment: a list with folders expanded (2026-12-07)
+
+[0148](0148-list-tree.md): the filter is the list pane's. An expanded folder's pane has none of
+its own; the filter field types into the pane commands act on, and `setFilter` on an expanded
+folder's pane goes to the list pane. While the filter has text the list shows its own matching
+rows flat, and every expanded folder closes, so the rows selected in one are deselected, as a
+collapse deselects them; a cursor in them moves to the folder's row. The list's own selection
+follows the rule above. Clearing the filter shows the expanded folders again, with nothing
+selected in them.

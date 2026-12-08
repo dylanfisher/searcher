@@ -139,9 +139,17 @@ public final class Pane {
     public private(set) var listTree: ListTree?
     /// For an expanded folder's pane, the tree it is a branch of.
     public internal(set) weak var containingTree: ListTree?
+    /// The tree this pane is in: its own list's, or the one it is a branch of.
+    var tree: ListTree? { containingTree ?? listTree }
+    /// The pane whose folder the window shows: this one, or for an expanded folder's pane the
+    /// list pane it is expanded in. Navigation, sort, filter, view mode and the commands that
+    /// make items in the window's folder act on it (0148-list-tree.md).
+    public var listPane: Pane { containingTree?.owner ?? self }
     /// The pane keys and commands act on: this one in list mode, the focused column's in column
-    /// mode. Its rows, selection, sort and filter are the ones a key changes.
-    public var commandPane: Pane { columnTrail?.focused.pane ?? self }
+    /// mode. Its rows, selection, sort and filter are the ones a key changes. With folders
+    /// expanded, the pane holding the whole selection (`ListTree.selectionPane`), or this one
+    /// while the selection spans folders (`selectsAcrossFolders`).
+    public var commandPane: Pane { columnTrail?.focused.pane ?? listTree?.selectionPane ?? self }
     /// The folder the window and the tab are titled after: in list mode the pane's; in column
     /// mode the folder selected alone in the focused column from the moment it is selected,
     /// else the focused column's, as Finder titles its windows
@@ -500,6 +508,9 @@ public final class Pane {
     /// pane is in.
     public func navigate(to location: Location, selection: Selection?) {
         precondition(containingTrail == nil, "a column navigates through its trail's owner")
+        if let tree = containingTree {
+            return tree.owner.navigate(to: location, selection: selection)
+        }
         guard location != self.location else {
             cancelGoToFolder()
             if let selection { commandPane.select(selection) }
@@ -517,6 +528,7 @@ public final class Pane {
     /// is part of the navigation, which is a barrier of the selection history, so it records no
     /// step (docs/decisions/0112-position-history.md).
     public func navigateSelectingFirstRow(to location: Location) {
+        if let tree = containingTree { return tree.owner.navigateSelectingFirstRow(to: location) }
         navigate(to: location)
         if let trail = columnTrail { return trail.selectFirstRowOnceListed() }
         guard selection.isEmpty else { return }
@@ -531,15 +543,21 @@ public final class Pane {
         tab?.onNavigate?()
     }
 
-    /// A column's pane answers for its trail's owner, whose history it is.
-    public var canGoBack: Bool { containingTrail?.owner.canGoBack ?? history.canGoBack }
-    public var canGoForward: Bool { containingTrail?.owner.canGoForward ?? history.canGoForward }
+    /// A column's pane answers for its trail's owner, whose history it is, and an expanded
+    /// folder's for its list pane.
+    public var canGoBack: Bool {
+        (containingTrail?.owner ?? containingTree?.owner)?.canGoBack ?? history.canGoBack
+    }
+    public var canGoForward: Bool {
+        (containingTrail?.owner ?? containingTree?.owner)?.canGoForward ?? history.canGoForward
+    }
 
     /// Shows the folder the pane was in before this one, with the entry selected there when the
     /// pane left it. Does nothing at the start of the history. A folder gone since fails to
     /// list like any other.
     public func goBack() {
         if let trail = containingTrail { return trail.owner.goBack() }
+        if let tree = containingTree { return tree.owner.goBack() }
         guard let entry = history.back(from: here) else { return }
         show(entry)
     }
@@ -548,6 +566,7 @@ public final class Pane {
     /// the history.
     public func goForward() {
         if let trail = containingTrail { return trail.owner.goForward() }
+        if let tree = containingTree { return tree.owner.goForward() }
         guard let entry = history.forward(from: here) else { return }
         show(entry)
     }
@@ -807,6 +826,7 @@ public final class Pane {
         _ target: Location, then finish: @escaping @MainActor (ListingError?) -> Void
     ) {
         precondition(containingTrail == nil, "a column goes to a folder through its trail's owner")
+        if let tree = containingTree { return tree.owner.goToFolder(target, then: finish) }
         cancelGoToFolder()
         // The folder the pane is in is listed again, as a reload, keeping its monitor.
         guard target != location else {
@@ -894,9 +914,11 @@ public final class Pane {
         finish(nil)
     }
 
-    /// The pane as it is, as History keeps it.
+    /// The pane as it is, as History keeps it: in list mode its own cursor, since an expanded
+    /// folder's rows are no entry of its folder.
     private var here: History.Entry {
-        History.Entry(location: location, selected: commandPane.selection.cursor)
+        History.Entry(
+            location: location, selected: (columnTrail?.focused.pane ?? self).selection.cursor)
     }
 
     /// Moves to `location` without touching the history, and lists it: in column mode, in a
@@ -968,6 +990,7 @@ public final class Pane {
 
     /// The one selected entry when it is a package; nil for any other selection.
     public var selectedPackage: DirectoryEntry? {
+        guard !selectsAcrossFolders else { return nil }
         let entries = selectedEntries
         guard entries.count == 1, entries[0].type == .package else { return nil }
         return entries[0]
@@ -1056,8 +1079,8 @@ public final class Pane {
         }
         if entries.count == 1, entries[0].type == .symbolicLink {
             // A link has no column, so a column opens it as the owner would: a link to a folder
-            // starts the trail again at the link.
-            (other ?? containingTrail?.owner ?? self).openLink(
+            // starts the trail again at the link. An expanded folder's link opens in the list.
+            (other ?? containingTrail?.owner ?? containingTree?.owner ?? self).openLink(
                 location.folderChild(named: entries[0].name))
             return
         }
@@ -1131,6 +1154,7 @@ public final class Pane {
     /// first folder column at the home folder (`ColumnTrail.moveUp`).
     public func goToParent() {
         if let trail = containingTrail { return trail.moveUp() }
+        if let tree = containingTree { return tree.owner.goToParent() }
         let ancestors = ancestors
         guard ancestors.count > 1 else { return }
         navigate(to: ancestors[ancestors.count - 2], selecting: location.name)
@@ -1180,6 +1204,12 @@ public final class Pane {
         guard case .server = location else { return false }
         return selectedEntries.contains { childLocation(of: $0) == nil }
     }
+
+    /// Whether the selection holds rows of more than one folder of the list's tree
+    /// (`ListTree.selectsAcrossFolders`). Every gate that reads `selectsUnmountedShare` reads
+    /// this too, so each command that acts on the selected items is off for it, until each
+    /// takes every item's own path (0148-list-tree.md).
+    public var selectsAcrossFolders: Bool { tree?.selectsAcrossFolders ?? false }
 
     // MARK: - Listing
 
@@ -1358,6 +1388,8 @@ public final class Pane {
     /// as `setSort` sorts them; the rows change when that lands. A query typed before it lands
     /// starts its own, and the older result is dropped.
     public func setFilter(_ text: String) {
+        // An expanded folder's rows are never filtered: the list's filter shows its own rows.
+        if let tree = containingTree { return tree.owner.setFilter(text) }
         guard text != filter.text else { return }
         filter = NameFilter(text)
         namesToSelect = nil

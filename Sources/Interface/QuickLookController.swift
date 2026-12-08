@@ -96,11 +96,14 @@ final class QuickLookController: NSObject, @preconcurrency QLPreviewPanelDataSou
     }
 
     /// Closes the panel if it's open; otherwise opens it, or beeps when nothing is selected or
-    /// the selection holds a server's row with no location (`Pane.selectsUnmountedShare`).
+    /// the selection holds a server's row with no location (`Pane.selectsUnmountedShare`) or
+    /// rows of several folders (`Pane.selectsAcrossFolders`).
     func toggle() {
         if isPanelOpen() {
             closePanel()
-        } else if pane.selection.isEmpty || pane.selectsUnmountedShare {
+        } else if pane.selection.isEmpty || pane.selectsUnmountedShare
+            || pane.selectsAcrossFolders
+        {
             table.beep()
         } else {
             openPanel()

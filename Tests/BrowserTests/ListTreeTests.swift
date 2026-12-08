@@ -680,9 +680,10 @@ func randomEditsShowWhatTheModelSays(seed: UInt64) async {
             let path = TreeModel.path(of: entry.name, in: folder)
             let all = Bool.random(using: &random)
             log.append("collapse \(path) all: \(all)")
+            // A collapse forgets the folder whether it is open or closed by a filter.
             if all {
                 model.forget(under: path)
-            } else if model.isOpen(path) {
+            } else {
                 model.expanded.remove(path)
             }
             target.collapse(entry.name, all: all)

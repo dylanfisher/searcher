@@ -108,3 +108,73 @@ Expand All opens a pane, a load and, from TV.4, a folder monitor per folder; TV.
 No bench was run for this step: the lookups are a binary search per level, which the test
 `aRowLookupWithTwentyBranchesDoesNoWorkPerEntry` counts with `ListTree.mainWork`. Benches to
 run once TV.4 shows the tree: B2, B6, B9 and B10 (TV.7).
+
+## Amendment: selection, keys and commands (TV.2, 2026-12-07)
+
+- **Each pane keeps its own selection; the tree says which count.** A branch's pane selects in
+  its own rows with its own `Selection`, so load, patch, sort and settling resolve it as they
+  resolve any pane's ([0025](0025-sort-off-main.md)). The tree holds the branch whose pane has
+  the cursor, the one whose pane has the anchor, and the branches whose panes may hold part of
+  the selection. `Pane.moveSelection`, `selectFirstRow`, `selectLastRow` and `selectAll` go to
+  the tree whenever the pane is in one. A move finds the cursor's and the anchor's flat rows
+  (`flatRow(of:row:)`), the target's pane and row (`item(atRow:)`), and the flat rows whose
+  selection changes, as `Selection.moved` finds them in one folder; each changed row is looked
+  up and only the panes holding changed rows, the cursor or the anchor change
+  (`Selection.changed`). A plain move empties the other panes' selections. So a move costs the
+  rows that change plus a step per pane that had a selection, nothing per entry: B6, counted
+  by `aMoveAcrossBranchesCostsTheRowsThatChange` with `Pane.mainSelectionWork` and
+  `ListTree.mainWork`. Page Up and Down move by the list pane's `visibleRowCount`. Select All
+  selects each pane's rows as the tree maps them, so a row that arrived a queue hop ago, unseen,
+  isn't taken in, and a patch's new row after it isn't either (`Selection.Members.allExcept`).
+  Type-to-select walks the tree's rows in display order (`TypeSelect.firstItem`).
+- **A selection made in one pane is that pane's alone.** `Pane.set` tells the tree
+  (`paneDidSelect`) of any selection it didn't make itself: a click, Go to Item, type-to-select,
+  a command selecting what it made, a step of Undo Selection. The other panes' selections go.
+  Go to Item in a branch centers the list pane's row (`centeringRequest`).
+- **Commands act on the pane holding the whole selection.** `Pane.commandPane` is the tree's
+  `selectionPane`: the one pane with rows selected, or the list pane with none. So every
+  `selectedEntries`, `childLocation`, `selectedURLs` and `selectedPaths` caller reads a
+  selection inside one folder from that folder's pane, in its own rows: Trash on one nested
+  file queues its path. While the selection spans folders it is the list pane, and
+  `Pane.selectsAcrossFolders` is true ([0115](0115-server-shares.md), amended).
+- **A branch's navigation is the list's.** On a branch's pane, `navigate`,
+  `navigateSelectingFirstRow`, `goToFolder`, Back, Forward, their `canGo` checks, Go to Parent,
+  Open of a folder, a link or a package, and `setFilter` go to the list pane; the sort and view
+  mode commands act on `Pane.listPane`; its `tab` is the list pane's, and the tab names it by
+  the list pane's leaf. A spring through a branch's folder row springs the list pane. New
+  Folder, Paste and Move Items Here put items in the list pane's folder
+  (`FileCommands.destination`), as Finder makes them in the window's folder; Same Folder in
+  Other Pane shows the list pane's folder. History and `TabState` keep the list pane's own
+  cursor and selection, never a branch's names under the list's folder: TV.6 keeps a tree's.
+  Open Terminal, a user command's folder and Calculate Sizes act on the command pane, as they
+  act on the focused column in column view: the folder holding the selection.
+- **No selection step in a tree.** A pane with a tree, or in one, records no step of the
+  selection history ([0077](0077-selection-history.md)) until TV.6 keeps a step per folder.
+  Undo Selection still restores the steps recorded before the first expand, into the list
+  pane, which makes the selection the list pane's alone.
+- **Rows that go take their selection.** A branch that closes, by a collapse, a filter, its row
+  or its volume going, drops the part of the selection in its rows and the rows below, as
+  Finder's collapse deselects what it hides. A cursor or anchor in them moves to the branch's
+  folder row, unselected, so ↓ goes on from there and the folder isn't selected, as in Finder.
+  So typing a filter deselects the rows inside a branch: they go as the filter closes it
+  ([0037](0037-type-to-filter.md), amended). The tree comes back when the filter clears with
+  nothing selected in it.
+- **Open items of TV.1, decided.** *A collapse of a folder that is expanded but closed*, as
+  under a filter or while its parent's rows can't tell, forgets it, so it doesn't open again
+  when the filter clears; the folders expanded below it are kept, as any collapse keeps them,
+  and `all` forgets them too. *Expand All stops at the first filter:* a filter closes every
+  branch, and with them the Expand All they were running; the folders it reached are expanded
+  again when the filter clears, and their folder rows stay as they are. A branch's own rows
+  are never filtered, so the filter clause that guarded the end of Expand All went. *Which rows
+  tell a folder went:* a whole, unfiltered listing, or a server's own listing
+  (`.serverListed`); a server's rows kept while slow or offline don't, as kept rows of a folder
+  that aren't complete don't (`ListTree.decides`).
+
+Off until TV.5: Copy, Cut, Trash, Rename, Duplicate, Compress, tags, Open, Open With, Show
+Package Contents, Open in Other Pane, Copy and Move to Other Pane, Copy Path, Reveal in Finder,
+Get Info, Quick Look, services, user commands and drags of the selection, for a selection
+spanning folders. `shiftDownAcrossABorderTurnsOffEveryCommandOnTheSelection` checks every
+command in `AppCommands` through a window: those on across folders are exactly those on with
+nothing selected, less Copy Path, Reveal in Finder, Get Info and Open, which take the selection
+when there is one. Nothing in Interface shows the tree yet, so its status bar, filter field,
+path and Quick Look read `commandPane` or the list pane as before; TV.4 shows the tree.
