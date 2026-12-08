@@ -1003,6 +1003,42 @@ stream per folder, and a cap would differ from Finder; TV.7 measures it first.
 - **Budget:** B2, B6, B8, B9, B10.
 - **Depends on:** TV.6.
 - **Runs:** alone (bench step)
+- **Open:** the UI scenarios `tree` and `tree-expand-all` and the no-tree rerun of B2, B6 and
+  B10 have no numbers. The bench refuses a locked screen. Run them unlocked on a quiet machine
+  and record the numbers, then add the tree scenarios to CI.
+
+#### TV.8 — Expand All on a deep tree meets B10
+- **Found:** 2026-12-08, in TV.7. Option-→ on W3's root expands 8,853 folders in about 1 s on
+  the model alone, with five main-thread passes over 50 ms and the longest near 270 ms.
+- **Known:** the main thread's time goes to `Pane.startLoad`, where `BlockingCallThread.start`
+  makes one thread per branch load, to autorelease-pool releases, and to `restartStallTimers`
+  and task creation.
+- **How:** load the branches of one Expand All in batches, or on reused threads.
+- **Test:** the `tree-expand-all` scenario's longest stall.
+- **Budget:** B10.
+- **Depends on:** TV.7's open part, for a number to compare.
+- **Runs:** alone (bench step)
+
+#### TV.9 — One watch for the whole tree
+- **Found:** 2026-12-08, in TV.7. FSEvents allows 512 streams in one process. With 801 folders
+  expanded, 289 go unwatched, and each failure logs an error. With 8,853 expanded, starting the
+  streams takes 3.5 to 11 s and 60 MB or more.
+- **How:** needs a design and a decision record first. Either one stream that takes many paths,
+  or one recursive stream at the tree's root that hands each event to the branch of its parent
+  folder.
+- **Test:** 600 folders expanded, a file made in the last one shows in its rows.
+- **Also:** `startBranchMonitorsIfNeeded` checks every expanded folder on each `paneDidChange`:
+  0.4 ms at 801 folders and 6 to 7 ms at 8,853. Check only the branches added since the last
+  call.
+- **Depends on:** TV.7.
+
+#### TV.10 — Quick Look's items in a large tree
+- **Found:** 2026-12-08, in TV.7. With the Quick Look panel open and 105,000 tree rows
+  selected, `treeItems` takes about 300 ms on each selection change, against B6's 16 ms.
+- **How:** build the URLs from the rows when the panel asks for them, as `listItems` does.
+- **Test:** a bench case for Cmd-A with the panel open.
+- **Budget:** B6.
+- **Depends on:** TV.7.
 
 #### TS.1 — The press and key-focus tests fail on this Mac
 - **Found:** 2026-12-07. 17 Interface tests fail every run on `finder-parity`, on 06f1907, on
