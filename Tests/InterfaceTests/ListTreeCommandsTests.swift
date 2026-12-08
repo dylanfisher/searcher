@@ -119,7 +119,7 @@ private func selectAlone(_ names: String..., in pane: Pane) {
     #expect(docs.selectedEntries.map(\.name) == ["zeta.txt"])
     #expect(window.pane.selectedEntries.map(\.name) == ["other.txt"])
     #expect(window.pane.listTree?.selectionPane == nil)
-    // Undo Selection keeps no step for a tree's selection until TV.6.
+    // Undo Selection is on only here, for the steps the two selections made.
     #expect(
         window.enabledCommands.subtracting([SelectionCommands.undoSelection.id])
             == inOneFolder.subtracting([SelectionCommands.undoSelection.id]))
@@ -127,6 +127,28 @@ private func selectAlone(_ names: String..., in pane: Pane) {
     let paths = [window.path("docs/zeta.txt"), window.path("other.txt")]
     #expect(ClipboardCommands.selectedURLs(in: window.pane, outermost: true)?.map(\.path) == paths)
     #expect(FileCommands.selectedPaths(in: window.pane, outermost: true) == paths)
+}
+
+/// Undo Selection after a Shift-↓ across a folder's last row puts back the nested row alone,
+/// and the table highlights it; Redo Selection puts back both rows (0077-selection-history.md).
+@MainActor @Test func undoSelectionAfterAShiftDownAcrossLevelsInTheWindow() async throws {
+    let window = try await TreeWindow()
+    let docs = try window.docs
+    let list = window.paneController.listingViewController
+    selectAlone("zeta.txt", in: docs)
+    window.table.run(SelectionCommands.extendDown.id)
+    await settle { window.table.selectedRowIndexes == [3, 4] }
+
+    #expect(window.table.canRunCommand(SelectionCommands.undoSelection.id))
+    window.table.run(SelectionCommands.undoSelection.id)
+
+    await settle { window.table.selectedRowIndexes == [3] }
+    #expect(docs.selectedEntries.map(\.name) == ["zeta.txt"])
+    #expect(window.pane.selection.isEmpty)
+    #expect(list.item(atRow: 3)?.entry.name == "zeta.txt")
+    window.table.run(SelectionCommands.redoSelection.id)
+    await settle { window.table.selectedRowIndexes == [3, 4] }
+    #expect(window.pane.selectedEntries.map(\.name) == ["other.txt"])
 }
 
 @MainActor @Test func downFromAFoldersLastChildInTheWindowLandsOnTheParentsNextRow()

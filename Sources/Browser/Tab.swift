@@ -282,10 +282,16 @@ public final class Tab {
     /// `pane`, one of the tab's panes or a column of one, is about to change its selection by
     /// `source`: the selection it has now is a step.
     func paneWillChangeSelection(_ pane: Pane, by source: SelectionHistory.Source) {
-        selectionHistory.record(
+        record(
             SelectionHistory.Position(
                 pane: id(of: pane), folder: pane.location, selection: pane.selection),
             by: source)
+    }
+
+    /// `step`, a position of one of the tab's panes, changed by `source`: a list's tree tells
+    /// it once a choice has changed its selection (`ListTree.choose(by:_:)`).
+    func record(_ step: SelectionHistory.Position, by source: SelectionHistory.Source) {
+        selectionHistory.record(step, by: source)
     }
 
     /// The keys are about to move to another pane or column by `source`: where they are is a
@@ -295,8 +301,10 @@ public final class Tab {
     }
 
     /// Where the keys are: the focused pane and its folder, in column view the focused
-    /// column's, and the selection there. With the keys in the sidebar, where they go back to.
+    /// column's, and the selection there, in a list's tree every folder's. With the keys in the
+    /// sidebar, where they go back to.
     private var keysPosition: SelectionHistory.Position {
+        if let tree = focusedPane.listTree { return tree.position(in: layout.focused) }
         let shown = focusedPane.commandPane
         return SelectionHistory.Position(
             pane: layout.focused, folder: shown.location, selection: shown.selection)
@@ -310,7 +318,7 @@ public final class Tab {
 
     /// The ID of `pane`'s leaf: its own, its trail owner's for a column, or its list pane's for
     /// an expanded folder.
-    private func id(of pane: Pane) -> PaneID {
+    func id(of pane: Pane) -> PaneID {
         let owner = pane.containingTrail?.owner ?? pane.listPane
         guard let id = panes.first(where: { $0.value === owner })?.key else {
             preconditionFailure("a pane at \(owner.location) reported to a tab without it")
@@ -330,19 +338,28 @@ public final class Tab {
             case shown(Pane, Selection)
             /// A folder of the trail whose column has closed: the trail starts again there.
             case closedColumn(Location, Selection)
+            /// The pane's list tree, each of whose open folders takes its part.
+            case tree(ListTree.Restore)
         }
     }
 
     /// What restores `step`, and the position that replaces: where the keys are now, with the
     /// selection there, so Redo Selection puts the keys back. Nil when the pane is gone, its
     /// folder isn't the one the pane shows (in list view, while a drag's spring-loaded folder
-    /// shows another), or the step would change nothing (`Pane.restorable`).
+    /// shows another), or the step would change nothing (`Pane.restorable`,
+    /// `ListTree.restorable`). In a list's tree the parts of folders it doesn't show are left
+    /// out (0148-list-tree.md).
     private func restorable(_ step: SelectionHistory.Position)
         -> (Restore, replacing: SelectionHistory.Position)?
     {
         guard let owner = panes[step.pane] else { return nil }
         let target: Restore.Target
-        if let trail = owner.columnTrail,
+        if let tree = owner.listTree {
+            guard owner.location == step.folder,
+                let restore = tree.restorable(step, movingKeys: step.pane != layout.focused)
+            else { return nil }
+            target = .tree(restore)
+        } else if let trail = owner.columnTrail,
             !trail.columns.contains(where: { $0.pane.location == step.folder })
         {
             target = .closedColumn(step.folder, step.selection)
@@ -365,6 +382,11 @@ public final class Tab {
             shown.restore(selection, in: restore.owner)
         case .closedColumn(let folder, let selection):
             restore.owner.reopenColumn(at: folder, selecting: selection)
+        case .tree(let tree):
+            guard let listTree = restore.owner.listTree else {
+                preconditionFailure("a tree's step restored into a pane without one")
+            }
+            listTree.restore(tree)
         }
     }
 

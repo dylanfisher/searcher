@@ -162,17 +162,106 @@ private func selectAlone(_ name: String, in pane: Pane) {
     #expect(pane.centeringRequest == request + 1)
 }
 
-@MainActor @Test func aSelectionInATreeRecordsNoSelectionStep() async {
+// MARK: - Undo Selection
+
+/// Each folder's selected names, the list's own under its folder, and where the cursor is.
+@MainActor
+private func treeSelection(_ fixture: PaneFixture) -> (names: [String: [String]], cursor: Int?) {
+    let tree = tree(fixture.pane)
+    var names: [String: [String]] = [:]
+    for item in tree.selectedItems(outermost: false) {
+        names[item.pane.location.folderPath, default: []].append(item.entry.name)
+    }
+    return (names, tree.cursorRow)
+}
+
+/// Shift-↓ from the list's own row into an expanded folder's selects in two folders; Undo
+/// Selection puts back the list's row alone with the cursor on it, and Redo Selection the two
+/// rows with the cursor in the folder. The held key's repeats join its press's step.
+@MainActor @Test func undoSelectionAfterAShiftDownAcrossLevelsPutsBackTheRowItLeft() async {
     let fixture = await expandedPane()
     let pane = fixture.pane
-    #expect(!fixture.tab.canUndoSelection)
+    let tab = fixture.tab
+    selectAlone("docs", in: pane)
 
-    pane.commandPane.selectFirstRow(byKey: true)
-    pane.commandPane.moveSelection(by: 1)
-    pane.commandPane.moveSelection(by: 2, extending: true)
+    pane.moveSelection(by: 1, extending: true)
+    #expect(treeSelection(fixture) == (["/t": ["docs"], "/t/docs": ["inner.txt"]], 2))
+    pane.moveSelection(by: 1, extending: true, isKeyRepeat: true)
+    #expect(treeSelection(fixture).cursor == 3)
+    #expect(tab.canUndoSelection)
+
+    tab.undoSelection()
+    #expect(treeSelection(fixture) == (["/t": ["docs"]], 1))
+    #expect(tree(pane).cursorPane === pane)
+    // A click that changes nothing is no step, so the way forward stays.
+    tree(pane).select(rows: [1], cursorRow: 1, keepsAnchor: false, as: .once)
+    #expect(tab.canRedoSelection)
+    tab.redoSelection()
+    #expect(treeSelection(fixture) == (["/t": ["docs"], "/t/docs": ["inner.txt", "sub"]], 3))
+    #expect(tree(pane).cursorPane === branchPane("docs", in: pane, of: pane))
+    // A move on from there goes from the cursor Redo Selection put back.
+    pane.moveSelection(by: 1, extending: true)
+    #expect(treeSelection(fixture).cursor == 4)
+}
+
+/// A step whose cursor and part of its selection were in a folder collapsed since restores
+/// the part still shown, with no cursor, as one whose cursor's entry went; a step whose whole
+/// selection was in it changes nothing shown, so it is skipped.
+@MainActor @Test func aStepInACollapsedFolderRestoresThePartStillShown() async throws {
+    let fixture = await expandedPane()
+    let pane = fixture.pane
+    let tab = fixture.tab
+    let docs = branchPane("docs", in: pane, of: pane)
+    selectAlone("x.txt", in: docs)
+    tree(pane).select(rows: [0, 2], cursorRow: 2, keepsAnchor: false, as: .once)
     selectAlone("z.txt", in: pane)
+    pane.collapse("docs")
+    #expect(treeSelection(fixture) == (["/t": ["z.txt"]], 3))
+
+    tab.undoSelection()
+
+    #expect(treeSelection(fixture) == (["/t": ["a.txt"]], nil))
+    // The step before, `x.txt` alone, is all in the collapsed folder.
+    #expect(!tab.canUndoSelection)
+    // Expanded again, the folder's rows show it, so it is restored.
+    pane.expand("docs")
+    await settle { tree(pane).count == 7 }
+    #expect(tab.canUndoSelection)
+    tab.undoSelection()
+    #expect(treeSelection(fixture) == (["/t/docs": ["x.txt"]], 4))
+}
+
+/// A step that, resolved against the rows, would select just what is selected is skipped:
+/// here the step's other row went from the folder.
+@MainActor @Test func aStepThatWouldSelectWhatIsSelectedIsSkipped() async {
+    let fixture = await expandedPane()
+    let pane = fixture.pane
+    pane.select(Selection([ExactName("a.txt"), ExactName("z.txt")], cursor: ExactName("z.txt")))
+    selectAlone("z.txt", in: pane)
+    #expect(fixture.tab.canUndoSelection)
+
+    pane.apply(.patches([.remove(name: "a.txt")]), at: pane.location)
+    await settle { tree(pane).count == 6 }
 
     #expect(!fixture.tab.canUndoSelection)
+}
+
+/// A step recorded before the first expand restores into the list pane, emptying the
+/// expanded folder's part.
+@MainActor @Test func aStepFromBeforeTheTreeRestoresTheListsRowsAlone() async {
+    let fixture = PaneFixture(at: "/t", folders: folders)
+    let pane = fixture.pane
+    await settle { pane.state.isLoaded }
+    selectAlone("a.txt", in: pane)
+    selectAlone("z.txt", in: pane)
+    pane.expand("docs")
+    await settle { tree(pane).count == 7 }
+    selectAlone("x.txt", in: branchPane("docs", in: pane, of: pane))
+
+    fixture.tab.undoSelection()
+    #expect(treeSelection(fixture) == (["/t": ["z.txt"]], 6))
+    fixture.tab.undoSelection()
+    #expect(treeSelection(fixture) == (["/t": ["a.txt"]], 0))
 }
 
 // MARK: - Rows that go

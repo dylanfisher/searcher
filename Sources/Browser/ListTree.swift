@@ -54,6 +54,12 @@ public final class ListTree {
         )?
     /// Counts the trashes `moveCursorPastSelectionOnceGone` noted.
     private var trashCount = 0
+    /// Goes up with each change of a pane's selection, so `choose(by:_:)` tells whether a
+    /// choice changed anything.
+    private var selectionChanges = 0
+    /// Set while `choose(by:_:)` runs a choice, so the changes it makes record no step of
+    /// their own.
+    private var isChoosing = false
     /// A restored selection waiting for the expanded folders it names to open, as a restore at
     /// launch or Back brings it before their rows: `choices` when it was made, and each
     /// folder's part (`restore(expanded:selecting:)`).
@@ -791,48 +797,56 @@ public final class ListTree {
     /// Moves the cursor `delta` flat rows, stopping at the first and last, as
     /// `Selection.moved(by:in:extending:)` moves it in one folder's rows. With no cursor, a move
     /// down starts at the first row and a move up at the last; a cursor the rows don't show yet
-    /// moves nothing.
-    func moveSelection(by delta: Int, extending: Bool, byKey: Bool) {
+    /// moves nothing. `source` says how the change joins the selection history.
+    func moveSelection(
+        by delta: Int, extending: Bool, byKey: Bool, as source: SelectionHistory.Source?
+    ) {
         guard count > 0 else { return }
         guard let cursor = cursorBranch.pane.selection.cursor else {
-            return move(toRow: delta > 0 ? 0 : count - 1, from: nil, extending: extending, byKey)
+            return move(
+                toRow: delta > 0 ? 0 : count - 1, from: nil, extending: extending, byKey,
+                as: source)
         }
         guard let current = flatRow(of: cursorBranch, named: cursor) else { return }
         move(
             toRow: min(max(current + delta, 0), count - 1), from: current, extending: extending,
-            byKey)
+            byKey, as: source)
     }
 
     /// Selects the first flat row alone, as Home does.
-    func selectFirstRow(byKey: Bool) {
+    func selectFirstRow(byKey: Bool, as source: SelectionHistory.Source?) {
         guard count > 0 else { return }
-        move(toRow: 0, from: nil, extending: false, byKey)
+        move(toRow: 0, from: nil, extending: false, byKey, as: source)
     }
 
     /// Selects the last flat row alone, as End does.
     func selectLastRow(byKey: Bool) {
         guard count > 0 else { return }
-        move(toRow: count - 1, from: nil, extending: false, byKey)
+        move(toRow: count - 1, from: nil, extending: false, byKey, as: .once)
     }
 
     /// Selects every row the tree shows, in every pane, keeping each pane's cursor and anchor.
     /// Rows a pane lists that the tree hasn't mapped yet aren't taken in, as Select All never
     /// takes in an entry that wasn't shown (`Selection.Members.allExcept`).
     func selectAll() {
-        choices += 1
-        isSelecting = true
-        defer { isSelecting = false }
-        for branch in branches.values {
-            let pane = branch.pane
-            guard let mapped = branch.listing, let listing = pane.state.listing else { continue }
-            let all = pane.onMain {
-                branch.mappedVersion == pane.stateVersion
-                    ? pane.selection.all(in: listing)
-                    : pane.selection.all(in: mapped).resolved(
-                        in: listing, after: .loaded(complete: false))
+        choose(by: .once) {
+            choices += 1
+            isSelecting = true
+            defer { isSelecting = false }
+            for branch in branches.values {
+                let pane = branch.pane
+                guard let mapped = branch.listing, let listing = pane.state.listing else {
+                    continue
+                }
+                let all = pane.onMain {
+                    branch.mappedVersion == pane.stateVersion
+                        ? pane.selection.all(in: listing)
+                        : pane.selection.all(in: mapped).resolved(
+                            in: listing, after: .loaded(complete: false))
+                }
+                pane.set(all, recordingAs: nil)
+                selecting[ObjectIdentifier(pane)] = branch
             }
-            pane.set(all, recordingAs: nil)
-            selecting[ObjectIdentifier(pane)] = branch
         }
     }
 
@@ -914,8 +928,19 @@ public final class ListTree {
     /// Shift-click, the anchor stays where it was while the rows show it; otherwise it goes on
     /// the cursor. Rows of one pane are that pane's own choice (`Pane.select(rows:)`), which
     /// empties the others; rows of several leave the panes without any empty. Work per run of
-    /// rows between expanded folders, and nothing per row unless a pane's rows changed.
+    /// rows between expanded folders, and nothing per row unless a pane's rows changed. The
+    /// tree's selection before it is a step of the selection history made by `source`.
     public func select(
+        rows flat: IndexSet, cursorRow: Int?, keepsAnchor: Bool,
+        as source: SelectionHistory.Source
+    ) {
+        choose(by: source) {
+            take(rows: flat, cursorRow: cursorRow, keepsAnchor: keepsAnchor, as: source)
+        }
+    }
+
+    /// `select(rows:cursorRow:keepsAnchor:as:)`'s change.
+    private func take(
         rows flat: IndexSet, cursorRow: Int?, keepsAnchor: Bool,
         as source: SelectionHistory.Source
     ) {
@@ -1048,8 +1073,19 @@ public final class ListTree {
     /// `Selection.moved(toRow:in:extending:)` does in one folder; with no anchor in the rows,
     /// the old cursor's row, or the new one, becomes it. It looks up each flat row that
     /// changes, and changes only the panes those rows are in, so a move costs the rows that
-    /// change. Records no step of the selection history (TV.6).
-    private func move(toRow target: Int, from current: Int?, extending: Bool, _ byKey: Bool) {
+    /// change. The tree's selection before it is a step of the selection history made by
+    /// `source`.
+    private func move(
+        toRow target: Int, from current: Int?, extending: Bool, _ byKey: Bool,
+        as source: SelectionHistory.Source?
+    ) {
+        choose(by: source) {
+            moveCursor(toRow: target, from: current, extending: extending, byKey)
+        }
+    }
+
+    /// `move(toRow:from:extending:_:as:)`'s change.
+    private func moveCursor(toRow target: Int, from current: Int?, extending: Bool, _ byKey: Bool) {
         choices += 1
         isSelecting = true
         defer { isSelecting = false }
@@ -1171,6 +1207,135 @@ public final class ListTree {
         if movesCursor { cursorBranch = parent }
         if movesAnchor { anchorBranch = parent }
         selecting[ObjectIdentifier(pane)] = parent
+    }
+
+    // MARK: - Selection undo
+
+    /// The tree's selection as a step of the selection history keeps it, for the tab's pane
+    /// `id`: the list pane's folder and part, and each expanded folder's part by folder, with
+    /// the cursor and anchor only in the parts of the panes the tree says hold them
+    /// (0077-selection-history.md). A step per pane with part of the selection.
+    func position(in id: PaneID) -> SelectionHistory.Position {
+        var nested: [Location: Selection] = [:]
+        for branch in selecting.values where branch !== root {
+            let part = part(of: branch)
+            guard !part.isEmpty || part.cursor != nil || part.anchor != nil else { continue }
+            nested[branch.pane.location] = part
+        }
+        return SelectionHistory.Position(
+            pane: id, folder: owner.location,
+            selection: selecting[ObjectIdentifier(owner)] == nil ? Selection() : part(of: root),
+            nested: nested)
+    }
+
+    /// `branch`'s pane's selection, with the cursor and anchor kept only when the tree says
+    /// they are this pane's: a pane an extending move left keeps a cursor of its own that
+    /// counts for nothing.
+    private func part(of branch: TreeBranch) -> Selection {
+        let selection = branch.pane.selection
+        return selection.placing(
+            cursor: branch === cursorBranch ? selection.cursor : nil,
+            anchor: branch === anchorBranch ? selection.anchor : nil)
+    }
+
+    /// What tells whether a choice changed the selection.
+    private struct SelectionMark: Equatable {
+        let changes: Int
+        let cursor: ObjectIdentifier
+        let anchor: ObjectIdentifier
+    }
+
+    /// Runs `change`, a choice of the selection in the tree's rows made by `source`, and keeps
+    /// the tree's selection before it as a step of the tab's selection history when it changed
+    /// any pane's selection, the cursor's pane or the anchor's; nil records nothing, as for a
+    /// step the history restores. A choice made inside another is part of it.
+    func choose(by source: SelectionHistory.Source?, _ change: () -> Void) {
+        guard let source, !isChoosing, let tab = owner.tab else { return change() }
+        isChoosing = true
+        defer { isChoosing = false }
+        let before = position(in: tab.id(of: owner))
+        let mark = selectionMark
+        change()
+        if selectionMark != mark { tab.record(before, by: source) }
+    }
+
+    /// The count of pane selection changes, and the cursor's and anchor's panes.
+    private var selectionMark: SelectionMark {
+        SelectionMark(
+            changes: selectionChanges, cursor: ObjectIdentifier(cursorBranch),
+            anchor: ObjectIdentifier(anchorBranch))
+    }
+
+    /// One of the tree's panes took a selection other than the one it had.
+    func paneDidChangeSelection() {
+        selectionChanges += 1
+    }
+
+    /// What restores a step in the tree: each open folder's part, resolved against its rows,
+    /// and the branches whose panes take the cursor and the anchor.
+    struct Restore {
+        fileprivate let parts: [ObjectIdentifier: (branch: TreeBranch, selection: Selection)]
+        fileprivate let cursor: TreeBranch
+        fileprivate let anchor: TreeBranch
+    }
+
+    /// `step`, a position of this tree's list pane, resolved against the rows shown, or nil when
+    /// it would change nothing: unless it is `movingKeys` to this pane, when it would select
+    /// nothing listed and has no listed cursor, or would select what is selected now. A part
+    /// whose folder isn't open, collapsed since or no longer listed, is left out, and a cursor
+    /// or anchor in it goes with it, as a cursor goes with its entry in one folder. Work per
+    /// entry of the step, on the main thread, as `Pane.restorable`.
+    func restorable(_ step: SelectionHistory.Position, movingKeys: Bool) -> Restore? {
+        var open: [Location: TreeBranch] = [:]
+        for branch in branches.values { open[branch.pane.location] = branch }
+        var parts: [ObjectIdentifier: (branch: TreeBranch, selection: Selection)] = [:]
+        var cursor = root
+        var anchor = root
+        for (folder, part) in [(owner.location, step.selection)] + Array(step.nested) {
+            guard let branch = open[folder],
+                let resolved = branch.pane.restorable(part, movingKeys: true)
+            else { continue }
+            parts[ObjectIdentifier(branch.pane)] = (branch, resolved)
+            if resolved.cursor != nil { cursor = branch }
+            if resolved.anchor != nil { anchor = branch }
+        }
+        let restore = Restore(parts: parts, cursor: cursor, anchor: anchor)
+        if movingKeys { return restore }
+        let cursorIsListed = parts[ObjectIdentifier(cursor.pane)].map { part in
+            guard let name = part.selection.cursor else { return false }
+            return cursor.pane.state.listing.map { $0.row(named: name.name) != nil } ?? true
+        }
+        guard parts.values.contains(where: { !$0.selection.isEmpty }) || cursorIsListed == true,
+            !selects(restore)
+        else { return nil }
+        return restore
+    }
+
+    /// Whether the tree selects just what `restore` would: each pane's part, the cursor and
+    /// the anchor where they are.
+    private func selects(_ restore: Restore) -> Bool {
+        Set(restore.parts.keys).union(selecting.keys).allSatisfy { id in
+            let now = selecting[id].map(part(of:)) ?? Selection()
+            return now == restore.parts[id]?.selection ?? Selection()
+        }
+    }
+
+    /// Selects what `restore` restores, for Undo or Redo Selection, recording nothing: each
+    /// pane takes its part, the others none.
+    func restore(_ restore: Restore) {
+        choices += 1
+        isSelecting = true
+        defer { isSelecting = false }
+        for (id, other) in selecting where restore.parts[id] == nil {
+            other.pane.set(Selection(), recordingAs: nil)
+        }
+        // Taken before the panes change, as `select(rows:cursorRow:keepsAnchor:as:)` takes them.
+        selecting = restore.parts.mapValues(\.branch)
+        cursorBranch = restore.cursor
+        anchorBranch = restore.anchor
+        for (_, part) in restore.parts {
+            part.branch.pane.set(part.selection, recordingAs: nil)
+        }
     }
 
     // MARK: - The cursor after a trash

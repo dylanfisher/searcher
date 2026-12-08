@@ -57,7 +57,7 @@ extension Pane {
             namesToSelect = nil
             chooseSelectionMadeByKeys()
             // Still a choice of this pane's rows alone in a list's tree.
-            tree?.paneDidSelect(self)
+            if let tree { tree.choose(by: source) { tree.paneDidSelect(self) } }
             return
         }
         set(Selection(rows: rows, in: listing, cursor: cursor, anchor: anchor), recordingAs: source)
@@ -135,26 +135,30 @@ extension Pane {
 
     /// Takes a selection already resolved against the listing shown, keeping the one it replaces
     /// in the selection history as made by `source`; nil for a step the history itself restores.
-    /// `byKey` says a key made it (`selectionIsFromKeys`). In a list's tree it records no step
-    /// until TV.6, and a selection the tree didn't make is this pane's alone
-    /// (`ListTree.paneDidSelect`).
+    /// `byKey` says a key made it (`selectionIsFromKeys`). In a list's tree the step is the
+    /// tree's whole selection (`ListTree.choose(by:_:)`), and a selection the tree didn't make
+    /// is this pane's alone (`ListTree.paneDidSelect`).
     func set(
         _ selection: Selection, recordingAs source: SelectionHistory.Source? = .once,
         byKey: Bool = false
     ) {
+        let tree = tree
+        if let tree, source != nil {
+            return tree.choose(by: source) { set(selection, recordingAs: nil, byKey: byKey) }
+        }
         // Selecting the rows already selected doesn't move the version, but is still the user's
         // choice over names a command is waiting to select.
         namesToSelect = nil
-        let tree = tree
         guard selection != self.selection else {
             if !byKey { chooseSelectionMadeByKeys() }
             tree?.paneDidSelect(self)
             return
         }
-        if let source, tree == nil {
+        if let source {
             tab?.paneWillChangeSelection(self, by: source)
         }
         self.selection = selection
+        tree?.paneDidChangeSelection()
         tree?.paneDidSelect(self)
         selectionVersion += 1
         selectionIsFromKeys = byKey
@@ -284,11 +288,15 @@ extension Pane {
     /// `isKeyRepeat` says the key is held, so the move joins the key's step in the selection
     /// history.
     public func moveSelection(by delta: Int, extending: Bool = false, isKeyRepeat: Bool = false) {
-        if let tree { return tree.moveSelection(by: delta, extending: extending, byKey: true) }
+        let source = SelectionHistory.Source.move(
+            by: delta, extending: extending, isRepeat: isKeyRepeat)
+        if let tree {
+            return tree.moveSelection(by: delta, extending: extending, byKey: true, as: source)
+        }
         guard let listing = state.listing else { return }
         set(
             onMain { selection.moved(by: delta, in: listing, extending: extending) },
-            recordingAs: .move(by: delta, extending: extending, isRepeat: isKeyRepeat), byKey: true)
+            recordingAs: source, byKey: true)
     }
 
     /// Moves the cursor `pages` screens of rows, `visibleRowCount` rows each.
@@ -308,7 +316,7 @@ extension Pane {
     /// not at all when it is nil: → 's selection in the column it moves into is part of its
     /// step.
     func selectFirstRow(byKey: Bool, recordingAs source: SelectionHistory.Source?) {
-        if let tree { return tree.selectFirstRow(byKey: byKey) }
+        if let tree { return tree.selectFirstRow(byKey: byKey, as: source) }
         guard let listing = state.listing else { return }
         set(
             onMain { selection.moved(toRow: 0, in: listing, extending: false) },
