@@ -987,6 +987,30 @@ stream per folder, and a cap would differ from Finder; TV.7 measures it first.
 - **Depends on:** TV.6.
 - **Runs:** alone (bench step)
 
+#### TS.1 — The press and key-focus tests fail on this Mac
+- **Found:** 2026-12-07. 17 Interface tests fail every run on `finder-parity`, on 06f1907, on
+  `main` 7cac1c1, and on 9c42aaa and 371aea7 from October, whose gate was logged green on
+  2026-10-24 under macOS 27.0.1. The Mac has run macOS 27.2 since 2026-10-31, and no green gate
+  is logged after it. The screen lock is not the cause: they fail unlocked.
+- **The tests:** the `RealPress` ones (`reposted == nil`), the key-focus and `BeepGuard` ones
+  (`theSidebarKeepsItsOwnKeys`, `ctrlTabWithOneTabMovesTheKeyViewLikeAppKitDoes`,
+  `tabFromTheSidebarGivesTheFocusedPaneTheKeysAndTheRing`, `escapeInTheLastColumnChangesNothing`,
+  the preview-text ones), the sidebar glass frames, the sidebar glyph colour, the eject press
+  through the window, and the server share icon.
+- **Known:** the test process is never active and no window is key (`activationPolicy`
+  `.prohibited`), from a background session and from an Aqua `launchctl` job alike. In a bare
+  window with two table views, a Tab `keyDown` beeps and moves nothing, while
+  `selectNextKeyView` moves the focus. The accent colour resolves right; the selected glyph
+  isn't drawn in it. Event-posting and Accessibility permissions are off and unused.
+- **Not known:** whether macOS 27.2 changed AppKit, or this Mac's state did. Dylan to run
+  `./scripts/test --filter theSidebarKeepsItsOwnKeys` from Terminal.app at the Mac's own screen:
+  a pass there means a test process started remotely can't take the keys.
+- **Goal:** the 17 pass in the gate as agents run it, or each tests the same behavior by a route
+  that needs no active app, and a canary at `BeepGuard`'s install fails the run with one message
+  naming the condition (app not active, Tab inert, macOS and SDK versions) before 17 tests do.
+- **Files:** `Tests/InterfaceTests/RealPress.swift`, `BeepGuard`, the tests named, `TestSupport`.
+- **Runs:** subagent + Dylan (the run at the Mac)
+
 #### CP.1 — Copy and Duplicate of a read-only folder that holds something
 - **Found:** 2026-12-07, by ZP.1's builder and confirmed by its reviewer on 06f1907.
 - **Today:** `FileCopier.copy` fails `permissionDenied` at the first item inside a folder whose
