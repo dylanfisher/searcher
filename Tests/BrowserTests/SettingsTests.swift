@@ -262,10 +262,11 @@ private let showPalette = WindowCommands.showPalette.id
     #expect(settings.shortcuts == [trash: ShortcutOverride(alternate: .removed)])
 }
 
-/// Every pane observes the settings; one closed leaves no entry behind once another observes.
+/// Every pane observes the settings; those closed leave no entry behind once enough others
+/// have observed since the last drop.
 @MainActor @Test func observingSettingsDropsTheObserversWhoseOwnerIsGone() {
     let settings = untouchedSettings()
-    do {
+    for _ in 0..<Settings.fewestObserversToDropAt {
         let gone = NSObject()
         settings.observe(for: gone) {}
     }
@@ -274,6 +275,21 @@ private let showPalette = WindowCommands.showPalette.id
     settings.observe(for: kept) {}
 
     #expect(settings.observerCount == 1)
+}
+
+/// Expand All adds a pane, and so an observer, per folder: dropping the gone ones on every add
+/// passed over all of them each time.
+@MainActor @Test func observingSettingsDropsAFewTimesForAThousandObservers() {
+    let settings = untouchedSettings()
+    let owners = (0..<1_000).map { _ in NSObject() }
+
+    for owner in owners {
+        settings.observe(for: owner) {}
+    }
+
+    #expect(settings.observerCount == owners.count)
+    // 16, 32, … 512: one drop each time the count doubles.
+    #expect(settings.observerDrops <= 7)
 }
 
 @MainActor @Test func changingShortcutsNotifiesObservers() {

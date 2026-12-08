@@ -1052,3 +1052,27 @@ func randomEditsShowWhatTheModelSays(seed: UInt64) async {
         #expect(tree(pane).mainWork - work <= lookups * 30)
     }
 #endif
+
+/// Each expanded folder is a pane, which observes the settings and adds itself to
+/// `VolumeEvents`; neither may pass over every pane made before it, which made Expand All on a
+/// deep tree quadratic (TV.7).
+@MainActor @Test func expandingAThousandFoldersPassesOverTheirPanesAFewTimes() async {
+    let names = (0..<1_000).map { "f\($0)" }
+    var many: [String: [DirectoryEntry]] = ["/": [folder("m")], "/m": names.map { folder($0) }]
+    for name in names {
+        many["/m/\(name)"] = []
+    }
+    let fixture = PaneFixture(at: "/m", folders: many)
+    await settle { fixture.pane.state.isLoaded }
+    let observerDrops = fixture.pane.settings.observerDrops
+    let panePrunes = VolumeEvents.panePrunes
+
+    for name in names {
+        fixture.pane.expand(name)
+    }
+
+    #expect(tree(fixture.pane).branchPanes.count == names.count)
+    #expect(fixture.pane.settings.observerDrops - observerDrops <= 7)
+    // Other tests make panes at the same time; one prune per pane made would be a thousand.
+    #expect(VolumeEvents.panePrunes - panePrunes < 50)
+}
