@@ -415,6 +415,29 @@ func closingAMiddleBranchOfThreeLevelsDropsEveryRowBelowIt(way: MiddleClose) asy
     #expect(pane.listTree == nil)
 }
 
+/// Back to a folder whose rows the recent listings keep shows them in the turn it starts, and
+/// its folders expand from them, before its own listing lands.
+@MainActor @Test func backOverKeptRowsExpandsTheFoldersBeforeTheListingLands() async {
+    let fixture = PaneFixture(
+        at: "/r", folders: folders, held: true, recentListings: RecentListings())
+    for path in ["/r", "/r/docs", "/r/other"] { fixture.lister.release(path) }
+    let pane = fixture.pane
+    await settle { pane.state.isLoaded }
+    pane.expand("docs")
+    await settle { tree(pane).count == 5 }
+    pane.navigate(to: Location(path: "/r/other"))
+    await settle { pane.state.isLoaded && pane.location.name == "other" }
+    fixture.lister.hold("/r")
+
+    pane.goBack()
+
+    #expect(pane.state.isCachedRefreshing)
+    await settle { pane.listTree?.count == 5 }
+    #expect(shown(tree(pane)) == ["a.txt", "docs", "  sub", "  x.txt", "other"])
+    #expect(pane.state.isCachedRefreshing)
+    fixture.lister.release("/r")
+}
+
 /// The tree holds its list pane weakly: a pane with folders expanded, dropped without
 /// `close()`, is released.
 @MainActor @Test func aPaneWithAnExpandedTreeIsReleased() async {

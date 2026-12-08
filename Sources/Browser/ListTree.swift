@@ -99,12 +99,14 @@ public final class ListTree {
     /// that tell don't, as any remembered folder is; one not under the list pane's folder is
     /// dropped. Each of `selections` waits for its folder's pane, until a selection is made in
     /// the tree; the one with a cursor takes the tree's cursor, and the one with an anchor its
-    /// anchor.
+    /// anchor. Rows the list pane has already, the recent listings' kept rows or a split's
+    /// source's, are mapped now, so the folders expand without waiting for its listing.
     ///
-    /// - Precondition: the list pane has no rows yet, as it starts listing its folder, so the
-    ///   rows that land are mapped with these folders.
+    /// - Precondition: the tree is new: nothing expanded, remembered or mapped yet.
     func restore(expanded folders: Set<Location>, selecting selections: [Location: Selection]) {
-        precondition(root.listing == nil, "a tree restored over rows it has mapped")
+        precondition(
+            branches.count == 1 && expanded.isEmpty && !root.remapIsRunning,
+            "a tree restored after use")
         for folder in folders {
             guard let parent = folder.parent, let path = folder.path else { continue }
             if let root = owner.location.path, !isPath(path, atOrUnder: root) || path == root {
@@ -115,6 +117,7 @@ public final class ListTree {
         if !selections.isEmpty {
             waitingSelection = (choices, selections)
         }
+        remap(root)
     }
 
     /// The rows the tree shows of `pane`, a pane of the tree: its listing as the tree last
