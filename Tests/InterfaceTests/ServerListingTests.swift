@@ -263,6 +263,8 @@ private struct Fixture {
     let list = try #require(controller.paneViewController(for: id)).listingViewController
     let table = list.tableView
     let name = try #require(table.tableColumns.first { $0.title == "Name" })
+    // A settle that timed out leaves no row, and asking for a missing row's cell traps.
+    try #require(table.numberOfRows > 0)
     let row = try #require(list.tableView(table, viewFor: name, row: 0) as? NSTableCellView)
     let shareType = try #require(UTType(TypeIconCache.shareTypeIdentifier))
     #expect(row.imageView?.image === cache.icon(for: shareType))

@@ -3064,6 +3064,8 @@ private func sidebarRow(_ name: String, in controller: BrowserWindowController) 
     let list = try #require(controller.paneViewController(for: id)).listingViewController
     let table = list.tableView
     let name = try #require(table.tableColumns.first { $0.title == "Name" })
+    // A settle that timed out leaves no row, and asking for a missing row's cell traps.
+    try #require(table.numberOfRows > 0)
     let icon = (list.tableView(table, viewFor: name, row: 0) as? NSTableCellView)?.imageView?.image
     #expect(cache.shareIcon !== cache.icon(for: .volume))
     #expect(icon === cache.shareIcon)

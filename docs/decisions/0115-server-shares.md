@@ -1,7 +1,7 @@
 # 0115. A server lists the shares it offers, and opening an unmounted one mounts it
 
 - **Date:** 2026-10-26
-- **Status:** proposed
+- **Status:** proposed; amended by [0152](0152-share-icon-by-type.md) (a share row's icon)
 - **Amends:** [0114](0114-server-location.md): the server listing, built from the `MountTable`
   alone, and its rejected alternative "Listing a server's unmounted shares".
 
@@ -168,6 +168,8 @@ before the step that builds it, and the list is under "For Dylan to check".
   `ejectableShare(named:)` and the drop check in `ListingViewController`.
 - **An unmounted share, until it is mounted** (from the step that first shows one).
   `GenericSharepoint` icon, Kind "Volume", `--` for Size and Date Modified, as a mounted share.
+  (Amended 2026-12-08, SI.1, 0152: the icon is the `public.file-sharepoint` type's, as a
+  mounted share's is.)
   Refused or off: dropping on it (drop validation reads `childLocation(of:)`), dragging it (no
   pasteboard writer, no URL), spring-loading, Eject, Copy Path, Reveal, Open With, Services and
   Share, Tags, Compress, Get Info, Quick Look, Copy, Cut, Duplicate, Rename, Move to Trash, Open
