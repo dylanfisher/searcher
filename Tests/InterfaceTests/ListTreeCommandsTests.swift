@@ -176,3 +176,35 @@ private func selectAlone(_ names: String..., in pane: Pane) {
     await settle { exists(window.path("untitled folder")) }
     #expect(!exists(window.path("docs/untitled folder")))
 }
+
+/// The rename field edits the list's own rows until TV.5, so Rename is off for a row of an
+/// expanded folder, rather than start the field on no row.
+@MainActor @Test func renameIsOffForARowOfAnExpandedFolder() async throws {
+    let window = try await TreeWindow()
+    selectAlone("inner.txt", in: try window.docs)
+
+    #expect(!window.table.canRunCommand(FileCommands.rename.id))
+    window.table.run(FileCommands.rename.id)
+
+    selectAlone("a.txt", in: window.pane)
+    #expect(window.table.canRunCommand(FileCommands.rename.id))
+}
+
+/// Shift-↓ across a border and Shift-↑ back leaves the selection in one folder again, and a
+/// command acts on that folder's rows.
+@MainActor @Test func shrinkingASelectionBackIntoOneFolderTurnsItsCommandsOnAgain() async throws {
+    let window = try await TreeWindow()
+    let docs = try window.docs
+    selectAlone("zeta.txt", in: docs)
+    window.table.run(SelectionCommands.extendDown.id)
+    #expect(window.pane.selectsAcrossFolders)
+
+    window.table.run(SelectionCommands.extendUp.id)
+
+    #expect(!window.pane.selectsAcrossFolders)
+    #expect(window.pane.selectedEntries.isEmpty)
+    #expect(window.table.canRunCommand(FileCommands.moveToTrash.id))
+    window.table.run(FileCommands.moveToTrash.id)
+    await settle { !window.trashed.all.isEmpty }
+    #expect(window.trashed.all == [window.path("docs/zeta.txt")])
+}

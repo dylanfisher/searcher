@@ -513,7 +513,9 @@ public final class Pane {
         }
         guard location != self.location else {
             cancelGoToFolder()
-            if let selection { commandPane.select(selection) }
+            // The names are the folder's own: in list mode the list's rows, never an expanded
+            // folder's.
+            if let selection { (columnTrail?.focused.pane ?? self).select(selection) }
             reload()
             return
         }

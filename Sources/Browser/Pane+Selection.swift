@@ -56,6 +56,8 @@ extension Pane {
         {
             namesToSelect = nil
             chooseSelectionMadeByKeys()
+            // Still a choice of this pane's rows alone in a list's tree.
+            tree?.paneDidSelect(self)
             return
         }
         set(Selection(rows: rows, in: listing, cursor: cursor, anchor: anchor), recordingAs: source)

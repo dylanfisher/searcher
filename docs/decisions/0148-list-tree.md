@@ -136,7 +136,11 @@ run once TV.4 shows the tree: B2, B6, B9 and B10 (TV.7).
   `selectedEntries`, `childLocation`, `selectedURLs` and `selectedPaths` caller reads a
   selection inside one folder from that folder's pane, in its own rows: Trash on one nested
   file queues its path. While the selection spans folders it is the list pane, and
-  `Pane.selectsAcrossFolders` is true ([0115](0115-server-shares.md), amended).
+  `Pane.selectsAcrossFolders` is true ([0115](0115-server-shares.md), amended). Rename is the
+  exception: the name field edits the list's own rows, so Rename is off for a row of an
+  expanded folder until TV.5 gives the field the row's pane.
+  A click that gives a pane the rows it already has is a choice of that pane's rows alone too,
+  and navigating to the list's own folder selects the names among the list's rows.
 - **A branch's navigation is the list's.** On a branch's pane, `navigate`,
   `navigateSelectingFirstRow`, `goToFolder`, Back, Forward, their `canGo` checks, Go to Parent,
   Open of a folder, a link or a package, and `setFilter` go to the list pane; the sort and view

@@ -275,11 +275,14 @@ public enum FileCommands: CommandSet {
         context.pane.location.isFolder && canTakeSelection(context)
     }
 
+    /// Whether Rename can run: one row of the pane's folder is selected. The name field edits
+    /// the list's own rows, so a row of an expanded folder can't be renamed until TV.5 gives the
+    /// field the row's pane (0148-list-tree.md).
     @MainActor
     private static func canRename(_ context: CommandContext) -> Bool {
         context.pane.location.isFolder && context.fileOperations != nil
             && context.editName != nil && selectedCount(in: context.pane) == 1
-            && !context.pane.selectsAcrossFolders
+            && !context.pane.selectsAcrossFolders && context.pane === context.pane.listPane
     }
 
     /// The path of the selected tab's other pane's folder, when there is one, a queue and a

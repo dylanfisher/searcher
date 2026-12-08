@@ -380,3 +380,58 @@ private func selectAlone(_ name: String, in pane: Pane) {
         #expect(tree(pane).mainWork - treeWork < 200)
     }
 #endif
+
+// MARK: - Selections made outside the tree
+
+/// A click giving a pane the rows, cursor and anchor it already has is still a choice of that
+/// pane's rows alone: the rows selected in other folders go.
+@MainActor @Test func aClickOnThePanesOwnSelectionDropsTheOtherFoldersRows() async throws {
+    let fixture = await expandedPane()
+    let pane = fixture.pane
+    let docs = branchPane("docs", in: pane, of: pane)
+    selectAlone("other", in: pane)
+    pane.commandPane.moveSelection(by: -1, extending: true)
+    #expect(selected(docs) == ["x.txt"])
+    #expect(pane.selectsAcrossFolders)
+    let other = try #require(pane.state.listing?.row(named: "other"))
+
+    pane.select(
+        rows: IndexSet(integer: other), cursor: ExactName("other"), anchor: ExactName("other"))
+
+    #expect(docs.selection.isEmpty)
+    #expect(selected(pane) == ["other"])
+    #expect(!pane.selectsAcrossFolders)
+}
+
+/// Navigating to the folder the list shows, with names to select, selects them among the
+/// list's own rows, not among the rows of the folder holding the selection.
+@MainActor @Test func navigatingToTheListsOwnFolderSelectsInTheListsRows() async {
+    let fixture = await expandedPane()
+    let pane = fixture.pane
+    let docs = branchPane("docs", in: pane, of: pane)
+    selectAlone("x.txt", in: docs)
+
+    pane.navigate(
+        to: pane.location, selection: Selection([ExactName("a.txt")], cursor: ExactName("a.txt")))
+
+    #expect(selected(pane) == ["a.txt"])
+    #expect(docs.selection.isEmpty)
+}
+
+/// A tab's saved state keeps the list's own selection: an expanded folder's names aren't
+/// entries of the list's folder.
+@MainActor @Test func aTabsStateSavesNoNamesOfAnExpandedFolder() async throws {
+    let fixture = await expandedPane()
+    let pane = fixture.pane
+    let docs = branchPane("docs", in: pane, of: pane)
+    selectAlone("x.txt", in: docs)
+
+    var saved = try #require(fixture.tab.state.panes.values.first)
+    #expect(saved.selection.isEmpty)
+    #expect(saved.cursor == nil)
+    selectAlone("a.txt", in: pane)
+    pane.commandPane.moveSelection(by: 2, extending: true)
+    #expect(selected(docs) == ["inner.txt"])
+    saved = try #require(fixture.tab.state.panes.values.first)
+    #expect(saved.selection == [ExactName("a.txt"), ExactName("docs")])
+}
