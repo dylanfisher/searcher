@@ -35,29 +35,64 @@ private final class TrashedPaths: @unchecked Sendable {
     var all: [String] { lock.withLock { paths } }
 }
 
-/// A window at a disk image holding `a.txt`, `docs` with `inner.txt`, `sub` holding
-/// `deep.txt` and `zeta.txt`, and `other.txt`, its list pane focused with `docs` expanded:
-/// `a.txt`, `docs`, `inner.txt`, `sub`, `zeta.txt`, `other.txt`. Every folder is watched; the
-/// queue's operations go into the window's undo history; its trash keeps the paths it is given
-/// and trashes them in the image's own Trash.
+/// The confirmations a queue was asked for, each answered yes.
+private final class Confirms: @unchecked Sendable {
+    private let lock = NSLock()
+    private var requests: [ConfirmRequest] = []
+
+    func add(_ request: ConfirmRequest) {
+        lock.withLock { requests.append(request) }
+    }
+
+    var all: [ConfirmRequest] { lock.withLock { requests } }
+}
+
+/// A window at a disk image holding `files`, each holding its own path, and the folders a path
+/// ending in a slash names; its list pane is focused with the folders `expanding` expanded, in
+/// order. By default `a.txt`, `docs` with `inner.txt`, `sub` holding `deep.txt` and
+/// `zeta.txt`, and `other.txt`, with `docs` expanded: `a.txt`, `docs`, `inner.txt`, `sub`,
+/// `zeta.txt`, `other.txt`. Every folder is watched; the queue's operations go into the
+/// window's undo history, it answers yes to every confirmation, and its trash keeps the paths
+/// it is given and trashes them in the image's own Trash.
 @MainActor
 private struct TreeDisk {
+    /// `a.txt` at three levels and a file beside each lower one, with an empty `out`; with
+    /// `docs` and `sub` expanded the rows are `a.txt`, `docs`, `a.txt`, `b.txt`, `sub`,
+    /// `a.txt`, `c.txt`, `out`.
+    static let sameNames = (
+        files: ["a.txt", "docs/a.txt", "docs/b.txt", "docs/sub/a.txt", "docs/sub/c.txt", "out/"],
+        expanding: ["docs", "docs/sub"]
+    )
+
     let root: String
     let pane: Pane
     let controller: BrowserWindowController
     let paneController: PaneViewController
     let queue: FileOperationQueue
+    let history: UndoHistory
+    let mounts: MountTable
     let trashed = TrashedPaths()
+    let confirms = Confirms()
     let clipboard = MemoryClipboard()
     let systemActions = StubSystemActions()
 
     /// Over the disk image at `root`, attached as `device`.
-    init(at root: String, device: String) async throws {
+    init(
+        at root: String, device: String,
+        files: [String] = [
+            "a.txt", "docs/inner.txt", "docs/sub/deep.txt", "docs/zeta.txt", "other.txt",
+        ],
+        expanding: [String] = ["docs"]
+    ) async throws {
         self.root = root
-        try makeFolder(root + "/docs")
-        try makeFolder(root + "/docs/sub")
-        for path in ["a.txt", "docs/inner.txt", "docs/sub/deep.txt", "docs/zeta.txt", "other.txt"] {
-            try Data(path.utf8).write(to: URL(fileURLWithPath: root + "/" + path))
+        for path in files {
+            let full = root + "/" + path
+            if path.hasSuffix("/") {
+                try makeFolder(full)
+                continue
+            }
+            try makeFolder(parentPath(of: full))
+            try Data(path.utf8).write(to: URL(fileURLWithPath: full))
         }
         let settings = untouchedSettings()
         let pane = Pane(
@@ -65,6 +100,7 @@ private struct TreeDisk {
             systemActions: systemActions, settings: settings, isFocused: true)
         self.pane = pane
         let history = UndoHistory(log: { _ in })
+        self.history = history
         let (finished, feed) = AsyncStream.makeStream(of: FileOperationQueue.Snapshot.self)
         history.follow(finished)
         var fileSystem = FileOperationQueue.FileSystem.real
@@ -74,18 +110,45 @@ private struct TreeDisk {
             trashed.add(path)
             return try trash(path)
         }
+        let confirms = confirms
         queue = FileOperationQueue(
-            fileSystem: fileSystem, prompts: .unexpected, clock: ContinuousClock(),
-            onChange: { _ in }, onAnyFinish: { feed.yield($0) })
+            fileSystem: fileSystem,
+            prompts: FileOperationQueue.Prompts(
+                resolve: FileOperationQueue.Prompts.unexpected.resolve,
+                confirm: { request in
+                    confirms.add(request)
+                    return true
+                }),
+            clock: ContinuousClock(), onChange: { _ in }, onAnyFinish: { feed.yield($0) })
         let mounts = MountTable(read: {
             [
                 VolumeIdentity(device: "/dev/disk3s1", mountPoint: "/", kind: .local),
                 VolumeIdentity(device: device, mountPoint: root, kind: .local),
             ]
         })
+        self.mounts = mounts
         await settle { mounts.isRead }
+        (controller, paneController) = try Self.window(
+            showing: pane, settings: settings, queue: queue, clipboard: clipboard,
+            mounts: mounts, history: history)
+        list.tableView.registry = try AppCommands.registry()
+        // No real event is being handled: no modifier is held unless a test says so.
+        list.currentModifierFlags = { [] }
+        await settle { pane.state.isLoaded && pane.monitor != nil }
+        try await Self.expand(expanding, in: pane)
+        let list = paneController.listingViewController
+        await settle {
+            list.tableView.numberOfRows == pane.listTree?.count ?? pane.state.listing?.count
+        }
+    }
+
+    /// A window showing `pane`, and the view of `pane`.
+    private static func window(
+        showing pane: Pane, settings: Settings, queue: FileOperationQueue,
+        clipboard: MemoryClipboard, mounts: MountTable, history: UndoHistory
+    ) throws -> (BrowserWindowController, PaneViewController) {
         var made: [PaneViewController] = []
-        controller = BrowserWindowController(
+        let controller = BrowserWindowController(
             workspace: Workspace(tab: Tab(pane: pane)), workspaces: WorkspaceList(),
             favorites: Favorites(settings: settings),
             volumes: StubSidebarVolumes([]).list(), settings: settings, fileOperations: queue,
@@ -100,13 +163,50 @@ private struct TreeDisk {
             })
         let window = try #require(controller.window)
         window.contentView?.layoutSubtreeIfNeeded()
-        paneController = try #require(made.first)
-        list.tableView.registry = try AppCommands.registry()
-        // No real event is being handled: no modifier is held unless a test says so.
-        list.currentModifierFlags = { [] }
-        await settle { pane.state.isLoaded && pane.monitor != nil }
-        pane.expand("docs")
-        await settle { self.rows.count == 6 && (try? self.docs.monitor) != nil }
+        return (controller, try #require(made.first))
+    }
+
+    /// Expands each of `paths`, relative to `pane`'s folder, in order, and waits until each
+    /// one's rows show and are watched.
+    private static func expand(_ paths: [String], in pane: Pane) async throws {
+        for path in paths {
+            let parent = try #require(branchPane(parentPath(of: "/" + path).dropFirst(), of: pane))
+            parent.expand(lastComponent(of: path))
+            await settle {
+                guard let branch = branchPane(Substring(path), of: pane) else { return false }
+                return pane.listTree?.listing(of: branch) != nil && branch.monitor != nil
+            }
+        }
+    }
+
+    /// The pane of the expanded folder at `path`, relative to `pane`'s folder; `pane` itself
+    /// for an empty path.
+    private static func branchPane(_ path: Substring, of pane: Pane) -> Pane? {
+        var found = pane
+        for name in path.split(separator: "/") {
+            guard let branch = pane.listTree?.branch(named: String(name), in: found) else {
+                return nil
+            }
+            found = branch.pane
+        }
+        return found
+    }
+
+    /// Another window over the same queue, history, clipboard and mount table, its list pane at
+    /// the image with the folders `expanding` expanded, and the view of that pane.
+    func secondWindow(
+        expanding: [String]
+    ) async throws -> (BrowserWindowController, PaneViewController) {
+        let settings = untouchedSettings()
+        let other = Pane(
+            location: Location(path: root), service: ListingService(),
+            systemActions: StubSystemActions(), settings: settings, isFocused: true)
+        let (controller, view) = try Self.window(
+            showing: other, settings: settings, queue: queue, clipboard: clipboard,
+            mounts: mounts, history: history)
+        await settle { other.state.isLoaded && other.monitor != nil }
+        try await Self.expand(expanding, in: other)
+        return (controller, view)
     }
 
     var list: ListingViewController { paneController.listingViewController }
@@ -125,7 +225,9 @@ private struct TreeDisk {
     func path(_ name: String) -> String { root + "/" + name }
 
     /// The table's rows: each one's name and depth, as the list shows them.
-    var rows: [Row] {
+    var rows: [Row] { Self.rows(of: list) }
+
+    static func rows(of list: ListingViewController) -> [Row] {
         (0..<list.tableView.numberOfRows).compactMap { row in
             list.item(atRow: row).map { Row(name: $0.entry.name, depth: $0.depth) }
         }
@@ -144,13 +246,37 @@ private struct TreeDisk {
     /// Selects the rows `names` show, in whichever folders, as a Cmd-click on each does, the
     /// cursor on the last.
     func select(_ names: String...) throws {
-        let rows = try names.map(row)
+        try select(rows: names.map(row))
+    }
+
+    /// Selects the table rows `rows`, the cursor on `cursor`, or on the last row without one.
+    func select(rows: [Int], cursor: Int? = nil) throws {
         try tree.select(
-            rows: IndexSet(rows), cursorRow: rows.last, keepsAnchor: false, as: .once)
+            rows: IndexSet(rows), cursorRow: cursor ?? rows.last, keepsAnchor: false, as: .once)
     }
 
     func run(_ command: Command) throws {
         try table.run(command.id)
+    }
+
+    /// The paths of the selected items, `outermost` as `ListTree.selectedItems(outermost:)`.
+    func selectedPaths(outermost: Bool) throws -> [String] {
+        try tree.selectedItems(outermost: outermost).map { item in
+            item.pane.location.folderChild(named: item.entry.name).folderPath
+        }
+    }
+
+    /// Every path under the image, relative to it, a folder's with a slash, each file's with
+    /// what it holds; hidden items and what is in them left out.
+    func contents() throws -> [String] {
+        try folderContents(root)
+    }
+
+    /// Waits until the history has taken in every operation queued so far and every branch of
+    /// the tree has mapped its pane's rows.
+    func quiesce() async {
+        await history.catchUp(with: queue)
+        await settle { isMapped(pane.listTree?.root) }
     }
 
     /// Stops every monitor before the image goes.
@@ -158,6 +284,30 @@ private struct TreeDisk {
         pane.monitor?.stop()
         for branch in pane.listTree?.branchPanes ?? [] { branch.monitor?.stop() }
     }
+}
+
+/// Whether `branch` and every branch below it have mapped their panes' rows as they are.
+@MainActor
+private func isMapped(_ branch: TreeBranch?) -> Bool {
+    guard let branch else { return true }
+    return !branch.remapIsRunning && branch.mappedVersion == branch.pane.stateVersion
+        && branch.children.allSatisfy { isMapped($0) }
+}
+
+/// Every path under `folder`, relative to it, a folder's with a slash, each text file's with
+/// what it holds; hidden items and what is in them left out.
+private func folderContents(_ folder: String) throws -> [String] {
+    try FileManager.default.contentsOfDirectory(atPath: folder).filter { !$0.hasPrefix(".") }
+        .sorted().flatMap { name in
+            let path = folder + "/" + name
+            var isFolder: ObjCBool = false
+            FileManager.default.fileExists(atPath: path, isDirectory: &isFolder)
+            guard isFolder.boolValue else {
+                let text = try? String(contentsOfFile: path, encoding: .utf8)
+                return [text.map { "\(name): \($0)" } ?? name]
+            }
+            return try [name + "/"] + folderContents(path).map { name + "/" + $0 }
+        }
 }
 
 /// The settled names `pane` has selected; empty while the selection settles.
@@ -336,6 +486,652 @@ private func selectedNames(_ pane: Pane) -> Set<String> {
         #expect(quickLook.url(at: 2).path == disk.path("other.txt"))
         #expect(panel.currentPreviewItemIndex == 2)
         quickLook.end()
+        disk.stop()
+        try await image.detach(force: true)
+    }
+
+    // MARK: A renamed folder's expansion
+
+    /// A renamed folder collapsed after the rename comes back collapsed through Undo and Redo:
+    /// nothing kept for the rename expands it again.
+    @Test func aRenamedFolderCollapsedStaysCollapsedThroughUndoAndRedo() async throws {
+        let image = try await DiskImage("ListTreeAcrossFoldersTests")
+        let disk = try await TreeDisk(
+            at: image.mountPoint, device: try #require(image.device),
+            expanding: ["docs", "docs/sub"])
+        let collapsed = { (folder: String) in
+            [
+                TreeDisk.Row(name: "a.txt", depth: 0), .init(name: folder, depth: 0),
+                .init(name: "other.txt", depth: 0),
+            ]
+        }
+
+        let renamed = await FileCommands.rename(
+            "docs", to: "box", in: disk.pane, queue: disk.queue)
+        #expect(renamed.phase == .done)
+        await settle { disk.rows.count == 7 && disk.rows[1].name == "box" }
+        disk.pane.collapse("box")
+        try disk.run(UndoCommands.undo)
+        await settle { exists(disk.path("docs")) && disk.rows.map(\.name).contains("docs") }
+        await disk.quiesce()
+        #expect(disk.rows == collapsed("docs"))
+        #expect(try disk.tree.branch(named: "docs", in: disk.pane) == nil)
+        try disk.run(UndoCommands.redo)
+        await settle { exists(disk.path("box")) && disk.rows.map(\.name).contains("box") }
+        await disk.quiesce()
+
+        #expect(disk.rows == collapsed("box"))
+        #expect(try disk.tree.branch(named: "box", in: disk.pane) == nil)
+        disk.stop()
+        try await image.detach(force: true)
+    }
+
+    /// A folder trashed while expanded comes back collapsed with Undo, and renaming it then
+    /// leaves it collapsed: nothing kept from before the trash expands it.
+    @Test func aFolderTrashedAndBroughtBackStaysCollapsedWhenRenamed() async throws {
+        let image = try await DiskImage("ListTreeAcrossFoldersTests")
+        let disk = try await TreeDisk(
+            at: image.mountPoint, device: try #require(image.device),
+            expanding: ["docs", "docs/sub"])
+        let collapsed = { (folder: String) in
+            [
+                TreeDisk.Row(name: "a.txt", depth: 0), .init(name: folder, depth: 0),
+                .init(name: "other.txt", depth: 0),
+            ]
+        }
+        try disk.select("docs")
+        try disk.run(FileCommands.moveToTrash)
+        await settle { !exists(disk.path("docs")) && disk.rows.count == 2 }
+        try disk.run(UndoCommands.undo)
+        await settle { exists(disk.path("docs")) && disk.rows.count == 3 }
+        await disk.quiesce()
+        #expect(disk.rows == collapsed("docs"))
+        #expect(try disk.tree.branch(named: "docs", in: disk.pane) == nil)
+
+        let renamed = await FileCommands.rename(
+            "docs", to: "box", in: disk.pane, queue: disk.queue)
+
+        #expect(renamed.phase == .done)
+        await settle { disk.rows.map(\.name).contains("box") }
+        await disk.quiesce()
+        #expect(disk.rows == collapsed("box"))
+        #expect(try disk.tree.branch(named: "box", in: disk.pane) == nil)
+        disk.stop()
+        try await image.detach(force: true)
+    }
+
+    /// Once a rename, a trash and another app's rename of an expanded folder have settled, the
+    /// tree keeps nothing waiting for any of them.
+    @Test func nothingWaitsOnceMovesOfExpandedFoldersSettle() async throws {
+        let image = try await DiskImage("ListTreeAcrossFoldersTests")
+        let disk = try await TreeDisk(
+            at: image.mountPoint, device: try #require(image.device),
+            expanding: ["docs", "docs/sub"])
+        let tree = try disk.tree
+        let isEmpty = { tree.departed.isEmpty && tree.arriving.isEmpty }
+
+        _ = await FileCommands.rename("docs", to: "box", in: disk.pane, queue: disk.queue)
+        await settle { disk.rows.count == 7 && disk.rows[1].name == "box" }
+        await disk.quiesce()
+        await settle { isEmpty() }
+
+        try disk.select("box")
+        try disk.run(FileCommands.moveToTrash)
+        await settle { !exists(disk.path("box")) && disk.rows.count == 2 }
+        await disk.quiesce()
+        await settle { isEmpty() }
+
+        try disk.run(UndoCommands.undo)
+        await settle { exists(disk.path("box")) && disk.rows.count == 3 }
+        disk.pane.expand("box")
+        await settle { disk.rows.count == 6 }
+        try FileManager.default.moveItem(atPath: disk.path("box"), toPath: disk.path("crate"))
+        await settle { disk.rows.map(\.name) == ["a.txt", "crate", "other.txt"] }
+        await disk.quiesce()
+        await settle { isEmpty() }
+        disk.stop()
+        try await image.detach(force: true)
+    }
+
+    /// A rename pressed in one window, and its Undo and Redo, keep the folder expanded in
+    /// another window's list too.
+    @Test func aRenameKeepsTheFolderExpandedInEveryWindow() async throws {
+        let image = try await DiskImage("ListTreeAcrossFoldersTests")
+        let disk = try await TreeDisk(
+            at: image.mountPoint, device: try #require(image.device),
+            expanding: ["docs", "docs/sub"])
+        let (other, view) = try await disk.secondWindow(expanding: ["docs", "docs/sub"])
+        let list = view.listingViewController
+        func shows(_ folder: String) -> Bool {
+            TreeDisk.rows(of: list) == [
+                .init(name: "a.txt", depth: 0), .init(name: folder, depth: 0),
+                .init(name: "inner.txt", depth: 1), .init(name: "sub", depth: 1),
+                .init(name: "deep.txt", depth: 2), .init(name: "zeta.txt", depth: 1),
+                .init(name: "other.txt", depth: 0),
+            ]
+        }
+        #expect(shows("docs"))
+
+        _ = await FileCommands.rename("docs", to: "box", in: disk.pane, queue: disk.queue)
+
+        await settle { shows("box") }
+        try disk.run(UndoCommands.undo)
+        await settle { exists(disk.path("docs")) && shows("docs") }
+        try disk.run(UndoCommands.redo)
+        await settle { exists(disk.path("box")) && shows("box") }
+        view.pane.monitor?.stop()
+        for branch in view.pane.listTree?.branchPanes ?? [] { branch.monitor?.stop() }
+        other.close()
+        disk.stop()
+        try await image.detach(force: true)
+    }
+
+    // MARK: The cursor after a trash
+
+    /// The cursor on a row inside a selected expanded folder, not itself selected, goes on
+    /// past the folder's rows once the trash takes the folder, as from the folder's row.
+    @Test func aCursorInsideASelectedFolderGoesPastTheFolder() async throws {
+        let image = try await DiskImage("ListTreeAcrossFoldersTests")
+        let disk = try await TreeDisk(at: image.mountPoint, device: try #require(image.device))
+        try disk.select(rows: [try disk.row("docs")], cursor: try disk.row("zeta.txt"))
+
+        try disk.run(FileCommands.moveToTrash)
+
+        await settle { !exists(disk.path("docs")) && disk.rows.count == 2 }
+        await settle { selectedNames(disk.pane) == ["other.txt"] }
+        disk.stop()
+        try await image.detach(force: true)
+    }
+
+    // MARK: Commands on items of one name in three folders
+
+    /// Duplicate makes a copy of each item beside it, in its own folder, and Undo and Redo
+    /// take them away and make them again.
+    @Test func duplicateCopiesEachItemInItsOwnFolder() async throws {
+        let image = try await DiskImage("ListTreeAcrossFoldersTests")
+        let disk = try await TreeDisk(
+            at: image.mountPoint, device: try #require(image.device),
+            files: TreeDisk.sameNames.files, expanding: TreeDisk.sameNames.expanding)
+        let before = try disk.contents()
+        let after = [
+            "a copy.txt: a.txt", "a.txt: a.txt", "docs/", "docs/a copy.txt: docs/a.txt",
+            "docs/a.txt: docs/a.txt", "docs/b.txt: docs/b.txt", "docs/sub/",
+            "docs/sub/a copy.txt: docs/sub/a.txt", "docs/sub/a.txt: docs/sub/a.txt",
+            "docs/sub/c.txt: docs/sub/c.txt", "out/",
+        ]
+        try disk.select(rows: [0, 2, 5])
+
+        try disk.run(FileCommands.duplicate)
+
+        await settle { (try? disk.contents()) == after }
+        try disk.run(UndoCommands.undo)
+        await settle { (try? disk.contents()) == before }
+        try disk.run(UndoCommands.redo)
+        await settle { (try? disk.contents()) == after }
+        disk.stop()
+        try await image.detach(force: true)
+    }
+
+    /// Compress of items of different names from two folders makes one archive in the first
+    /// item's folder, holding each item at its top; Undo takes it away.
+    @Test func compressOfTwoFoldersItemsMakesOneArchiveInTheFirstsFolder() async throws {
+        let image = try await DiskImage("ListTreeAcrossFoldersTests")
+        let disk = try await TreeDisk(
+            at: image.mountPoint, device: try #require(image.device),
+            files: TreeDisk.sameNames.files, expanding: TreeDisk.sameNames.expanding)
+        let before = try disk.contents()
+        let unpacked = try TemporaryFolder("ListTreeAcrossFoldersTests-unpacked")
+        try disk.select(rows: [0, 4])
+
+        try disk.run(FileCommands.compress)
+
+        await settle { exists(disk.path("Archive.zip")) }
+        await disk.quiesce()
+        #expect(try disk.contents() == (before + ["Archive.zip"]).sorted())
+        let ditto = Process()
+        ditto.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
+        ditto.arguments = ["-x", "-k", disk.path("Archive.zip"), unpacked.url.path]
+        try ditto.run()
+        ditto.waitUntilExit()
+        #expect(ditto.terminationStatus == 0)
+        #expect(
+            try folderContents(unpacked.url.path) == [
+                "a.txt: a.txt", "sub/", "sub/a.txt: docs/sub/a.txt", "sub/c.txt: docs/sub/c.txt",
+            ])
+        try disk.run(UndoCommands.undo)
+        await settle { (try? disk.contents()) == before }
+        disk.stop()
+        try await image.detach(force: true)
+    }
+
+    /// Compress of two items of one name from two folders is refused, and leaves nothing
+    /// behind.
+    @Test func compressOfTwoItemsOfOneNameLeavesNothing() async throws {
+        let image = try await DiskImage("ListTreeAcrossFoldersTests")
+        let disk = try await TreeDisk(
+            at: image.mountPoint, device: try #require(image.device),
+            files: TreeDisk.sameNames.files, expanding: TreeDisk.sameNames.expanding)
+        let before = try disk.contents()
+        try disk.select(rows: [0, 2])
+
+        try disk.run(FileCommands.compress)
+
+        await disk.quiesce()
+        #expect(try disk.contents() == before)
+        #expect(!disk.history.canUndo)
+        disk.stop()
+        try await image.detach(force: true)
+    }
+
+    /// Cut, then Paste, moves each item from its own folder into the list's folder, and Undo
+    /// puts each back.
+    @Test func cutAndPasteMovesEachItemFromItsOwnFolder() async throws {
+        let image = try await DiskImage("ListTreeAcrossFoldersTests")
+        let disk = try await TreeDisk(
+            at: image.mountPoint, device: try #require(image.device),
+            files: TreeDisk.sameNames.files, expanding: TreeDisk.sameNames.expanding)
+        let before = try disk.contents()
+        try disk.select(rows: [3, 6])
+
+        try disk.run(ClipboardCommands.cut)
+        try disk.run(ClipboardCommands.paste)
+
+        await settle {
+            (try? disk.contents()) == [
+                "a.txt: a.txt", "b.txt: docs/b.txt", "c.txt: docs/sub/c.txt", "docs/",
+                "docs/a.txt: docs/a.txt", "docs/sub/", "docs/sub/a.txt: docs/sub/a.txt", "out/",
+            ]
+        }
+        try disk.run(UndoCommands.undo)
+        await settle { (try? disk.contents()) == before }
+        disk.stop()
+        try await image.detach(force: true)
+    }
+
+    /// Copy and Move to Other Pane send each item from its own folder to the other pane's,
+    /// after asking once; Undo and Redo take them back and send them again.
+    @Test(arguments: [false, true])
+    func otherPaneTakesEachItemFromItsOwnFolder(moving: Bool) async throws {
+        let image = try await DiskImage("ListTreeAcrossFoldersTests")
+        let disk = try await TreeDisk(
+            at: image.mountPoint, device: try #require(image.device),
+            files: TreeDisk.sameNames.files, expanding: TreeDisk.sameNames.expanding)
+        let tab = disk.controller.workspace.selectedTab
+        let first = tab.layout.focused
+        let other = try #require(
+            tab.split(.horizontal, in: Rect(x: 0, y: 0, width: 1200, height: 800)))
+        other.navigate(to: Location(path: disk.path("out")))
+        await settle { other.state.isLoaded }
+        tab.focus(first)
+        let before = try disk.contents()
+        let sent = ["out/a.txt: a.txt", "out/b.txt: docs/b.txt", "out/c.txt: docs/sub/c.txt"]
+        let left = [
+            "docs/", "docs/a.txt: docs/a.txt", "docs/sub/", "docs/sub/a.txt: docs/sub/a.txt",
+        ]
+        let after =
+            moving
+            ? left + ["out/"] + sent
+            : (before.filter { $0 != "out/" } + ["out/"] + sent).sorted()
+        let paths = [disk.path("a.txt"), disk.path("docs/b.txt"), disk.path("docs/sub/c.txt")]
+        try disk.select(rows: [0, 3, 6])
+
+        try disk.run(moving ? FileCommands.moveToOtherPane : FileCommands.copyToOtherPane)
+
+        await settle { (try? disk.contents()) == after.sorted() }
+        #expect(
+            disk.confirms.all == [
+                .otherPane(
+                    moving
+                        ? .move(paths, into: disk.path("out"))
+                        : .copy(paths, into: disk.path("out")))
+            ])
+        try disk.run(UndoCommands.undo)
+        await settle { (try? disk.contents()) == before }
+        try disk.run(UndoCommands.redo)
+        await settle { (try? disk.contents()) == after.sorted() }
+        other.monitor?.stop()
+        disk.stop()
+        try await image.detach(force: true)
+    }
+
+    /// A tag toggled on items of one name in three folders tags each of them.
+    @Test func aTagTagsEachItemInItsOwnFolder() async throws {
+        let image = try await DiskImage("ListTreeAcrossFoldersTests")
+        let disk = try await TreeDisk(
+            at: image.mountPoint, device: try #require(image.device),
+            files: TreeDisk.sameNames.files, expanding: TreeDisk.sameNames.expanding)
+        let tag = try #require(FinderTag.all.first)
+        let paths = [disk.path("a.txt"), disk.path("docs/a.txt"), disk.path("docs/sub/a.txt")]
+        try disk.select(rows: [0, 2, 5])
+
+        try disk.run(TagCommands.command(for: tag))
+
+        await disk.quiesce()
+        #expect(await TagCommands.tags(of: paths) == [[tag.name], [tag.name], [tag.name]])
+        #expect(await TagCommands.tags(of: [disk.path("docs/b.txt")]) == [[]])
+        disk.stop()
+        try await image.detach(force: true)
+    }
+
+    /// A drag of items from two folders writes each one's own URL, leaving out a row inside a
+    /// selected folder; dropped on a folder row, they move there, and Undo moves them back.
+    @Test func aDragOfTwoFoldersItemsDropsEachIntoAFolder() async throws {
+        let image = try await DiskImage("ListTreeAcrossFoldersTests")
+        let disk = try await TreeDisk(
+            at: image.mountPoint, device: try #require(image.device),
+            files: TreeDisk.sameNames.files, expanding: TreeDisk.sameNames.expanding)
+        let before = try disk.contents()
+        let table = try disk.table
+        func writer(_ row: Int) -> NSPasteboardItem? {
+            disk.list.tableView(table, pasteboardWriterForRow: row) as? NSPasteboardItem
+        }
+        try disk.select(rows: [4, 5])
+        #expect(writer(4) != nil)
+        #expect(writer(5) == nil)
+        try disk.select(rows: [3, 6])
+        let items = try [3, 6].map { try #require(writer($0)) }
+        #expect(
+            items.map { $0.string(forType: .fileURL) } == [
+                URL(fileURLWithPath: disk.path("docs/b.txt")).absoluteString,
+                URL(fileURLWithPath: disk.path("docs/sub/c.txt")).absoluteString,
+            ])
+        let pasteboard = testPasteboard()
+        defer { pasteboard.releaseGlobally() }
+        pasteboard.clearContents()
+        #expect(pasteboard.writeObjects(items))
+        let info = StubDraggingInfo(pasteboard: pasteboard, mask: StubDraggingInfo.noKeys)
+        let out = try disk.row("out")
+
+        #expect(
+            disk.list.tableView(
+                table, validateDrop: info, proposedRow: out, proposedDropOperation: .on)
+                == .move)
+        #expect(disk.list.tableView(table, acceptDrop: info, row: out, dropOperation: .on))
+
+        await settle {
+            (try? disk.contents()) == [
+                "a.txt: a.txt", "docs/", "docs/a.txt: docs/a.txt", "docs/sub/",
+                "docs/sub/a.txt: docs/sub/a.txt", "out/", "out/b.txt: docs/b.txt",
+                "out/c.txt: docs/sub/c.txt",
+            ]
+        }
+        try disk.run(UndoCommands.undo)
+        await settle { (try? disk.contents()) == before }
+        disk.stop()
+        try await image.detach(force: true)
+    }
+
+    /// A folder dragged onto a row inside it, its own or a nested file's, is refused.
+    @Test func aFolderDraggedIntoItsOwnRowsIsRefused() async throws {
+        let image = try await DiskImage("ListTreeAcrossFoldersTests")
+        let disk = try await TreeDisk(
+            at: image.mountPoint, device: try #require(image.device),
+            files: TreeDisk.sameNames.files, expanding: TreeDisk.sameNames.expanding)
+        let pasteboard = testPasteboard()
+        defer { pasteboard.releaseGlobally() }
+        let info = dragInfo(of: [URL(fileURLWithPath: disk.path("docs"))], on: pasteboard)
+        let table = try disk.table
+
+        for row in [4, 5, 3] {
+            #expect(
+                disk.list.tableView(
+                    table, validateDrop: info, proposedRow: row, proposedDropOperation: .on) == [])
+        }
+        disk.stop()
+        try await image.detach(force: true)
+    }
+
+    /// What reads the selection's paths without changing anything.
+    enum Reader: CaseIterable, Sendable {
+        case copy, copyPath, open, services, quickActions, userCommand
+    }
+
+    /// Each reader of the selection gets every item of one name from its own folder, in the
+    /// order the list shows them.
+    @Test(arguments: Reader.allCases)
+    func everyReaderGetsEachItemsOwnPath(reader: Reader) async throws {
+        let image = try await DiskImage("ListTreeAcrossFoldersTests")
+        let disk = try await TreeDisk(
+            at: image.mountPoint, device: try #require(image.device),
+            files: TreeDisk.sameNames.files, expanding: TreeDisk.sameNames.expanding)
+        let paths = [disk.path("a.txt"), disk.path("docs/a.txt"), disk.path("docs/sub/a.txt")]
+        try disk.select(rows: [0, 2, 5])
+        let context = CommandContext(pane: disk.pane.commandPane, commandRuns: CommandRuns())
+
+        let read: [String]?
+        switch reader {
+        case .copy:
+            try disk.run(ClipboardCommands.copy)
+            read = disk.clipboard.fileURLs().map(\.path)
+        case .copyPath:
+            try disk.run(SystemCommands.copyPath)
+            read = disk.systemActions.copiedTexts.first?.components(separatedBy: "\n")
+        case .open:
+            try disk.run(NavigationCommands.open)
+            read = disk.systemActions.openedFileLists.first?.map(\.path)
+        case .services:
+            let pasteboard = testPasteboard()
+            defer { pasteboard.releaseGlobally() }
+            #expect(disk.list.writeSelection(to: pasteboard, types: [.fileURL]))
+            read = PasteboardFileClipboard(pasteboard: pasteboard).fileURLs().map(\.path)
+        case .quickActions:
+            read = QuickActions.files(in: context)
+        case .userCommand:
+            let command = try #require(
+                configLoad(#"{"commands": [{"title": "T", "run": ["tool", "$selection"]}]}"#)
+                    .commands.first)
+            read = command.arguments(in: context).map { Array($0.dropFirst()) }
+        }
+
+        #expect(read == paths)
+        disk.stop()
+        try await image.detach(force: true)
+    }
+
+    /// Open With offers the apps for the types of every selected item, from each one's folder.
+    @Test func openWithTakesEveryItemsType() async throws {
+        let image = try await DiskImage("ListTreeAcrossFoldersTests")
+        let disk = try await TreeDisk(
+            at: image.mountPoint, device: try #require(image.device),
+            files: TreeDisk.sameNames.files, expanding: TreeDisk.sameNames.expanding)
+        try disk.select(rows: [3])
+        let file = OpenWith.types(in: disk.pane.commandPane)
+        try disk.select(rows: [1])
+        let folder = OpenWith.types(in: disk.pane.commandPane)
+        try disk.select(rows: [1, 3, 6])
+
+        #expect(OpenWith.types(in: disk.pane.commandPane) == file.union(folder))
+        #expect(file.count == 1 && folder.count == 1 && file != folder)
+        disk.stop()
+        try await image.detach(force: true)
+    }
+
+    // MARK: The selection a hop ahead of the tree
+
+    /// A row a folder's pane lists that the tree hasn't mapped yet shifts no selected row: the
+    /// selection's paths, and what Move to Trash takes, are the rows the tree shows.
+    @Test func aRowListedButNotMappedShiftsNothing() async throws {
+        let image = try await DiskImage("ListTreeAcrossFoldersTests")
+        let disk = try await TreeDisk(
+            at: image.mountPoint, device: try #require(image.device),
+            files: TreeDisk.sameNames.files, expanding: TreeDisk.sameNames.expanding)
+        let gate = DispatchQueue(label: "ListTreeAcrossFoldersTests.remap")
+        gate.suspend()
+        defer { gate.resume() }
+        try disk.tree.remapQueue = gate
+        try disk.select(rows: [3])
+        try Data("new".utf8).write(to: URL(fileURLWithPath: disk.path("docs/aa.txt")))
+        await settle { (try? disk.docs.state.listing?.row(named: "aa.txt")) != nil }
+
+        #expect(try disk.selectedPaths(outermost: true) == [disk.path("docs/b.txt")])
+        try disk.run(FileCommands.moveToTrash)
+
+        await settle { !exists(disk.path("docs/b.txt")) }
+        await disk.history.catchUp(with: disk.queue)
+        #expect(disk.trashed.all == [disk.path("docs/b.txt")])
+        #expect(exists(disk.path("docs/aa.txt")))
+        disk.stop()
+        try await image.detach(force: true)
+    }
+
+    /// A selected file another app renamed before the tree mapped its folder's rows again is
+    /// trashed by its old path, which fails, and nothing else of its folder is touched.
+    @Test func aSelectedFileRenamedAwayTrashesNothingElse() async throws {
+        let image = try await DiskImage("ListTreeAcrossFoldersTests")
+        let disk = try await TreeDisk(
+            at: image.mountPoint, device: try #require(image.device),
+            files: TreeDisk.sameNames.files, expanding: TreeDisk.sameNames.expanding)
+        let gate = DispatchQueue(label: "ListTreeAcrossFoldersTests.remap")
+        gate.suspend()
+        defer { gate.resume() }
+        try disk.tree.remapQueue = gate
+        try disk.select(rows: [0, 3])
+        try FileManager.default.moveItem(
+            atPath: disk.path("docs/b.txt"), toPath: disk.path("docs/zz.txt"))
+        await settle { (try? disk.docs.state.listing?.row(named: "zz.txt")) != nil }
+
+        try disk.run(FileCommands.moveToTrash)
+
+        await settle { !exists(disk.path("a.txt")) }
+        await disk.history.catchUp(with: disk.queue)
+        #expect(disk.trashed.all == [disk.path("a.txt")])
+        #expect(exists(disk.path("docs/zz.txt")))
+        #expect(exists(disk.path("docs/a.txt")))
+        disk.stop()
+        try await image.detach(force: true)
+    }
+
+    /// An expanded folder removed on disk before the tree mapped its parent's rows again: its
+    /// own rows go, with the part of the selection in them, while its parent's rows still show
+    /// its row, and Move to Trash takes the rest of the selection alone.
+    @Test func anExpandedFolderRemovedOnDiskTrashesTheRest() async throws {
+        let image = try await DiskImage("ListTreeAcrossFoldersTests")
+        let disk = try await TreeDisk(
+            at: image.mountPoint, device: try #require(image.device),
+            files: TreeDisk.sameNames.files, expanding: TreeDisk.sameNames.expanding)
+        let gate = DispatchQueue(label: "ListTreeAcrossFoldersTests.remap")
+        gate.suspend()
+        defer { gate.resume() }
+        try disk.tree.remapQueue = gate
+        try disk.select(rows: [0, 6])
+        let sub = try #require(disk.tree.branch(named: "sub", in: disk.docs)).pane
+        try FileManager.default.removeItem(atPath: disk.path("docs/sub"))
+        await settle {
+            (try? disk.docs.state.listing?.row(named: "sub")) == nil
+                && (try? disk.tree.listing(of: sub)) == nil
+        }
+
+        #expect(try disk.tree.listing(of: disk.docs)?.row(named: "sub") != nil)
+        #expect(try disk.selectedPaths(outermost: true) == [disk.path("a.txt")])
+        try disk.run(FileCommands.moveToTrash)
+
+        await settle { !exists(disk.path("a.txt")) }
+        await disk.history.catchUp(with: disk.queue)
+        #expect(disk.trashed.all == [disk.path("a.txt")])
+        #expect(exists(disk.path("docs/a.txt")) && exists(disk.path("docs/b.txt")))
+        disk.stop()
+        try await image.detach(force: true)
+    }
+
+    // MARK: Nested, collapsed and filtered selections
+
+    /// A folder, a folder in it and a file in that, all selected: the outermost items are the
+    /// top folder alone, and Copy takes it alone.
+    @Test func aFolderHoldsEverySelectedRowBelowIt() async throws {
+        let image = try await DiskImage("ListTreeAcrossFoldersTests")
+        let disk = try await TreeDisk(
+            at: image.mountPoint, device: try #require(image.device),
+            files: TreeDisk.sameNames.files, expanding: TreeDisk.sameNames.expanding)
+        try disk.select(rows: [1, 4, 5])
+
+        #expect(try disk.selectedPaths(outermost: true) == [disk.path("docs")])
+        #expect(
+            try disk.selectedPaths(outermost: false) == [
+                disk.path("docs"), disk.path("docs/sub"), disk.path("docs/sub/a.txt"),
+            ])
+        try disk.run(ClipboardCommands.copy)
+        #expect(disk.clipboard.fileURLs().map(\.path) == [disk.path("docs")])
+        disk.stop()
+        try await image.detach(force: true)
+    }
+
+    /// A collapsed folder that remembers a folder expanded in it holds no rows, so the row
+    /// after it is its own item; Move to Trash takes both.
+    @Test func aCollapsedRememberingFolderHoldsNoRows() async throws {
+        let image = try await DiskImage("ListTreeAcrossFoldersTests")
+        let disk = try await TreeDisk(
+            at: image.mountPoint, device: try #require(image.device),
+            files: TreeDisk.sameNames.files, expanding: TreeDisk.sameNames.expanding)
+        disk.pane.collapse("docs")
+        await settle { disk.rows.map(\.name) == ["a.txt", "docs", "out"] }
+        try disk.select(rows: [1, 2])
+
+        #expect(try disk.selectedPaths(outermost: true) == [disk.path("docs"), disk.path("out")])
+        try disk.run(FileCommands.moveToTrash)
+
+        await settle { disk.rows.map(\.name) == ["a.txt"] }
+        await disk.history.catchUp(with: disk.queue)
+        #expect(disk.trashed.all == [disk.path("docs"), disk.path("out")])
+        disk.stop()
+        try await image.detach(force: true)
+    }
+
+    /// A filter typed over a selection spanning folders shows the list's own rows alone, and a
+    /// command takes the part of the selection they show.
+    @Test func aFilterLeavesTheListsOwnPartOfTheSelection() async throws {
+        let image = try await DiskImage("ListTreeAcrossFoldersTests")
+        let disk = try await TreeDisk(
+            at: image.mountPoint, device: try #require(image.device),
+            files: TreeDisk.sameNames.files, expanding: TreeDisk.sameNames.expanding)
+        try disk.select(rows: [0, 3])
+
+        disk.pane.setFilter("a")
+
+        await settle { disk.rows.map(\.name) == ["a.txt"] }
+        try disk.run(ClipboardCommands.copy)
+        #expect(disk.clipboard.fileURLs().map(\.path) == [disk.path("a.txt")])
+        disk.stop()
+        try await image.detach(force: true)
+    }
+
+    /// An expanded folder dropped into another folder of the tree keeps nothing: it shows
+    /// collapsed there, and back where it was after Undo, as only a rename keeps a folder
+    /// expanded (0148-list-tree.md).
+    @Test func anExpandedFolderMovedIntoAnotherFolderShowsCollapsed() async throws {
+        let image = try await DiskImage("ListTreeAcrossFoldersTests")
+        let disk = try await TreeDisk(
+            at: image.mountPoint, device: try #require(image.device),
+            files: TreeDisk.sameNames.files, expanding: TreeDisk.sameNames.expanding)
+        disk.pane.expand("out")
+        await settle {
+            disk.rows.count == 8 && (try? disk.tree.branch(named: "out", in: disk.pane)) != nil
+        }
+        let pasteboard = testPasteboard()
+        defer { pasteboard.releaseGlobally() }
+        let info = dragInfo(of: [URL(fileURLWithPath: disk.path("docs"))], on: pasteboard)
+        let table = try disk.table
+        let out = try disk.row("out")
+
+        #expect(disk.list.tableView(table, acceptDrop: info, row: out, dropOperation: .on))
+
+        let moved: [TreeDisk.Row] = [
+            .init(name: "a.txt", depth: 0), .init(name: "out", depth: 0),
+            .init(name: "docs", depth: 1),
+        ]
+        await settle { exists(disk.path("out/docs")) && disk.rows == moved }
+        await disk.quiesce()
+        #expect(disk.rows == moved)
+        let outPane = try #require(disk.tree.branch(named: "out", in: disk.pane)).pane
+        #expect(try disk.tree.branch(named: "docs", in: outPane) == nil)
+        try disk.run(UndoCommands.undo)
+        let back: [TreeDisk.Row] = [
+            .init(name: "a.txt", depth: 0), .init(name: "docs", depth: 0),
+            .init(name: "out", depth: 0),
+        ]
+        await settle { exists(disk.path("docs")) && disk.rows == back }
+        await disk.quiesce()
+        #expect(disk.rows == back)
+        #expect(try disk.tree.branch(named: "docs", in: disk.pane) == nil)
         disk.stop()
         try await image.detach(force: true)
     }

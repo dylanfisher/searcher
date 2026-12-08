@@ -129,7 +129,6 @@ public enum FileCommands: CommandSet {
         let version = pane.selectionVersion
         let state = await queue.perform(
             .rename(pane.location.folderChild(named: name).folderPath, to: newName))
-        pane.tree?.itemsDidMove(in: state.record)
         pane.select(names(madeBy: state.record), whenListedAtSelectionVersion: version)
         return state
     }

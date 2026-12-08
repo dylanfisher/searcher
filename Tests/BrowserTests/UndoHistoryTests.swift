@@ -998,6 +998,53 @@ func aPressWaitingItsTurnWhileANewChangeIsMadeDoesNothing() async throws {
         try await image.detach()
     }
 
+    /// Two items of one name from two folders, moved or copied into a third: the second asks
+    /// the conflict question about the first, which is there by then, and the answer is kept as
+    /// for any item there. Undo puts every folder back as it was, and Redo makes it again.
+    @Test(arguments: [
+        (
+            true, ConflictResolution.Choice.keepBoth,
+            ["A/", "B/", "D/", "D/a 2.txt: B", "D/a.txt: A"]
+        ),
+        (true, .replace, ["A/", "B/", "D/", "D/a.txt: B"]),
+        (true, .skip, ["A/", "B/", "B/a.txt: B", "D/", "D/a.txt: A"]),
+        (
+            false, .keepBoth,
+            ["A/", "A/a.txt: A", "B/", "B/a.txt: B", "D/", "D/a 2.txt: B", "D/a.txt: A"]
+        ),
+        (false, .replace, ["A/", "A/a.txt: A", "B/", "B/a.txt: B", "D/", "D/a.txt: B"]),
+        (false, .skip, ["A/", "A/a.txt: A", "B/", "B/a.txt: B", "D/", "D/a.txt: A"]),
+    ])
+    func twoItemsOfOneNameIntoOneFolderAskAboutTheSecond(
+        isMove: Bool, choice: ConflictResolution.Choice, after: [String]
+    ) async throws {
+        let image = try await DiskImage("UndoHistoryTests")
+        let root = image.mountPoint
+        for folder in ["A", "B", "D"] { try makeFolder(root + "/" + folder) }
+        try write("A", to: root + "/A/a.txt")
+        try write("B", to: root + "/B/a.txt")
+        let before = try tree(root)
+        let harness = Harness()
+        harness.prompter.answer(ConflictResolution(choice: choice, appliesToAll: false))
+        let sources = [root + "/A/a.txt", root + "/B/a.txt"]
+
+        let state = await harness.perform(
+            isMove ? .move(sources, into: root + "/D") : .copy(sources, into: root + "/D"))
+
+        #expect(state.phase == .done)
+        #expect(state.errors.isEmpty)
+        #expect(harness.prompter.conflicts.all.map(\.source.path) == [root + "/B/a.txt"])
+        #expect(harness.prompter.conflicts.all.map(\.existing.path) == [root + "/D/a.txt"])
+        #expect(try tree(root) == after)
+        _ = try await harness.undo()
+        #expect(try tree(root) == before)
+        _ = try await harness.redo()
+        #expect(try tree(root) == after)
+        _ = try await harness.undo()
+        #expect(try tree(root) == before)
+        try await image.detach(force: true)
+    }
+
     /// Undo Copy trashes the items the copy made and nothing else in the folder: an item already
     /// there, and one whose name the copy skipped, stay. Redo copies from the sources again.
     @Test func undoingACopyTrashesOnlyWhatItMadeAndRedoCopiesAgain() async throws {

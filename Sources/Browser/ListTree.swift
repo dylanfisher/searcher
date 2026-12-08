@@ -54,14 +54,20 @@ public final class ListTree {
         )?
     /// Counts the trashes `moveCursorPastSelectionOnceGone` noted.
     private var trashCount = 0
-    /// The folders that went from a branch's rows, as `expanded` held them and the folders
-    /// expanded below them, by the folder's path, so a rename that the rows show before the
-    /// queue reports it can still keep the folder expanded (`itemsDidMove(in:)`).
-    private var departed: [String: [Location: [String: Location]]] = [:]
+    /// The expanded folders that went from a branch's rows before a record moved them, with the
+    /// folders expanded below them as `expanded` held them, by the folder's path, so a rename
+    /// that the rows show before its record comes still keeps the folder expanded
+    /// (`itemsDidMove(in:)`). Each waits for that one record: it goes once the records of every
+    /// operation queued before it have come (`Pane.recordsCaughtUp`), so a trash or another
+    /// app's rename leaves none behind. `id` tells it from a later departure of the same path.
+    private(set) var departed: [String: (id: Int, expanded: [Location: [String: Location]])] = [:]
+    /// Counts the departures, for `departed`'s ids.
+    private var departures = 0
     /// The new names `itemsDidMove(in:)` remembered, with the old name each had, under the
-    /// folder whose rows hold them, until a branch opens for them or they are forgotten: rows
-    /// that still list the old name, from before the rename showed, don't forget the new one.
-    private var arriving: [Location: [String: String]] = [:]
+    /// folder whose open branch's rows hold them: rows that still list the old name, from
+    /// before the rename showed, don't forget the new one. Each goes once rows list the new
+    /// name or neither, or the branch closes; no folder is left with an empty entry.
+    private(set) var arriving: [Location: [String: String]] = [:]
     /// Where a branch's rows find its expanded folders' rows. Tests suspend a queue of their
     /// own here to hold one.
     var remapQueue = DispatchQueue.global(qos: .userInitiated)
@@ -284,9 +290,18 @@ public final class ListTree {
         branch.close()
     }
 
+    /// Forgets `branch`'s pane and those below it, and the new names waiting in their rows.
     private func forgetPanes(of branch: TreeBranch) {
         branches[ObjectIdentifier(branch.pane)] = nil
+        arriving[branch.pane.location] = nil
         for child in branch.children { forgetPanes(of: child) }
+    }
+
+    /// Forgets that `name` in `folder`'s rows is a new name waiting to be listed, and the
+    /// folder's entry once it has none.
+    private func dropArriving(_ name: String, in folder: Location) {
+        arriving[folder]?[name] = nil
+        if arriving[folder]?.isEmpty == true { arriving[folder] = nil }
     }
 
     /// Forgets the folders expanded at or below `location`, a folder: every branch is one,
@@ -301,40 +316,55 @@ public final class ListTree {
     }
 
     /// The folder `name` at `location` went from `branch`'s rows, as rows that tell show: it is
-    /// forgotten with the folders expanded below it, which are kept in `departed` for a rename
-    /// the queue reports after the rows show it.
+    /// forgotten with the folders expanded below it. While it is still remembered, so no
+    /// record has moved it yet, they are kept in `departed` for a rename whose record comes
+    /// after the rows show it, until the records of the operations queued so far have come.
     private func depart(_ name: String, at location: Location, from branch: TreeBranch) {
         guard let path = location.path else {
             preconditionFailure("a branch at \(location), which isn't a folder")
         }
-        departed[path] = expanded.filter { key, _ in
-            key.path.map { isPath($0, atOrUnder: path) } ?? false
+        if expanded[branch.pane.location]?[name] != nil, let caughtUp = owner.recordsCaughtUp {
+            departures += 1
+            let id = departures
+            departed[path] = (
+                id,
+                expanded.filter { key, _ in
+                    key.path.map { isPath($0, atOrUnder: path) } ?? false
+                }
+            )
+            Task { [weak self] in
+                await caughtUp()
+                guard let self, self.departed[path]?.id == id else { return }
+                self.departed[path] = nil
+            }
         }
         expanded[branch.pane.location]?[name] = nil
-        arriving[branch.pane.location]?[name] = nil
+        dropArriving(name, in: branch.pane.location)
         forget(under: location)
     }
 
-    /// Keeps each folder that `record` moved expanded at its new path, as Finder keeps a
-    /// renamed folder open, with the folders expanded below it: a rename, and the undo and redo
-    /// of one, report their records here (0148-list-tree.md). The folder is remembered under
-    /// its new name and expands when its parent's rows list it. Its old name stays until those
-    /// rows show it gone, so a rename that fails changes nothing; one whose rows showed it gone
-    /// before the record came finds the folder in `departed`.
+    /// Keeps each folder that `record` renamed expanded under its new name, as Finder keeps a
+    /// renamed folder open, with the folders expanded below it. Every record the undo history
+    /// takes in comes here, a rename's and its undo's and redo's alike (0148-list-tree.md); a
+    /// move to another folder keeps nothing. The folder is remembered under its new name in
+    /// place of its old one, and expands when its folder's rows list it; one whose rows showed
+    /// it gone before the record came is found in `departed`.
     public func itemsDidMove(in record: OperationRecord) {
         for change in record.changes {
             guard case .moved(let from, let to) = change else { continue }
             let old = Location(path: from)
             let new = Location(path: to)
-            guard let oldParent = old.parent, let newParent = new.parent else { continue }
+            guard let parent = old.parent, new.parent == parent else { continue }
             let gone = departed.removeValue(forKey: from)
             let moved: [Location: [String: Location]]
-            if expanded[oldParent]?[old.name] != nil {
+            if expanded[parent]?[old.name] != nil {
                 moved = expanded.filter { key, _ in
                     key.path.map { isPath($0, atOrUnder: from) } ?? false
                 }
+                expanded[parent]?[old.name] = nil
+                forget(under: old)
             } else if let gone {
-                moved = gone
+                moved = gone.expanded
             } else {
                 continue
             }
@@ -343,11 +373,11 @@ public final class ListTree {
                     Self.moved($0, from: from, to: to)
                 }
             }
-            expanded[newParent, default: [:]][new.name] = new
-            arriving[newParent, default: [:]][new.name] = old.name
-            if let branch = branches.values.first(where: { $0.pane.location == newParent }) {
-                remap(branch)
-            }
+            expanded[parent, default: [:]][new.name] = new
+            guard let branch = branches.values.first(where: { $0.pane.location == parent })
+            else { continue }
+            arriving[parent, default: [:]][new.name] = old.name
+            remap(branch)
         }
     }
 
@@ -512,9 +542,9 @@ public final class ListTree {
             var wanted = remembered.compactMap { name in found[name].map { (name, $0) } }
             if branch.expandsAll { wanted += folders.filter { !shown.contains($0.name) } }
             for (name, row) in wanted where !shown.contains(name) {
+                dropArriving(name, in: branch.pane.location)
                 guard let location = folder(atRow: row, of: listing, in: branch) else { continue }
                 let child = makeBranch(named: name, atRow: row, at: location, in: branch)
-                arriving[branch.pane.location]?[name] = nil
                 child.expandsAll = branch.expandsAll
                 shown.insert(name)
                 made.append(child)
@@ -1053,14 +1083,15 @@ public final class ListTree {
     /// Notes where the cursor goes once the selection, about to be trashed, leaves the rows, as
     /// `Pane.moveCursorPastSelectionOnceGone` does in one folder, over flat rows: to the first
     /// row after the cursor's run of selected rows that stays, or the last before it that stays
-    /// when none after does. A row inside a selected expanded folder goes with it. Returns the
-    /// trash's number, for `trashDidFinish`.
+    /// when none after does. A row inside a selected expanded folder goes with it, the cursor's
+    /// own included, unselected or not, so the cursor goes on as from the folder's row. Returns
+    /// the trash's number, for `trashDidFinish`.
     func moveCursorPastSelectionOnceGone() -> Int {
         trashCount += 1
         cursorAfterTrash = nil
         guard let cursor = cursorBranch.pane.selection.cursor,
             let cursorFlat = flatRow(of: cursorBranch, named: cursor),
-            let run = selectedRows.rangeView.first(where: { $0.contains(cursorFlat) })
+            let run = rowsGoing(with: cursorFlat)
         else { return trashCount }
         var after = run.upperBound
         while after < count, let going = rowsGoing(with: after) { after = going.upperBound }

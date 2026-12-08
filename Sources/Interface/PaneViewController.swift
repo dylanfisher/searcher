@@ -130,6 +130,12 @@ public final class PaneViewController: NSViewController {
             columnViewController.mountTable = windowLink?.mountTable
             listingViewController.volumes = windowLink?.volumes
             columnViewController.volumes = windowLink?.volumes
+            pane.recordsCaughtUp =
+                if let history = windowLink?.undoHistory, let queue = windowLink?.fileOperations {
+                    { await history.catchUp(with: queue) }
+                } else {
+                    nil
+                }
         }
     }
 

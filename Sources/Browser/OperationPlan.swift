@@ -112,8 +112,9 @@ public struct OperationPlan: Equatable, Sendable {
             if let holder { throw OperationState.Refusal.intoItself(source: holder) }
             let isMove = if case .move = operation { true } else { false }
             return try transfer(
-                sources, into: folder, isMove: isMove, volumeOf: volumeOf, measure: measure,
-                inspect: inspect, isCancelled: isCancelled, copies: copies)
+                sources, into: folder, isMove: isMove, volumeOf: volumeOf,
+                isCaseSensitive: isCaseSensitive, measure: measure, inspect: inspect,
+                isCancelled: isCancelled, copies: copies)
         case .duplicate(let sources):
             guard let first = sources.first else { return empty }
             let parent = parentPath(of: first)
@@ -249,9 +250,15 @@ public struct OperationPlan: Equatable, Sendable {
     /// Plans a copy, or a move, of `sources` into `folder`. Every copy waits in the lane of
     /// `folder`'s volume; a move only when an item crosses volumes, judged by the volume of the
     /// item's parent folder, read once per folder.
+    ///
+    /// An item conflicts with what is at its destination, or, when nothing is, with an earlier
+    /// item of the same name, from another folder, which will be by then: the same question,
+    /// with that item as the one there (0148-list-tree.md). Names that differ only by case
+    /// clash on a volume that doesn't tell case apart; `folder`'s is read only for such a pair.
     private static func transfer(
         _ sources: [String], into folder: String, isMove: Bool,
         volumeOf: (String) throws(ListingError) -> VolumeIdentity,
+        isCaseSensitive: (VolumeIdentity) throws(ListingError) -> Bool,
         measure: (String, () -> Bool) throws -> TreeSizeWalker.Total,
         inspect: (String) throws(FileOperationError) -> ConflictRequest.Item?,
         isCancelled: @escaping () -> Bool, copies: () -> Void
@@ -265,6 +272,23 @@ public struct OperationPlan: Equatable, Sendable {
         var parentVolumes: [String: Result<VolumeIdentity, ListingError>] = [:]
         var items: [Item] = []
         var failures: [FileOperationError] = []
+        // The earlier items' sources, by their destinations without case.
+        var earlier: [String: String] = [:]
+        var foldsCase: Bool?
+        /// The source of the earlier item that will be at `path`, if any.
+        func clashing(_ path: String) throws(FileOperationError) -> String? {
+            guard let other = earlier[FileOperation.comparable(path)] else { return nil }
+            let exact = { (path: String) in FileOperation.comparable(path, foldsCase: false) }
+            if exact(lastComponent(of: other)) == exact(lastComponent(of: path)) { return other }
+            if foldsCase == nil {
+                do {
+                    foldsCase = try !isCaseSensitive(destination)
+                } catch {
+                    throw failure(error)
+                }
+            }
+            return foldsCase == true ? other : nil
+        }
         for source in sources {
             if isCancelled() { throw CancellationError() }
             var crosses = true
@@ -294,7 +318,16 @@ public struct OperationPlan: Equatable, Sendable {
             let destination = FileOperation.path(of: source, in: folder)
             var conflict: Conflict?
             do throws(FileOperationError) {
-                if let existing = try inspect(destination) {
+                var existing = try inspect(destination)
+                if existing == nil, let other = try clashing(destination) {
+                    guard let item = try inspect(other) else {
+                        throw FileOperationError(reason: .sourceGone, path: other, errno: ENOENT)
+                    }
+                    existing = ConflictRequest.Item(
+                        path: destination, isFolder: item.isFolder, bytes: item.bytes,
+                        modified: item.modified)
+                }
+                if let existing {
                     guard let item = try inspect(source) else {
                         throw FileOperationError(reason: .sourceGone, path: source, errno: ENOENT)
                     }
@@ -304,6 +337,7 @@ public struct OperationPlan: Equatable, Sendable {
                 failures.append(error)
                 continue
             }
+            earlier[FileOperation.comparable(destination)] = source
             items.append(
                 Item(
                     source: source, destination: destination, size: size,

@@ -83,6 +83,12 @@ public final class UndoHistory {
     /// The last press made; the next one starts once it ends.
     private var lastPress: Task<OperationState?, Never>?
     private let log: @Sendable (String) -> Void
+    /// What `reportRecords(to:_:)` was given: each follower, held weakly, and its report.
+    private var followers: [(follower: Weak, report: @MainActor (OperationRecord) -> Void)] = []
+
+    private struct Weak {
+        weak var object: AnyObject?
+    }
 
     /// Whether an undo or redo is waiting or running; the Undo and Redo items are off until it
     /// ends, and a key press waits its turn.
@@ -129,13 +135,26 @@ public final class UndoHistory {
         }
     }
 
-    /// Takes in `operation`, queued as `id`, which finished in `state`: an entry for what it
-    /// changed, which clears Redo. An operation that changed nothing adds nothing, and an
-    /// undo's own end is taken in by `undo` and `redo`.
+    /// Gives `report` the record of every operation taken in from now on, an undo's and a
+    /// redo's included, in the order they finished, while `follower` is there: the one place
+    /// a window learns what any window's operations changed, as its lists keep a renamed
+    /// folder expanded (`ListTree.itemsDidMove(in:)`). Each record is reported before a
+    /// `catchUp` waiting for it returns.
+    public func reportRecords(
+        to follower: AnyObject, _ report: @escaping @MainActor (OperationRecord) -> Void
+    ) {
+        followers.append((Weak(object: follower), report))
+    }
+
+    /// Takes in `operation`, queued as `id`, which finished in `state`: its record goes to
+    /// every follower, and an entry for what it changed, which clears Redo. An operation that
+    /// changed nothing adds nothing, and an undo's own end is taken in by `undo` and `redo`.
     func record(_ operation: FileOperation, _ state: OperationState, id: FileOperationQueue.ID) {
         precondition(state.phase.isFinished, "\(operation) is recorded before it finished")
         takenIn += 1
         defer { resumeWaiters() }
+        followers.removeAll { $0.follower.object == nil }
+        for follower in followers { follower.report(state.record) }
         if case .undo = operation { return }
         let record = state.record
         for key in presses.keys {

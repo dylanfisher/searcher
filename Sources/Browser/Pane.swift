@@ -121,6 +121,12 @@ public final class Pane {
     /// changed. The view owns `onChange`; the tab sets this.
     var onTabChange: (@MainActor () -> Void)?
 
+    /// Waits until the undo history has taken in every file operation queued so far
+    /// (`UndoHistory.catchUp(with:)`), so the list's tree knows a record that moved a folder
+    /// won't still come (`ListTree.itemsDidMove(in:)`). Set by the view showing the pane; nil
+    /// where there is no history, and no record comes.
+    public var recordsCaughtUp: (@MainActor () async -> Void)?
+
     func reportChange() {
         listTree?.ownerDidChange()
         onChange?()

@@ -258,6 +258,13 @@ public final class BrowserWindowController: NSWindowController, NSWindowDelegate
         sidebarItem = NSSplitViewItem(sidebarWithViewController: sidebar)
         toolbar = BrowserToolbar()
         super.init(window: window)
+        // Any window's rename, and its undo and redo, keeps the folder expanded in this one's
+        // lists too.
+        undoHistory?.reportRecords(to: self) { [weak workspace] record in
+            for tab in workspace?.tabs ?? [] {
+                for pane in tab.panes.values { pane.listTree?.itemsDidMove(in: record) }
+            }
+        }
         toolbar.run = { [weak self] id in self?.runToolbarCommand(id) }
         window.toolbar = toolbar.toolbar
         showToolbar()

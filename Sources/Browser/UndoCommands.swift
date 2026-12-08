@@ -26,7 +26,7 @@ public enum UndoCommands: CommandSet {
                 run: { context in
                     guard let history = context.undoHistory, let queue = context.fileOperations
                     else { return }
-                    keepExpanded(history.undo(with: queue, nothingToDo: context.beep), context)
+                    history.undo(with: queue, nothingToDo: context.beep)
                 }),
             CommandBinding(
                 redo, isEnabled: { canRedo($0) },
@@ -34,24 +34,9 @@ public enum UndoCommands: CommandSet {
                 run: { context in
                     guard let history = context.undoHistory, let queue = context.fileOperations
                     else { return }
-                    keepExpanded(history.redo(with: queue, nothingToDo: context.beep), context)
+                    history.redo(with: queue, nothingToDo: context.beep)
                 }),
         ]
-    }
-
-    /// Once `press` ends, keeps each folder it moved expanded at its new path in every list of
-    /// the window it was pressed in, as a rename keeps it (`ListTree.itemsDidMove(in:)`), so
-    /// Undo and Redo of renaming an expanded folder leave it expanded (0148-list-tree.md).
-    @MainActor
-    private static func keepExpanded(
-        _ press: Task<OperationState?, Never>, _ context: CommandContext
-    ) {
-        Task { [weak workspace = context.windowWorkspace] in
-            guard let state = await press.value, let workspace else { return }
-            for tab in workspace.tabs {
-                for pane in tab.panes.values { pane.listTree?.itemsDidMove(in: state.record) }
-            }
-        }
     }
 
     /// The name of an operation that deleted an item. No command has it as its title.
