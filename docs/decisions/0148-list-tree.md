@@ -318,8 +318,10 @@ tree open. The scroll path adds a binary search per level to each row filled, an
   folders into one folder asks the conflict question for each later one, about the earlier
   item that will be there by then (`OperationPlan.transfer`), with Keep Both, Replace and Skip
   as for an item already there, and Undo and Redo exact, since each answer makes the same
-  records an item already there does. Names that differ only by case clash on a volume that
-  doesn't tell case apart.
+  records an item already there does. Only names spelled alike clash so: two that differ only
+  by case, on a volume that doesn't tell case apart, still fail the later one as `exists` when
+  it runs, as before: telling them apart would need the destination volume's case sensitivity
+  read while planning, which this step leaves out.
 
 For Dylan to check by hand against Finder: a drop on a nested file highlights the containing
 folder's row (from memory); the archive of items of several folders goes in the first item's
