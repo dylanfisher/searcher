@@ -100,11 +100,11 @@ to the other row-menu symbols, so its Compress item shows the zipper page.
 - **Undo.** The archive is `.created(path, from: .compress(of: items))`. Undo trashes it after
   0072's check; Redo compresses the same items again to the exact path, archiving what is at
   each path now, as a copy's redo copies it: an item that became a folder is archived as that
-  folder. `UndoStep.source` became `sources`, so the check and the refusals see every item a redo reads. 0072's edge
-  cases apply as for a copy: an item gone at redo fails `sourceGone` naming it and drops the
-  entry (12); the archive moved, replaced or rewritten since fails `sourceGone` or
-  `notTheSameItem` (7); a volume without a Trash fails `noTrash` and deletes nothing (17); the
-  path taken at redo is `exists`, kept once (13).
+  folder. `UndoStep.source` became `sources`, so the check and the refusals see every item a
+  redo reads. 0072's edge cases apply as for a copy: an item gone at redo fails `sourceGone`
+  naming it and drops the entry (12); the archive moved, replaced or rewritten since fails
+  `sourceGone` or `notTheSameItem` (7); a volume without a Trash fails `noTrash` and deletes
+  nothing (17); the path taken at redo is `exists`, kept once (13).
 - **Command.** `FileCommands.compress`, "Compress", no chord (Finder's has none), on when the
   selection can change (`canChangeSelection`). It is in the row menu after Duplicate, with
   `doc.zipper`, and in File after Duplicate. The archive is selected when the pane lists it, as
@@ -134,9 +134,10 @@ Duplicate copy with `FileCopier` too, so they likely share the limit; that is Fi
 fix, not this record's.
 
 A crash or a quit past the 2 s deadline while ditto runs leaves a hidden `.searcher-compress-*`
-folder holding a partial archive; the sweep leaves it, since it isn't empty. A one-folder archive leaves out the folder's own extended attributes, as ditto's
-`--keepParent` does; one of several items keeps them. Whether Finder's own archive keeps them
-too, the exact names Finder picks, and its `Archive.zip` for several items weren't checked
-against Finder on this machine. Off APFS, several items cost a copy each before archiving.
+folder holding a partial archive; the sweep leaves it, since it isn't empty. A one-folder
+archive leaves out the folder's own extended attributes, as ditto's `--keepParent` does; one
+of several items keeps them. Whether Finder's own archive keeps them too, the exact names
+Finder picks, and its `Archive.zip` for several items weren't checked against Finder on this
+machine. Off APFS, several items cost a copy each before archiving.
 Undoing a compress fills the Trash with archives, and redo archives again. A new kind of item
 for the queue to make goes in `Origin`, as this one did.

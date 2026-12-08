@@ -155,7 +155,9 @@ public struct Trasher: Sendable {
                 throw FileOperationError(errno: errno, path: String(cString: item.fts_path))
             }
             if info == FTS_D || info == FTS_DNR, stat.st_mode & S_IRWXU != S_IRWXU,
-                chmod(item.fts_path, (stat.st_mode & 0o7777) | S_IRWXU) != 0
+                fchmodat(
+                    AT_FDCWD, item.fts_path, (stat.st_mode & 0o7777) | S_IRWXU,
+                    AT_SYMLINK_NOFOLLOW) != 0
             {
                 throw FileOperationError(errno: errno, path: String(cString: item.fts_path))
             }
