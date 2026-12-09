@@ -1013,7 +1013,15 @@ stream per folder, and a cap would differ from Finder; TV.7 measures it first.
 - **Known:** the main thread's time goes to `Pane.startLoad`, where `BlockingCallThread.start`
   makes one thread per branch load, to autorelease-pool releases, and to `restartStallTimers`
   and task creation.
-- **How:** load the branches of one Expand All in batches, or on reused threads.
+- **After TV.11:** in the app, W3's 8,853 folders list in 17.8 s with a longest stall of 5.1 s
+  (60 Hz screen-sharing display). Most of the main thread's time is in
+  `ListingViewController.refreshRows`, run once for each branch remap's report.
+- **How:** refresh the list once per run-loop pass. Then load the branches of one Expand All in
+  batches, or on reused threads.
+- **Also:** the tree reuses its kept selected rows when the selection's version and count are
+  unchanged (TV.11). A selection holding a name not yet listed can keep its count while a patch
+  removes one selected row and lists that name. Reuse the kept rows only for a selection with
+  no such name, with a test.
 - **Test:** the `tree-expand-all` scenario's longest stall.
 - **Budget:** B10.
 - **Depends on:** TV.11, for a run that finishes.
@@ -1041,9 +1049,6 @@ stream per folder, and a cap would differ from Finder; TV.7 measures it first.
   or one recursive stream at the tree's root that hands each event to the branch of its parent
   folder.
 - **Test:** 600 folders expanded, a file made in the last one shows in its rows.
-- **Also:** `startBranchMonitorsIfNeeded` checks every expanded folder on each `paneDidChange`:
-  0.4 ms at 801 folders and 6 to 7 ms at 8,853. Check only the branches added since the last
-  call.
 - **Depends on:** TV.7.
 
 #### TV.10 — Quick Look's items in a large tree
