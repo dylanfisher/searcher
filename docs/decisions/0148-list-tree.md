@@ -478,3 +478,27 @@ For Dylan to check by hand against Finder: switch a list with folders expanded t
 columns and back, with and without changing the selection in between; split such a list; drag
 a file over a folder until it springs open, then cancel the drag; quit in column view and switch
 to the list after relaunch.
+
+## Amendment: a sort under Select All, and the monitors of Expand All (TV.11, 2026-12-08)
+
+- **The selected rows through a remap.** A pane reports its new rows a queue hop before the
+  tree maps them, and the list and the status bar read `ListTree.selectedRows` at that report.
+  Each branch keeps the rows its pane had selected in the rows the tree shows, read while those
+  were the pane's own rows, with the pane's `selectionVersion` then
+  (`TreeBranch.mappedSelection`). While the pane's rows are newer, a selection unchanged since
+  that selects as many rows in them shows the kept rows: a sort keeps the entries and the names,
+  so they are the same rows. Otherwise, a selection changed since or rows lost to a patch or a
+  load, the rows are found by name, work per selected row, as before. Finding them off the main
+  thread in the remap doesn't help: the report that reads them comes first. With Select All
+  over W2 and 20 folders expanded, the name lookups took about 680 ms of each sort change.
+- **Monitors for the folders the tree hands out.** The tree keeps the panes that want a folder
+  monitor, each branch's as it opens and again when its `monitorGeneration` moves, and
+  `PaneViewController` takes only those at each change (`ListTree.takePanesToWatch()`). It
+  passed over every expanded folder at each change before, and Expand All brings a change per
+  folder, so Expand All on W3's 8,853 folders didn't list in 90 s in the app. A folder whose
+  watch fails to start, past the 512 FSEvents streams of a process, lists and shows its rows
+  unwatched until TV.9.
+
+Known: Expand All on W3 still stalls the main thread for seconds (TV.8). A sample after this
+change puts most of its main-thread time in the list's `refreshRows`, once per branch remap's
+report, each re-reading the rows on screen.
