@@ -546,6 +546,40 @@ private func treeSelection(_ fixture: PaneFixture) -> (names: [String: [String]]
     #expect(tree(pane).branch(named: "other", in: pane) == nil)
 }
 
+/// ← on a file inside an expanded folder collapses that folder and selects its row, as
+/// Finder's does.
+@MainActor @Test func collapsingOnARowInsideAFolderCollapsesTheFolderAndSelectsIt() async {
+    let fixture = await expandedPane()
+    let pane = fixture.pane
+    selectAlone("x.txt", in: branchPane("docs", in: pane, of: pane))
+
+    pane.collapseSelectedFolders()
+
+    #expect(tree(pane).count == 4)
+    #expect(tree(pane).branch(named: "docs", in: pane) == nil)
+    #expect(selected(pane) == ["docs"])
+    #expect(tree(pane).cursorRow == 1)
+}
+
+/// ← on a row two levels down collapses the inner folder alone; ← again, on that folder's
+/// collapsed row, collapses the folder holding it.
+@MainActor @Test func eachCollapseOnANestedRowCollapsesOneLevel() async {
+    let fixture = await expandedPane()
+    let pane = fixture.pane
+    let docs = branchPane("docs", in: pane, of: pane)
+    docs.expand("sub")
+    await settle { tree(pane).count == 8 }
+    selectAlone("deep.txt", in: branchPane("sub", in: docs, of: pane))
+
+    pane.collapseSelectedFolders()
+
+    #expect(tree(pane).count == 7)
+    #expect(selected(docs) == ["sub"])
+    pane.collapseSelectedFolders()
+    #expect(tree(pane).count == 4)
+    #expect(selected(pane) == ["docs"])
+}
+
 /// A click's flat rows go to their own folders' panes: rows of one folder are that folder's
 /// alone, and rows across a border are each folder's part, with the cursor on the row clicked.
 @MainActor @Test func aClicksRowsGoToTheirOwnFoldersPanes() async {

@@ -1050,12 +1050,39 @@ public final class ListTree {
     }
 
     /// Collapses the folders selected in every pane, as ← does in list view; with `all`,
-    /// forgetting the folders expanded below each of them, as Option-← does. A selected row
-    /// that isn't an expanded folder is left as it is.
+    /// forgetting the folders expanded below each of them, as Option-← does. With no expanded
+    /// folder selected, each selected row inside an expanded folder collapses that folder
+    /// instead, whose row is selected with the cursor on the first such row, as Finder's ←
+    /// does; so each press collapses one level.
     func collapseSelectedFolders(all: Bool) {
-        for (pane, name) in selectedFolders() {
+        let folders = selectedFolders()
+        let anyExpanded = folders.contains { pane, name in
+            branches[ObjectIdentifier(pane)].map { child(named: name, of: $0) != nil } ?? false
+        }
+        guard !anyExpanded else {
+            for (pane, name) in folders { collapse(name, in: pane, all: all) }
+            return
+        }
+        // Collapse All on a collapsed folder still forgets what was expanded below it.
+        if all {
+            for (pane, name) in folders { collapse(name, in: pane, all: true) }
+        }
+        let holders = selecting.values.filter { $0 !== root && !$0.pane.selection.isEmpty }
+            .compactMap { branch in branch.parent.map { (branch.depth, $0.pane, branch.name) } }
+        guard !holders.isEmpty else { return }
+        // The deepest first, so a holder inside another closes before it, and isn't selected.
+        for (_, pane, name) in holders.sorted(by: { $0.0 > $1.0 }) {
             collapse(name, in: pane, all: all)
         }
+        let rows = IndexSet(
+            holders.compactMap { _, pane, name in
+                branches[ObjectIdentifier(pane)]?.listing?.row(named: name).flatMap {
+                    flatRow(of: pane, row: $0)
+                }
+            })
+        guard let first = rows.first else { return }
+        select(
+            rows: selectedRows.union(rows), cursorRow: first, keepsAnchor: false, as: .once)
     }
 
     /// The folder rows selected in every pane, each with its pane, taken before any changes:
