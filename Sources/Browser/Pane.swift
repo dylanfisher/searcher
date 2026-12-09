@@ -736,7 +736,8 @@ public final class Pane {
 
     /// Collapses the selected expanded folder rows of the list, in every folder of its tree, as
     /// ← does in list view; with `all`, forgetting what was expanded below them, as Option-←
-    /// does. A selected row inside an expanded folder doesn't collapse that folder.
+    /// does. A selected row that isn't an expanded folder collapses the folder holding it and
+    /// selects that folder's row, as Finder's ← does.
     public func collapseSelectedFolders(all: Bool = false) {
         listPane.listTree?.collapseSelectedFolders(all: all)
     }

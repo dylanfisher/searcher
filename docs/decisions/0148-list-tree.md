@@ -503,3 +503,13 @@ to the list after relaunch.
 Known: Expand All on W3 still stalls the main thread for seconds (TV.8). A sample after this
 change puts most of its main-thread time in the list's `refreshRows`, once per branch remap's
 report, each re-reading the rows on screen.
+
+## Amendment: ← on a row inside an expanded folder (2026-12-08)
+
+Dylan checked Finder: ← on a row inside an expanded folder collapses that folder and selects
+its row. This replaces TV.4's "does nothing", which came from memory. With an expanded folder
+among the selected rows, ← collapses only the selected expanded folders, as before. With
+none, each expanded folder holding a selected row collapses, its row joins the selection, and
+the cursor goes on the first such row (`ListTree.collapseSelectedFolders(all:)`). So each
+press closes one level, and holding ← on a deep row walks it up to the list's own rows.
+Option-← does the same and also forgets what was expanded below each folder it collapses.
