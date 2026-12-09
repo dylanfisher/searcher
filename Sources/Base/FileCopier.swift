@@ -4,12 +4,15 @@ import Foundation
 /// Copies one item, a file, a symlink or a folder with everything in it, to a path that doesn't
 /// exist yet. `copyfile(3)` does the copying: a clone on one APFS volume, and the metadata Finder
 /// keeps on any. The creation date, which `copyfile` doesn't keep, is set on each entry after it.
-/// A copy that fails or is cancelled removes what it wrote, so no partial item is left.
+/// A folder the owner can't write, or a locked one, is opened up while it is filled and ends with
+/// its own mode and flags. A copy that fails or is cancelled removes what it wrote, read-only
+/// folders and locked items included, so no partial item is left.
 ///
 /// One copier serves one operation: `pause`, `resume` and `cancel` act on the copy running and on
 /// every later one, from any thread. `copy` blocks its thread, which must be a
 /// `BlockingCallThread`, for as long as the copy runs and while it is paused. See
-/// docs/decisions/0058-copy-engine.md and docs/decisions/0062-file-copier.md.
+/// docs/decisions/0058-copy-engine.md, docs/decisions/0062-file-copier.md and
+/// docs/decisions/0150-copying-read-only-folders.md.
 public final class FileCopier: @unchecked Sendable {
     /// The shortest time between two progress reports.
     public static let progressInterval: Duration = .milliseconds(100)
@@ -24,6 +27,27 @@ public final class FileCopier: @unchecked Sendable {
     public init<C: Clock<Duration>>(clock: C = ContinuousClock()) {
         let start = clock.now
         elapsed = { start.duration(to: clock.now) }
+    }
+
+    /// Clones the item at `source`, a whole folder at once, to `destination`, which must not
+    /// exist, with `clonefile(2)`: modes, flags and extended attributes as they are, and no
+    /// data written. Links aren't followed. Returns false, having made nothing, where the volume
+    /// can't clone, as across volumes or off APFS; the caller copies instead. Blocks the calling
+    /// thread, which must be a `BlockingCallThread`, for the one call.
+    ///
+    /// - Throws: `FileOperationError` for what the system refused: `exists` if `destination`
+    ///   does, on `destination`; anything else on `source`.
+    public static func clone(_ source: String, to destination: String) throws(FileOperationError)
+        -> Bool
+    {
+        BlockingCallThread.requireCurrent()
+        guard clonefile(source, destination, UInt32(CLONE_NOFOLLOW)) != 0 else { return true }
+        let code = errno
+        switch code {
+        case ENOTSUP, EXDEV: return false
+        case EEXIST: throw FileOperationError(errno: code, path: destination)
+        default: throw FileOperationError(errno: code, path: source)
+        }
     }
 
     /// Stops the copy at its next block or entry, without giving up its thread, until `resume`.
@@ -93,16 +117,15 @@ public final class FileCopier: @unchecked Sendable {
     }
 
     /// Removes what a stopped copy left at `destination`. `copyfile` removes a file it stops
-    /// copying, but leaves a folder's entries that it finished.
+    /// copying, but leaves a folder's entries that it finished, which keep their sources' modes
+    /// and flags, so a finished read-only folder or locked file is opened up to go.
     private static func removePartialCopy(at destination: String) throws(FileOperationError) {
         var info = stat()
         if lstat(destination, &info) != 0 {
             if errno == ENOENT { return }
             throw FileOperationError(errno: errno, path: destination)
         }
-        if removefile(destination, nil, removefile_flags_t(REMOVEFILE_RECURSIVE)) != 0 {
-            throw FileOperationError(errno: errno, path: destination)
-        }
+        try Trasher.deleteMadeItem(destination)
     }
 }
 
@@ -177,6 +200,16 @@ private final class CopyRun {
             return Int32(COPYFILE_QUIT)
         }
         switch (what, stage) {
+        case (Int32(COPYFILE_RECURSE_DIR), Int32(COPYFILE_FINISH)):
+            guard let destination else {
+                preconditionFailure("copyfile made a folder without its path")
+            }
+            do {
+                try Self.openForEntries(destination)
+            } catch {
+                failure = error
+                return Int32(COPYFILE_QUIT)
+            }
         case (Int32(COPYFILE_COPY_DATA), Int32(COPYFILE_PROGRESS)):
             var copied: off_t = 0
             copyfile_state_get(state, UInt32(COPYFILE_STATE_COPIED), &copied)
@@ -225,6 +258,25 @@ private final class CopyRun {
         case S_IFDIR: break
         case S_IFREG: done = CopyProgress(bytes: done.bytes + info.st_size, files: done.files + 1)
         default: done = CopyProgress(bytes: done.bytes, files: done.files + 1)
+        }
+    }
+
+    /// Lets the copy of a folder take its entries. `copyfile` gives a new folder its source's
+    /// mode and flags before it fills it, so a folder without owner write and search, or a
+    /// locked one, would refuse its first entry. It gives them again once the folder is full
+    /// (`COPYFILE_RECURSE_DIR_CLEANUP`), so the folder ends as its source is.
+    private static func openForEntries(_ folder: String) throws(FileOperationError) {
+        var info = stat()
+        if lstat(folder, &info) != 0 { throw FileOperationError(errno: errno, path: folder) }
+        let lock = UInt32(UF_IMMUTABLE)
+        if info.st_flags & lock != 0, lchflags(folder, info.st_flags & ~lock) != 0 {
+            throw FileOperationError(errno: errno, path: folder)
+        }
+        let access = S_IWUSR | S_IXUSR
+        if info.st_mode & access != access,
+            fchmodat(AT_FDCWD, folder, (info.st_mode & 0o7777) | access, AT_SYMLINK_NOFOLLOW) != 0
+        {
+            throw FileOperationError(errno: errno, path: folder)
         }
     }
 

@@ -8,7 +8,7 @@ struct BenchCase: Sendable {
 
     /// Every case the runner measures, in run order.
     static let registered: [BenchCase] =
-        openFolder + list + viewSettings + filter + listingCache + folderSize + fuzzyMatch
+        openFolder + tree + list + viewSettings + filter + listingCache + folderSize + fuzzyMatch
         + folderEvents + folderPatches + cutNames + idle
 
     let name: String

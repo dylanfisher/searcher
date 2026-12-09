@@ -197,7 +197,7 @@ extension UserCommand {
     func arguments(in context: CommandContext) -> [String]? {
         let pane = context.pane
         guard context.commandRuns != nil, pane.location.isFolder,
-            let selected = ClipboardCommands.selectedURLs(in: pane)
+            let selected = ClipboardCommands.selectedURLs(in: pane, outermost: false)
         else { return nil }
         var other: String?
         if usesOther {

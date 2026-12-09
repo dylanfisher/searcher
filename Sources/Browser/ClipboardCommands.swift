@@ -35,7 +35,7 @@ public enum ClipboardCommands: CommandSet {
                 copy, isEnabled: { canTakeSelection($0) },
                 run: { context in
                     guard canTakeSelection(context), let clipboard = context.clipboard,
-                        let urls = selectedURLs(in: context.pane)
+                        let urls = selectedURLs(in: context.pane, outermost: true)
                     else { return }
                     clipboard.copy(urls)
                 }),
@@ -43,7 +43,7 @@ public enum ClipboardCommands: CommandSet {
                 cut, isEnabled: { canCut($0) },
                 run: { context in
                     guard canCut(context), let clipboard = context.clipboard,
-                        let urls = selectedURLs(in: context.pane)
+                        let urls = selectedURLs(in: context.pane, outermost: true)
                     else { return }
                     clipboard.cut(urls)
                 }),
@@ -79,16 +79,19 @@ public enum ClipboardCommands: CommandSet {
         FileCommands.make(operation, in: pane, queue: queue)
     }
 
-    /// The selected entries' file URLs. Each says whether it is a folder, from the listing, so
-    /// building it reads nothing from the disk; a folder's ends in a slash, as Finder writes it.
-    /// The list's services take these too. Nil when one is a server's row whose share isn't
-    /// mounted where the row says, so what asks refuses the selection rather than act on part
-    /// of it, as `FileCommands` does (docs/decisions/0115-server-shares.md).
+    /// The selected entries' file URLs, each in its own folder, in the order the list shows
+    /// them (`Pane.selectedItems(outermost:)`). Each says whether it is a folder, from the
+    /// listing, so building it reads nothing from the disk; a folder's ends in a slash, as
+    /// Finder writes it. The list's services take these too. Nil when one is a server's row
+    /// whose share isn't mounted where the row says, so what asks refuses the selection rather
+    /// than act on part of it, as `FileCommands` does (docs/decisions/0115-server-shares.md,
+    /// 0148-list-tree.md). With `outermost`, as for Copy and Cut, whose paste copies or moves
+    /// them, a row inside a selected expanded folder is left out, since the folder holds it.
     @MainActor
-    public static func selectedURLs(in pane: Pane) -> [URL]? {
+    public static func selectedURLs(in pane: Pane, outermost: Bool) -> [URL]? {
         var urls: [URL] = []
-        for entry in pane.selectedEntries {
-            guard let url = fileURL(of: entry, in: pane) else { return nil }
+        for item in pane.selectedItems(outermost: outermost) {
+            guard let url = fileURL(of: item.entry, in: item.pane) else { return nil }
             urls.append(url)
         }
         return urls
@@ -107,14 +110,11 @@ public enum ClipboardCommands: CommandSet {
         URL(fileURLWithPath: location.folderPath, isDirectory: entry.type.isFolderOnDisk)
     }
 
-    /// Whether Copy and Cut can run: there is a clipboard and a selection, and each selected
-    /// row has a location (`Pane.selectsUnmountedShare`).
+    /// Whether Copy and Cut can run: there is a clipboard and a selection, in any folder of a
+    /// list's tree, and each selected row has a location (`Pane.selectsUnmountedShare`).
     @MainActor
     private static func canTakeSelection(_ context: CommandContext) -> Bool {
-        guard context.clipboard != nil, let listing = context.pane.state.listing else {
-            return false
-        }
-        return !context.pane.selection.rows(in: listing).isEmpty
+        context.clipboard != nil && context.pane.selectedItemCount > 0
             && !context.pane.selectsUnmountedShare
     }
 

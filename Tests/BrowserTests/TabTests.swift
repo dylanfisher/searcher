@@ -300,6 +300,72 @@ private func expectLeavesMatchPanes(_ tab: Tab) {
     tab.close()
 }
 
+/// A list with two levels expanded, a row selected in the list's own folder and one in each
+/// expanded folder, the cursor in the deepest, survives a JSON round trip. Back to the list
+/// from another folder brings its tree back first.
+@MainActor @Test func aTreesExpandedFoldersAndSelectionSurviveATabStateJSONRoundTrip() async throws
+{
+    let (tab, fixture) = makeTab()
+    let pane = fixture.pane
+    await settle { pane.state.isLoaded }
+    pane.expand("docs")
+    await settle { pane.listTree?.count == 3 }
+    let docs = try #require(pane.listTree?.branch(named: "docs", in: pane)).pane
+    docs.expand("sub")
+    await settle { pane.listTree?.count == 4 }
+    pane.navigate(to: Location(path: "/r/docs"))
+    await settle { pane.state.isLoaded && pane.location.name == "docs" }
+    pane.goBack()
+    await settle { pane.listTree?.count == 4 }
+    try #require(pane.listTree).select(
+        rows: [0, 2, 3], cursorRow: 3, keepsAnchor: false, as: .once)
+
+    let state = tab.state
+    let decoded = try JSONDecoder().decode(TabState.self, from: JSONEncoder().encode(state))
+
+    #expect(decoded == state)
+    let saved = try #require(decoded.panes[tab.layout.focused])
+    let sub = Location(path: "/r/docs/sub")
+    #expect(saved.expanded == [Location(path: "/r/docs"), sub])
+    #expect(saved.selection == [ExactName("a.txt")])
+    #expect(
+        saved.nestedSelection == [
+            Location(path: "/r/docs"): [ExactName("sub")], sub: [ExactName("deep.txt")],
+        ])
+    #expect(saved.cursor == ExactName("deep.txt"))
+    #expect(saved.cursorFolder == sub)
+    #expect(
+        saved.history.forwardEntries == [
+            History.Entry(location: Location(path: "/r/docs"), selected: nil)
+        ])
+    #expect(decoded.withHistories { $0 } == decoded)
+    #expect(decoded.withColumnWidths(of: decoded) == decoded)
+    tab.close()
+}
+
+/// A Back entry left from inside a tree keeps the folders expanded there and the folder
+/// holding the cursor, through a JSON round trip.
+@MainActor @Test func aBackEntryKeepsItsTreeThroughATabStateJSONRoundTrip() async throws {
+    let (tab, fixture) = makeTab()
+    let pane = fixture.pane
+    await settle { pane.state.isLoaded }
+    pane.expand("docs")
+    await settle { pane.listTree?.count == 3 }
+    let docs = try #require(pane.listTree?.branch(named: "docs", in: pane)).pane
+    docs.select(Selection([ExactName("sub")], cursor: ExactName("sub")))
+    pane.navigate(to: Location(path: "/r/docs/sub"))
+
+    let decoded = try JSONDecoder().decode(TabState.self, from: JSONEncoder().encode(tab.state))
+
+    #expect(
+        decoded.panes[tab.layout.focused]?.history.backEntries == [
+            History.Entry(
+                location: Location(path: "/r"), selected: ExactName("sub"),
+                cursorFolder: Location(path: "/r/docs"), expanded: [Location(path: "/r/docs")])
+        ])
+    tab.close()
+}
+
 @MainActor @Test func tabStateNamesTheRowsOfAnAllExceptSelection() async throws {
     let (tab, fixture) = makeTab()
     await settle { fixture.pane.state.isLoaded }
@@ -328,6 +394,53 @@ private func expectLeavesMatchPanes(_ tab: Tab) {
     let panes = state.layout.panes.compactMap { state.panes[$0] }
     #expect(panes.map(\.viewMode) == [.list, .column])
     #expect(panes.map(\.sortColumn) == [.dateModified, .kind])
+}
+
+/// A stored list with folders expanded, a selection in one and the cursor there, and a Back
+/// entry with its own, decodes and encodes back to the same bytes.
+@Test func aStoredTreeEncodesBackToTheSameBytes() throws {
+    let stored = #"""
+        {"layout":{"focused":"9B7C1F7E-5D0B-4C35-9E57-2F1E1B2A6C01","history":["9B7C1F7E-5D0B-4C35-9E57-2F1E1B2A6C01"],"isZoomed":false,"root":{"pane":{"_0":"9B7C1F7E-5D0B-4C35-9E57-2F1E1B2A6C01"}}},"panes":[{"back":[{"cursorFolder":"\/q\/b","expanded":["\/q\/b"],"path":"\/q","selected":"c"}],"cursor":"y","cursorFolder":"\/r\/docs\/sub","expanded":["\/r\/docs","\/r\/docs\/sub","\/r\/other\/in"],"forward":[],"id":"9B7C1F7E-5D0B-4C35-9E57-2F1E1B2A6C01","nestedSelection":[{"path":"\/r\/docs","selection":["a","b"]},{"path":"\/r\/docs\/sub","selection":["y"]}],"path":"\/r","selection":["x.txt"],"sortAscending":true,"sortColumn":"name","viewMode":"list"}]}
+        """#
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = .sortedKeys
+
+    let state = try JSONDecoder().decode(TabState.self, from: Data(stored.utf8))
+    let encoded = try encoder.encode(state)
+
+    #expect(String(decoding: encoded, as: UTF8.self) == stored)
+    let pane = try #require(state.panes.values.first)
+    #expect(pane.expanded.count == 3)
+    #expect(pane.nestedSelection[Location(path: "/r/docs")] == [ExactName("a"), ExactName("b")])
+    #expect(pane.cursorFolder == Location(path: "/r/docs/sub"))
+}
+
+/// A folder stored twice among a pane's expanded folders, a Back entry's or its nested
+/// selection fails to decode, as other stored data that doesn't match does; stored once, it
+/// decodes.
+@Test(arguments: [
+    (#""expanded":["\/r\/docs","\/r\/docs"],"back":[]"#, #""expanded":["\/r\/docs"],"back":[]"#),
+    (
+        #""back":[{"expanded":["\/q\/b","\/q\/b"],"path":"\/q"}]"#,
+        #""back":[{"expanded":["\/q\/b"],"path":"\/q"}]"#
+    ),
+    (
+        #""back":[],"nestedSelection":[{"path":"\/r\/d","selection":["a"]},{"path":"\/r\/d","selection":["b"]}]"#,
+        #""back":[],"nestedSelection":[{"path":"\/r\/d","selection":["a"]}]"#
+    ),
+])
+func aFolderStoredTwiceFailsToDecode(_ twice: String, _ once: String) throws {
+    let id = "9B7C1F7E-5D0B-4C35-9E57-2F1E1B2A6C01"
+    let stored = { (folders: String) in
+        Data(
+            """
+            {"layout":{"focused":"\(id)","history":["\(id)"],"isZoomed":false,"root":{"pane":{"_0":"\(id)"}}},"panes":[{\(folders),"forward":[],"id":"\(id)","path":"\\/r","selection":[],"sortAscending":true,"sortColumn":"name","viewMode":"list"}]}
+            """.utf8)
+    }
+    _ = try JSONDecoder().decode(TabState.self, from: stored(once))
+    #expect(throws: DecodingError.self) {
+        try JSONDecoder().decode(TabState.self, from: stored(twice))
+    }
 }
 
 @MainActor @Test func tabStateWhosePanesDontMatchTheLayoutFailsToDecode() throws {

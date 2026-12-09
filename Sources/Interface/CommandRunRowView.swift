@@ -4,6 +4,8 @@ import Browser
 /// One run of a user command in the operations panel: its title, a moving bar while it runs,
 /// and a button that stops it. A failed run shows why, with the end of what the program wrote
 /// to stderr, and the button clears its row instead (docs/decisions/0141-config-commands.md).
+/// A stopped run whose work may go on, as a Quick Action's, says the work may still finish and
+/// keeps its row until cleared (docs/decisions/0147-quick-actions.md).
 @MainActor
 final class CommandRunRowView: NSView {
     let titleLabel = NSTextField(labelWithString: "")
@@ -14,6 +16,9 @@ final class CommandRunRowView: NSView {
 
     var onStop: @MainActor () -> Void = {}
     var onClear: @MainActor () -> Void = {}
+
+    /// What a stopped run whose work may outlive it says under its title.
+    static let mayStillFinish = "It may still finish."
 
     /// The phase shown; nil before the first.
     private var phase: CommandRuns.Phase?
@@ -38,24 +43,28 @@ final class CommandRunRowView: NSView {
         case .stopping:
             titleLabel.stringValue = "Running “\(run.title)”"
             detailLabel.stringValue = "Stopping…"
+        case .stopped:
+            titleLabel.stringValue = "Stopped waiting for “\(run.title)”"
+            detailLabel.stringValue = Self.mayStillFinish
         case .failed(let failure):
             titleLabel.stringValue = "“\(run.title)” \(failure.reason)"
             detailLabel.stringValue = failure.errors
         }
         let isFailed = Self.isFailed(run.phase)
+        let isEnded = isFailed || run.phase == .stopped
         detailLabel.isHidden = detailLabel.stringValue.isEmpty
         detailLabel.textColor = isFailed ? Dialog.errorColor : .secondaryLabelColor
         titleLabel.textColor = isFailed ? Dialog.errorColor : .labelColor
-        bar.isHidden = isFailed
-        if isFailed {
+        bar.isHidden = isEnded
+        if isEnded {
             bar.stopAnimation(nil)
         } else {
             bar.startAnimation(nil)
             IndeterminateBars.align(bar)
         }
         stopButton.isEnabled = run.phase != .stopping
-        stopButton.image = .symbol(isFailed ? "xmark" : "stop.circle.fill")
-        stopButton.setAccessibilityLabel(isFailed ? "Clear" : "Stop")
+        stopButton.image = .symbol(isEnded ? "xmark" : "stop.circle.fill")
+        stopButton.setAccessibilityLabel(isEnded ? "Clear" : "Stop")
     }
 
     static func isFailed(_ phase: CommandRuns.Phase) -> Bool {
@@ -64,7 +73,7 @@ final class CommandRunRowView: NSView {
     }
 
     @objc private func stopClicked(_ sender: NSButton) {
-        if let phase, Self.isFailed(phase) { onClear() } else { onStop() }
+        if let phase, Self.isFailed(phase) || phase == .stopped { onClear() } else { onStop() }
     }
 
     private func buildContent() {

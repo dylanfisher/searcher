@@ -6,10 +6,10 @@ import UniformTypeIdentifiers
 import os
 
 /// `SystemActions` through `NSWorkspace`, the general pasteboard and Apple Events to Finder.
-/// Opening a file reads its type and looks up its default app, which blocks on a slow share, so it
-/// runs off the main thread, as listing the apps for a type does. Get Info waits for Finder's
-/// reply, so it runs off the main thread too. Copying, revealing and opening files in a given app
-/// read no file's type, and run on the main thread.
+/// Opening files reads their types and looks up their default apps, which blocks on a slow share,
+/// so it runs on a `BlockingCallThread`, as listing the apps for a type runs off the main thread.
+/// Get Info waits for Finder's reply, so it runs off the main thread too. Copying, revealing and
+/// opening files in a given app read no file's type, and run on the main thread.
 @MainActor
 public final class WorkspaceSystemActions: SystemActions {
     /// No app on the Mac has the bundle ID a setting names.
@@ -81,8 +81,16 @@ public final class WorkspaceSystemActions: SystemActions {
     /// Asks Finder to open the Info windows of some items, waiting for its reply. Called off the
     /// main thread.
     private let sendToFinder: @Sendable ([URL]) throws -> Void
-    /// Opens a URL, for the Automation list.
+    /// Opens a URL in its default app, showing the system's alert when none opens it: a file
+    /// opened alone, a web link, the Automation list. It reads a file's type, so it is called off
+    /// the main thread.
     private let openURL: @Sendable (URL) -> Void
+    /// The app that opens the file at a URL by default, or nil when none does. It reads the
+    /// file's type, so it is called off the main thread.
+    private let defaultApplication: @Sendable (URL) -> URL?
+    /// Opens files in the app at a URL, then calls back with the error the open met, if any.
+    private let openInApplication:
+        @MainActor ([URL], URL, @escaping @Sendable ((any Error)?) -> Void) -> Void
     /// What `copyToPasteboard` writes to: the general pasteboard, or in a test one of its own.
     private let pasteboard: NSPasteboard
     /// A Get Info request is waiting for Finder.
@@ -98,12 +106,21 @@ public final class WorkspaceSystemActions: SystemActions {
                     Logger(category: .systemActions).error(
                         "NSWorkspace couldn't open \(url.absoluteString)")
                 }
+            },
+            defaultApplication: { NSWorkspace.shared.urlForApplication(toOpen: $0) },
+            openInApplication: { urls, application, done in
+                NSWorkspace.shared.open(
+                    urls, withApplicationAt: application,
+                    configuration: NSWorkspace.OpenConfiguration()
+                ) { _, error in done(error) }
             }, pasteboard: .general)
     }
 
     /// Tests pass a lookup that finds nothing and a `presentError` that records, so nothing opens
     /// and no alert shows, and a `sendToFinder` that records, since a test never sends Finder an
-    /// Apple Event. A test's copies go to a pasteboard of its own, never the general one.
+    /// Apple Event. A test that opens files passes a `defaultApplication` of its own and an
+    /// `openURL` and `openInApplication` that record. A test's copies go to a pasteboard of its
+    /// own, never the general one.
     init(
         applicationURL: @escaping @MainActor (String) -> URL?,
         presentError: @escaping @MainActor (any Error) -> Void,
@@ -113,17 +130,86 @@ public final class WorkspaceSystemActions: SystemActions {
         openURL: @escaping @Sendable (URL) -> Void = { url in
             preconditionFailure("a test asked to open \(url)")
         },
+        defaultApplication: @escaping @Sendable (URL) -> URL? = { url in
+            preconditionFailure("a test asked for the default app of \(url)")
+        },
+        openInApplication:
+            @escaping @MainActor ([URL], URL, @escaping @Sendable ((any Error)?) -> Void) -> Void =
+            {
+                urls, application, _ in
+                preconditionFailure("a test asked to open \(urls) with \(application)")
+            },
         pasteboard: NSPasteboard = .withUniqueName()
     ) {
         self.applicationURL = applicationURL
         self.presentError = presentError
         self.sendToFinder = sendToFinder
         self.openURL = openURL
+        self.defaultApplication = defaultApplication
+        self.openInApplication = openInApplication
         self.pasteboard = pasteboard
     }
 
-    public func openFile(_ url: URL) {
-        open(url)
+    /// One file opens alone, as `NSWorkspace.open(_:)` opens it. Several are looked up on one
+    /// `BlockingCallThread`, since each lookup reads a file's type, and then opened from the main
+    /// thread as `fileOpens` groups them (docs/decisions/0145-open-several-items.md).
+    public func openFiles(_ urls: [URL]) {
+        precondition(!urls.isEmpty, "openFiles ran with no files")
+        guard urls.count > 1 else { return open(urls[0]) }
+        let defaultApplication = defaultApplication
+        BlockingCallThread.start {
+            let opens = Self.fileOpens(urls, defaultApplication: defaultApplication)
+            Task { @MainActor in
+                for open in opens {
+                    if let application = open.application {
+                        self.open(open.urls, withApplicationAt: application)
+                    } else {
+                        self.open(open.urls[0])
+                    }
+                }
+            }
+        }
+    }
+
+    /// One open of some of the files `openFiles` was given: all of an app's files, or one file
+    /// the system opens alone (`application` nil).
+    struct FileOpen: Equatable, Sendable {
+        var urls: [URL]
+        let application: URL?
+    }
+
+    /// `urls` grouped into opens: one per default app, holding that app's files in the order
+    /// given, in the order of each app's first file. A file with no default app, or that is an
+    /// app, is an open of its own: Launch Services names an app as its own default app, and an
+    /// app handed itself as a document isn't launched.
+    nonisolated static func fileOpens(
+        _ urls: [URL], defaultApplication: (URL) -> URL?
+    ) -> [FileOpen] {
+        var opens: [FileOpen] = []
+        var openOfApplication: [String: Int] = [:]
+        for url in urls {
+            guard let application = defaultApplication(url), !isApplication(url, application)
+            else {
+                opens.append(FileOpen(urls: [url], application: nil))
+                continue
+            }
+            if let index = openOfApplication[application.path] {
+                opens[index].urls.append(url)
+            } else {
+                openOfApplication[application.path] = opens.count
+                opens.append(FileOpen(urls: [url], application: application))
+            }
+        }
+        return opens
+    }
+
+    /// Whether `url`, whose default app is `application`, is an app itself: the lookup named it,
+    /// or its extension is an application type. The extension catches an app the lookup names
+    /// at another path, as Safari's is in a cryptex. Neither reads the file system.
+    private nonisolated static func isApplication(_ url: URL, _ application: URL) -> Bool {
+        application.path == url.path
+            || UTType(filenameExtension: url.pathExtension, conformingTo: .directory)?
+                .conforms(to: .application) == true
     }
 
     public func openURL(_ url: URL) {
@@ -279,18 +365,11 @@ public final class WorkspaceSystemActions: SystemActions {
             fail(AppNotFound(bundleID: bundleID))
             return
         }
-        NSWorkspace.shared.open(
-            [folder], withApplicationAt: app, configuration: NSWorkspace.OpenConfiguration()
-        ) { _, error in
-            guard let error else { return }
-            Task { @MainActor in self.fail(error) }
-        }
+        open([folder], withApplicationAt: app)
     }
 
     public func open(_ urls: [URL], withApplicationAt application: URL) {
-        NSWorkspace.shared.open(
-            urls, withApplicationAt: application, configuration: NSWorkspace.OpenConfiguration()
-        ) { _, error in
+        openInApplication(urls, application) { error in
             guard let error else { return }
             Task { @MainActor in self.fail(error) }
         }
@@ -338,12 +417,10 @@ public final class WorkspaceSystemActions: SystemActions {
         presentError(error)
     }
 
+    /// Opens `url` alone on a thread of its own, since reading a file's type can block on a share
+    /// that stopped answering (docs/decisions/0038-slow-volumes.md).
     private func open(_ url: URL) {
-        let logger = logger
-        DispatchQueue.global(qos: .userInitiated).async {
-            if !NSWorkspace.shared.open(url) {
-                logger.error("NSWorkspace couldn't open \(url.absoluteString)")
-            }
-        }
+        let openURL = openURL
+        BlockingCallThread.start { openURL(url) }
     }
 }

@@ -27,7 +27,11 @@ that didn't happen.
 - **Lanes.** An operation that copies (copy, duplicate, a move to another volume) waits in the
   lane of the volume it copies to, keyed by `VolumeIdentity`, and a lane runs one operation at a
   time. Lanes run in parallel. A move is judged per item by the volume of the item's parent
-  folder, read once per folder: one `statfs` per folder, not per item, on a share.
+  folder, read once per folder: one `statfs` per folder, not per item, on a share. (Amended
+  2026-12-07, ZP.1: a compress waits in the lane of its items' folder's volume, where it writes
+  the archive; it reads its items and its archive's name is picked when it runs, as a
+  duplicate's is; it is settled for an undo press from the start, and the sweep covers its
+  `.searcher-compress-` folders; [0146](0146-compress.md).)
 - **Lane order.** A lane starts its waiting operations in the order queued. An operation joins
   the lane only once its plan is done, so one still planning, such as a slow pre-scan or a read
   stuck on a share, can be overtaken by one queued after it.
@@ -46,8 +50,11 @@ that didn't happen.
   `noSpace` and `unreachable` stop the operation, since every later item would fail the same
   way. The operation ends `done` with no errors, `failed` with any, `refused`, or `cancelled`.
 - **Cross-volume move.** Each item is copied, then its source deleted with
-  `Trasher.deletePermanently`; a failed copy leaves its source. A source that can't be deleted
-  is that item's error, and the record names the copy as created, not moved.
+  `Trasher.deleteWhole`; a failed copy leaves its source. A source that can't be deleted
+  is that item's error, and the record names the copy as created, not moved. (Amended
+  2026-12-07, CP.1, 0150: the source was deleted with `Trasher.deletePermanently`, which could
+  delete part of it and then fail; `deleteWhole` checks the whole tree first and deletes all of
+  it or nothing.)
 - **Cancel says what it left.** `cancelled(leftBehind:)` carries the error `FileCopier` threw
   when it couldn't remove a cancelled partial item, with that item's path; nil means nothing of
   it is left. A cancel after an item's copy has finished lets that item's source delete finish.
@@ -198,9 +205,11 @@ returns. Nothing bounds either: an unmount makes no more of them, and each file 
 one operation for the whole selection. A queued copy whose pre-scan is slow can start after a
 later one to the same disk. A refused operation names the path, and Interface words the message.
 Each item runs on a thread of its own, about 50 ms of thread starts for a 1,000-item trash.
-`Trasher.deletePermanently` is called for a cross-volume move's source once it is copied, for
-Delete Immediately and a delete the user agreed to where a volume has no Trash, and for a
-replace's staged item and staging folder, which only the queue made.
+`Trasher.deletePermanently` is called for Delete Immediately and a delete the user agreed to
+where a volume has no Trash, and for a replace's staging folder, which only the queue made. A
+cross-volume move's source goes with `Trasher.deleteWhole`, and a replace's staged copy with
+`Trasher.deleteMadeItem`. (Amended 2026-12-07, CP.1, 0150: both went with
+`deletePermanently`.)
 
 Two Searcher processes, such as a development build beside the installed app, each sweep only
 their own names, so one can remove the other's folder in the moment it is empty: a staging

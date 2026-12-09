@@ -26,11 +26,18 @@ public struct UIBenchOptions: Sendable, Equatable {
         /// The keys of palette queries over `paletteCandidates` folders, each to the frame that
         /// shows its results (B11).
         case palette
+        /// W2 in list view with `treeFolders` of its folders, each of W1 shape, expanded by →,
+        /// each to the frame with its rows (B2.W1); then ↓ into and out of each, Cmd-A (B6) and
+        /// sort changes (B8) with them open.
+        case tree
+        /// Option-→ on W3's top folder, expanding every folder below it, with the stalls of the
+        /// whole expansion counted (B10).
+        case treeExpandAll = "tree-expand-all"
 
         /// Whether it times a real folder, `--path`, which it never defaults to.
         public var needsPath: Bool {
             self != .columnKeys && self != .splits && self != .restoredSession
-                && self != .palette
+                && self != .palette && self != .tree && self != .treeExpandAll
         }
     }
 
@@ -43,6 +50,12 @@ public struct UIBenchOptions: Sendable, Equatable {
     /// Times the `splits` scenario's one launch opens W2 in ten panes, for as many samples as the
     /// CI run's launches give, one each.
     public static let tenPaneOpens = 20
+
+    /// The folders of W2 the `tree` scenario expands, each holding a W1-shaped folder; the
+    /// runner names them.
+    public static let treeFolders = 20
+    /// Sort changes the `tree` scenario makes with those folders expanded.
+    public static let treeSortChanges = 20
 
     /// Presses of each row command other than ↓, in the CI run's launch that presses ↓.
     public static let rowCommandPresses = 200
@@ -68,9 +81,10 @@ public struct UIBenchOptions: Sendable, Equatable {
 
     /// Where the app writes its `UIBenchRecord`.
     public let output: String
-    /// The folders opened as W1 and W2. A scenario that times `--path` gets it as both.
+    /// The folders opened as W1, W2 and W3. A scenario that times `--path` gets it as each.
     public let w1: String
     public let w2: String
+    public let w3: String
     /// Synthetic ↓ presses on W2; zero for a launch that times everything else.
     public let keyPresses: Int
     /// The app's `TempRoot` prefix, chosen by the runner so it can remove what a launch it had to
@@ -78,7 +92,8 @@ public struct UIBenchOptions: Sendable, Equatable {
     public let tempPrefix: String
     /// Nil for the CI run.
     public let scenario: Scenario?
-    /// The subfolders `cold` and `revisit` open, chosen by the runner; empty otherwise.
+    /// The subfolders `cold` and `revisit` open, and the folders of W2 `tree` expands, chosen
+    /// by the runner; empty otherwise.
     public let folders: [String]
     /// The W8 folder the CI run's launch that presses keys copies, and the mount point of the
     /// disk image it copies to; nil in every other launch.
@@ -86,12 +101,13 @@ public struct UIBenchOptions: Sendable, Equatable {
     public let image: String?
 
     public init(
-        output: String, w1: String, w2: String, keyPresses: Int, tempPrefix: String,
+        output: String, w1: String, w2: String, w3: String, keyPresses: Int, tempPrefix: String,
         scenario: Scenario?, folders: [String], w8: String? = nil, image: String? = nil
     ) {
         self.output = output
         self.w1 = w1
         self.w2 = w2
+        self.w3 = w3
         self.keyPresses = keyPresses
         self.tempPrefix = tempPrefix
         self.scenario = scenario
@@ -117,27 +133,27 @@ public struct UIBenchOptions: Sendable, Equatable {
             let start = arguments.firstIndex(of: Self.flag)
         else { return nil }
         let rest = arguments[arguments.index(after: start)...]
-        let values = Array(rest.prefix(9))
-        guard values.count == 9, let keyPresses = Int(values[3]), keyPresses >= 0,
-            values[5] == Self.none || Scenario(rawValue: values[5]) != nil,
-            let folderCount = Int(values[8]), folderCount >= 0,
-            rest.count >= 9 + folderCount
+        let values = Array(rest.prefix(10))
+        guard values.count == 10, let keyPresses = Int(values[4]), keyPresses >= 0,
+            values[6] == Self.none || Scenario(rawValue: values[6]) != nil,
+            let folderCount = Int(values[9]), folderCount >= 0,
+            rest.count >= 10 + folderCount
         else {
             preconditionFailure(
-                "\(Self.flag) needs <output> <w1> <w2> <key presses> <temp prefix> <scenario> "
-                    + "<w8> <image> <folder count> <folders…>, got \(Array(rest))")
+                "\(Self.flag) needs <output> <w1> <w2> <w3> <key presses> <temp prefix> "
+                    + "<scenario> <w8> <image> <folder count> <folders…>, got \(Array(rest))")
         }
         self.init(
-            output: values[0], w1: values[1], w2: values[2], keyPresses: keyPresses,
-            tempPrefix: values[4], scenario: Scenario(rawValue: values[5]),
-            folders: Array(rest.dropFirst(9).prefix(folderCount)),
-            w8: values[6] == Self.none ? nil : values[6],
-            image: values[7] == Self.none ? nil : values[7])
+            output: values[0], w1: values[1], w2: values[2], w3: values[3],
+            keyPresses: keyPresses, tempPrefix: values[5], scenario: Scenario(rawValue: values[6]),
+            folders: Array(rest.dropFirst(10).prefix(folderCount)),
+            w8: values[7] == Self.none ? nil : values[7],
+            image: values[8] == Self.none ? nil : values[8])
     }
 
     public var arguments: [String] {
         [
-            Self.flag, output, w1, w2, String(keyPresses), tempPrefix,
+            Self.flag, output, w1, w2, w3, String(keyPresses), tempPrefix,
             scenario?.rawValue ?? Self.none, w8 ?? Self.none, image ?? Self.none,
             String(folders.count),
         ] + folders

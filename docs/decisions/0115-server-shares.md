@@ -1,7 +1,7 @@
 # 0115. A server lists the shares it offers, and opening an unmounted one mounts it
 
 - **Date:** 2026-10-26
-- **Status:** proposed
+- **Status:** proposed; amended by [0152](0152-share-icon-by-type.md) (a share row's icon)
 - **Amends:** [0114](0114-server-location.md): the server listing, built from the `MountTable`
   alone, and its rejected alternative "Listing a server's unmounted shares".
 
@@ -168,6 +168,8 @@ before the step that builds it, and the list is under "For Dylan to check".
   `ejectableShare(named:)` and the drop check in `ListingViewController`.
 - **An unmounted share, until it is mounted** (from the step that first shows one).
   `GenericSharepoint` icon, Kind "Volume", `--` for Size and Date Modified, as a mounted share.
+  (Amended 2026-12-08, SI.1, 0152: the icon is the `public.file-sharepoint` type's, as a
+  mounted share's is.)
   Refused or off: dropping on it (drop validation reads `childLocation(of:)`), dragging it (no
   pasteboard writer, no URL), spring-loading, Eject, Copy Path, Reveal, Open With, Services and
   Share, Tags, Compress, Get Info, Quick Look, Copy, Cut, Duplicate, Rename, Move to Trash, Open
@@ -439,3 +441,21 @@ Before 8d: how `f_mntfromname` writes a share with a space, `%`, Unicode, NFD, a
 a Bonjour host with a space; whether the second share of a session mounts with no prompt;
 `AllowUI` showing the sign-in window when the keychain is empty; a mount, and the share list,
 of a Mac whose Bonjour name has a space or an apostrophe, by its percent-encoded host.
+
+## Amendment: a selection across a list's folders (2026-12-07)
+
+[0148](0148-list-tree.md): with folders expanded in a list, a selection can hold rows of more
+than one folder. Until each command takes every item's own path (TV.5), such a selection is
+refused as one holding an unmounted share is: `Pane.selectsAcrossFolders` stands beside
+`selectsUnmountedShare`, every gate that reads one reads both, and
+`ClipboardCommands.selectedURLs(in:)` and `FileCommands.selectedPaths(in:)` give nil for it, so
+services, Open With, user commands and drags refuse it too. Copy Path, Reveal in Finder and Get
+Info, which act on the folder with nothing selected, are off for it. A gate added later, such
+as Quick Actions', reads `selectsAcrossFolders` beside `selectsUnmountedShare`.
+
+## Amendment: the gate for a selection across folders went (TV.5, 2026-12-07)
+
+[0148](0148-list-tree.md): every command now takes a selection spanning folders of a list's
+tree on each item's own path, so `Pane.selectsAcrossFolders` and every gate that read it went.
+`selectsUnmountedShare` stays: a list at a server still refuses a selection holding a share
+with no location, read from the list pane's own rows, the only ones that can be a share.

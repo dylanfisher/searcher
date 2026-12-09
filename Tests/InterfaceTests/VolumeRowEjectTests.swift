@@ -286,15 +286,13 @@ func aPressOnAVolumesEjectButtonEjectsItWithoutSelectingTheRow(_ viewMode: ViewM
     let point = eject.convert(NSPoint(x: eject.bounds.midX, y: eject.bounds.midY), to: nil)
     let content = try #require(nsWindow.contentView)
     #expect(content.hitTest(try #require(content.superview).convert(point, from: nil)) === eject)
-    func event(_ type: NSEvent.EventType) throws -> NSEvent {
-        try mouseEvent(type, at: point, in: nsWindow)
-    }
-    nonisolated(unsafe) let down = try event(.leftMouseDown)
-    nonisolated(unsafe) var held: NSColor?
+    let now = ProcessInfo.processInfo.systemUptime
+    var held: NSColor?
 
-    try performRealPress(
-        releasedBy: try event(.leftMouseUp), pressesButton: true,
-        whileDown: { held = eject.glyphTint }, { eject.mouseDown(with: down) })
+    try sendThroughTheQueue(
+        try mouseEvent(.leftMouseDown, at: point, in: nsWindow, timestamp: now),
+        releasedBy: try mouseEvent(.leftMouseUp, at: point, in: nsWindow, timestamp: now + 0.05),
+        whileDown: { held = eject.glyphTint })
 
     #expect(held == HoverButton.glyphTint(.pressed, onEmphasizedSelection: false))
     await settle { window.mounts.ejects.count == 1 }

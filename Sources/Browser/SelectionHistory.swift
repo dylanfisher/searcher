@@ -23,17 +23,34 @@ public struct SelectionHistory {
     public static let queryPause = TypeSelect.resetInterval
 
     /// Where the keys were and what was selected there: the tab's pane, the folder, which in
-    /// column view names the column, and the selection, kept by name. Neither a `Pane` nor a
-    /// column index: a column's pane goes when its trail closes the column.
+    /// column view names the column, and the selection, kept by name; in a list's tree, the
+    /// selection in each expanded folder too, by folder. Neither a `Pane` nor a column index: a
+    /// column's pane goes when its trail closes the column, and an expanded folder's when it
+    /// collapses.
     public struct Position: Equatable, Sendable {
         public let pane: PaneID
         public let folder: Location
+        /// The selection in `folder`'s own rows.
         public let selection: Selection
+        /// The selections in the rows of the folders expanded in a list's tree, by folder,
+        /// leaving out each one with nothing selected and neither the cursor nor the anchor.
+        /// Of these and `selection`, only one has a cursor and one an anchor: the tree's
+        /// (0148-list-tree.md).
+        public let nested: [Location: Selection]
 
-        public init(pane: PaneID, folder: Location, selection: Selection) {
+        public init(
+            pane: PaneID, folder: Location, selection: Selection,
+            nested: [Location: Selection] = [:]
+        ) {
             self.pane = pane
             self.folder = folder
             self.selection = selection
+            self.nested = nested
+        }
+
+        /// Whether nothing is selected and no cursor is set, in any folder.
+        var isBlank: Bool {
+            ([selection] + nested.values).allSatisfy { $0.isEmpty && $0.cursor == nil }
         }
     }
 
@@ -97,8 +114,7 @@ public struct SelectionHistory {
         forward = []
         let joinsRun = run.map { Self.joins(source, at: previous, $0, now) } ?? false
         let step = Self.kept(previous)
-        guard !joinsRun, movingKeys || !step.selection.isEmpty || step.selection.cursor != nil,
-            back.last != step
+        guard !joinsRun, movingKeys || !step.isBlank, back.last != step
         else { return }
         back.append(step)
         if let oldest = back.firstIndex(where: { $0.pane == step.pane }),
@@ -171,15 +187,16 @@ public struct SelectionHistory {
         }
     }
 
-    /// `position` as a step keeps it: its selection by name, without the listing Select All saw,
-    /// which would keep a copy of an old listing alive per step. An unsettled selection, rare
-    /// since one settles within milliseconds, is kept as it is and named when restored.
+    /// `position` as a step keeps it: each selection by name, without the listing Select All
+    /// saw, which would keep a copy of an old listing alive per step. An unsettled selection,
+    /// rare since one settles within milliseconds, is kept as it is and named when restored.
     private static func kept(_ position: Position) -> Position {
-        let selection = position.selection
-        guard selection.isSettled else { return position }
+        func kept(_ selection: Selection) -> Selection {
+            guard selection.isSettled else { return selection }
+            return Selection(selection.members, cursor: selection.cursor, anchor: selection.anchor)
+        }
         return Position(
-            pane: position.pane, folder: position.folder,
-            selection: Selection(
-                selection.members, cursor: selection.cursor, anchor: selection.anchor))
+            pane: position.pane, folder: position.folder, selection: kept(position.selection),
+            nested: position.nested.mapValues(kept))
     }
 }

@@ -13,9 +13,11 @@ protocol PreviewPanel: AnyObject {
 extension QLPreviewPanel: PreviewPanel {}
 
 /// Fills the system Quick Look panel with a pane's selected entries, in the order the list shows
-/// them, while the pane's list controls the panel (`ListingViewController`). The panel opens on
-/// the cursor's entry, and follows the selection as it moves. Keys pressed in the panel run the
-/// command the registry binds to them, as they would in the list.
+/// them, while the pane's list controls the panel (`ListingViewController`). With folders
+/// expanded in the list, the entries selected in every folder, each from its own folder
+/// (0148-list-tree.md). The panel opens on the cursor's entry, and follows the selection as it
+/// moves. Keys pressed in the panel run the command the registry binds to them, as they would
+/// in the list.
 ///
 /// It hands the panel one URL per entry, built from the folder's path and the entry's name, so it
 /// makes no file-system call; the panel reads the files. It never opens a file itself.
@@ -23,7 +25,8 @@ extension QLPreviewPanel: PreviewPanel {}
 final class QuickLookController: NSObject, @preconcurrency QLPreviewPanelDataSource,
     @preconcurrency QLPreviewPanelDelegate
 {
-    /// The selected rows of a listing, each one an item.
+    /// The selected rows of a listing, each one an item, or the URLs of the rows selected in a
+    /// list's tree.
     private struct Items {
         let location: Location
         let listing: Listing?
@@ -32,10 +35,14 @@ final class QuickLookController: NSObject, @preconcurrency QLPreviewPanelDataSou
         /// taken; a selection with a row whose share wasn't mounted where it says has no `rows`
         /// (docs/decisions/0115-server-shares.md). Empty in a folder.
         let mountPoints: [Int: Location]
+        /// With folders expanded in the list, each selected row's URL, in the order the list
+        /// shows them (`Pane.selectedItems(outermost:)`); nil otherwise.
+        var urls: [URL]?
 
-        var count: Int { rows.count }
+        var count: Int { urls?.count ?? rows.count }
 
         func url(at index: Int) -> URL {
+            if let urls { return urls[index] }
             guard let listing else { preconditionFailure("item \(index) of no listing") }
             let row = row(at: index)
             let entry = listing[row]
@@ -95,12 +102,14 @@ final class QuickLookController: NSObject, @preconcurrency QLPreviewPanelDataSou
         self.table = table
     }
 
-    /// Closes the panel if it's open; otherwise opens it, or beeps when nothing is selected or
-    /// the selection holds a server's row with no location (`Pane.selectsUnmountedShare`).
+    /// Closes the panel if it's open; otherwise opens it, or beeps when nothing is selected, in
+    /// any folder of the list's tree, or the selection holds a server's row with no location
+    /// (`Pane.selectsUnmountedShare`).
     func toggle() {
+        let pane = pane.commandPane
         if isPanelOpen() {
             closePanel()
-        } else if pane.selection.isEmpty || pane.selectsUnmountedShare {
+        } else if !pane.hasSelection || pane.selectsUnmountedShare {
             table.beep()
         } else {
             openPanel()
@@ -151,22 +160,16 @@ final class QuickLookController: NSObject, @preconcurrency QLPreviewPanelDataSou
     /// Takes the selection's rows as the items, reloading the panel when they or the item shown
     /// changed, or when `reloading`. A provisional selection knows only the rows near the cursor,
     /// so the items wait until the pane settles it off the main thread and reports the change.
-    /// The rows of any other selection are exact, so no names are read.
+    /// The rows of any other selection are exact, so no names are read. With folders expanded,
+    /// the items are every folder's selected rows, in the order the list shows them, built
+    /// once per change from the rows' names (0148-list-tree.md).
     private func refresh(reloading: Bool) {
-        guard let panel, !pane.selection.isProvisional else { return }
-        let listing = pane.state.listing
-        var rows = listing.map { pane.selection.rows(in: $0) } ?? []
-        var mountPoints: [Int: Location] = [:]
-        if case .server = pane.location, let listing {
-            for row in rows { mountPoints[row] = pane.childLocation(of: listing[row]) }
-            // A selection with a row that has no location shows none of it.
-            rows = mountPoints.count == rows.count ? IndexSet(mountPoints.keys) : []
-        }
-        let new = Items(
-            location: pane.location, listing: listing, rows: rows, mountPoints: mountPoints)
-        let index = new.index(ofRow: listing.flatMap { pane.selection.cursorRow(in: $0) })
+        guard let panel else { return }
+        // A tree's provisional selection waits, as a list's does.
+        let found = if let tree = pane.listTree { treeItems(tree) } else { listItems() }
+        guard case (let new, let index)? = found else { return }
         let itemChanged =
-            new.location != items.location || new.rows != items.rows
+            new.location != items.location || new.rows != items.rows || new.urls != items.urls
             || (index < new.count && index < items.count
                 && new.url(at: index) != items.url(at: index))
         items = new
@@ -178,6 +181,47 @@ final class QuickLookController: NSObject, @preconcurrency QLPreviewPanelDataSou
             panel.currentPreviewItemIndex = index
             shownIndex = index
         }
+    }
+
+    /// The rows selected in every folder of `tree` as items, and the cursor's place among them;
+    /// nil while a selection is provisional. A row with no location shows none of them.
+    private func treeItems(_ tree: ListTree) -> (Items, Int)? {
+        guard tree.selectedCount != nil else { return nil }
+        let selected = tree.selectedItems(outermost: false)
+        var urls: [URL] = []
+        for item in selected {
+            guard let url = ClipboardCommands.fileURL(of: item.entry, in: item.pane) else {
+                urls = []
+                break
+            }
+            urls.append(url)
+        }
+        let cursor = tree.cursorRow
+        let index = urls.isEmpty ? 0 : selected.firstIndex { $0.flatRow == cursor } ?? 0
+        return (
+            Items(location: pane.location, listing: nil, rows: [], mountPoints: [:], urls: urls),
+            index
+        )
+    }
+
+    /// The command pane's selected rows as items, and the cursor's place among them; nil while
+    /// its selection is provisional.
+    private func listItems() -> (Items, Int)? {
+        let pane = pane.commandPane
+        guard !pane.selection.isProvisional else { return nil }
+        let listing = pane.state.listing
+        var rows = listing.map { pane.selection.rows(in: $0) } ?? []
+        var mountPoints: [Int: Location] = [:]
+        if case .server = pane.location, let listing {
+            for row in rows {
+                mountPoints[row] = pane.childLocation(of: listing[row])  // arch: not a list row
+            }
+            // A selection with a row that has no location shows none of it.
+            rows = mountPoints.count == rows.count ? IndexSet(mountPoints.keys) : []
+        }
+        let new = Items(
+            location: pane.location, listing: listing, rows: rows, mountPoints: mountPoints)
+        return (new, new.index(ofRow: listing.flatMap { pane.selection.cursorRow(in: $0) }))
     }
 
     // MARK: QLPreviewPanelDataSource

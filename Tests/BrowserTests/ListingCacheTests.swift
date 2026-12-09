@@ -187,8 +187,10 @@ private func folder(of count: Int, at seconds: Double) -> ListingCache.Folder {
     let cache = ListingCache(store: store(temporary))
 
     cache.startInsert(listing, at: "/fake/a/x", on: share("a"))
-    #expect(
-        await cache.flush(by: ContinuousClock.now.advanced(by: .seconds(5)), clock: .continuous))
+    // The deadline never passes, so the flush says whether it finished however long the
+    // insert's task takes to start.
+    let clock = ManualClock()
+    #expect(await cache.flush(by: clock.now.advanced(by: .seconds(5)), clock: clock))
 
     let reread = ListingCache(store: store(temporary))
     #expect(await reread.folder(at: "/fake/a/x", on: share("a")) == listing)

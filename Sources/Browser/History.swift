@@ -8,14 +8,26 @@ public struct History: Equatable, Sendable {
     /// person makes and keeps a saved tab small.
     public static let limit = 500
 
-    /// A folder left and the entry under the cursor when the pane left it.
+    /// A folder left, the entry under the cursor when the pane left it, and in list view the
+    /// folders expanded in it (0148-list-tree.md).
     public struct Entry: Equatable, Sendable {
         public let location: Location
+        /// The entry under the cursor, in `cursorFolder`'s rows.
         public let selected: ExactName?
+        /// The expanded folder whose rows held `selected`; nil for the folder's own rows.
+        public let cursorFolder: Location?
+        /// The folders expanded in the list, by path, those kept below a collapsed one among
+        /// them; empty in column view.
+        public let expanded: Set<Location>
 
-        public init(location: Location, selected: ExactName?) {
+        public init(
+            location: Location, selected: ExactName?, cursorFolder: Location? = nil,
+            expanded: Set<Location> = []
+        ) {
             self.location = location
             self.selected = selected
+            self.cursorFolder = cursorFolder
+            self.expanded = expanded
         }
     }
 

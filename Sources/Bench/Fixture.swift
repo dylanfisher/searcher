@@ -8,7 +8,9 @@ struct Fixture: Sendable, Equatable {
     enum Workload: String, CaseIterable, Sendable {
         /// ~300 entries, Desktop/Downloads shape.
         case w1 = "W1"
-        /// 100,000 entries in one folder: files plus 1% dot files and 1% empty folders.
+        /// 100,000 entries in one folder: files plus 1% dot files and 1% folders. The first
+        /// `UIBenchOptions.treeFolders` folders made hold W1's entries each, for the tree
+        /// cases; the rest are empty.
         case w2 = "W2"
         /// node_modules shape, ~60k files in ~8k folders.
         case w3 = "W3"
@@ -76,6 +78,14 @@ struct Fixture: Sendable, Equatable {
     /// The finished fixture. Only a complete build is ever at this path.
     var path: URL { root.appending(path: name) }
 
+    /// The names of the W2 folders that hold a W1-shaped folder, in creation order; empty for
+    /// every other workload.
+    var treeFolderNames: [String] {
+        guard workload == .w2 else { return [] }
+        return entries.filter { $0.size == nil && !$0.path.contains("/") }
+            .prefix(UIBenchOptions.treeFolders).map(\.path)
+    }
+
     /// Whether a finished build is at `path`.
     var isBuilt: Bool { FileManager.default.fileExists(atPath: path.path) }
 
@@ -136,20 +146,26 @@ struct Fixture: Sendable, Equatable {
             entries.append(
                 Entry(path: path, size: size, modified: modifiedRange.lowerBound + offset))
         }
-        add(neverIndexMarker, size: 0)
-        switch workload {
-        case .w1:
+        /// W1's entries, each name after `prefix`.
+        func addW1(in prefix: String) {
             for index in 0..<40 {
-                add(uniqueName(index, &generator), size: nil)
+                add(prefix + uniqueName(index, &generator), size: nil)
             }
             for index in 40..<300 {
                 add(
-                    uniqueName(index, &generator) + "." + generator.element(of: extensions),
+                    prefix + uniqueName(index, &generator) + "."
+                        + generator.element(of: extensions),
                     size: Int64(generator.int(in: 0...50_000_000)))
             }
+        }
+        add(neverIndexMarker, size: 0)
+        switch workload {
+        case .w1:
+            addW1(in: "")
         case .w2:
-            // Every hundredth index is a dot file and the one after it an empty folder, so the
-            // shares are exactly 1% each.
+            // Every hundredth index is a dot file and the one after it a folder, so the shares
+            // are exactly 1% each.
+            var folders: [String] = []
             for index in 0..<100_000 {
                 let name = uniqueName(index, &generator)
                 switch index % 100 {
@@ -159,11 +175,16 @@ struct Fixture: Sendable, Equatable {
                         size: Int64(generator.int(in: 0...5_000_000)))
                 case 1:
                     add(name, size: nil)
+                    folders.append(name)
                 default:
                     add(
                         name + "." + generator.element(of: extensions),
                         size: Int64(generator.int(in: 0...5_000_000)))
                 }
+            }
+            // After every top-level entry, so those are the same as with every folder empty.
+            for folder in folders.prefix(UIBenchOptions.treeFolders) {
+                addW1(in: folder + "/")
             }
         case .w3:
             add("node_modules", size: nil)

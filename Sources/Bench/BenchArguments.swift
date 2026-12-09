@@ -13,6 +13,10 @@ enum BenchArguments: Equatable {
     /// Open `folder` once and print the footprint it added in MB. The B9 case runs this in a fresh
     /// process for each sample.
     case footprintOfOpening(folder: String)
+    /// Open `folder` in a list pane, expand its folder rows `names`, or its first folder rows with
+    /// none, and print the footprint they added in MB. The tree's B9 case runs this in a fresh
+    /// process for each sample.
+    case footprintOfTree(folder: String, names: [String])
     /// Time listing 20 different subfolders of `folder`, once each (B3 cold).
     case coldChildren(folder: String)
     /// Compare two saved reports and fail only when `current` has a case over budget. A missing
@@ -82,6 +86,16 @@ enum BenchArguments: Equatable {
                     "open the palette over \(UIBenchOptions.paletteCandidates) folders and type "
                     + "\(UIBenchOptions.paletteQueries.count) queries, each key timed to the "
                     + "frame with its results (B11)"
+            case .tree:
+                summary =
+                    "W2 with \(UIBenchOptions.treeFolders) folders of W1 shape expanded by →, each "
+                    + "to the frame with its rows (B2.W1); then ↓ into and out of each and Cmd-A "
+                    + "(B6), and \(UIBenchOptions.treeSortChanges) sort changes (B8), with them open"
+            case .treeExpandAll:
+                summary =
+                    "W3's top folder and the folders in it expanded, then Collapse All, then "
+                    + "Option-→ expanding every folder of W3; fails on a stall from the key until "
+                    + "every folder is listed (B10); prints the folder watches started"
             }
             let path = scenario.needsPath ? " --path <dir>" : ""
             return "  \(scenario.rawValue)\(path)\n      \(summary)"
@@ -134,6 +148,11 @@ enum BenchArguments: Equatable {
                     throw Invalid("\(BenchCase.footprintArgument) needs a folder")
                 }
                 return .footprintOfOpening(folder: path)
+            case BenchCase.treeArgument:
+                guard let path = remaining.popFirst() else {
+                    throw Invalid("\(BenchCase.treeArgument) needs a folder")
+                }
+                return .footprintOfTree(folder: path, names: Array(remaining))
             case "--cold-children":
                 return .coldChildren(
                     folder: try existingFolder(remaining.popFirst(), for: argument))

@@ -159,6 +159,30 @@ private struct RunFolder {
     #expect(!exists(pid))
 }
 
+/// A program that hands its work to a process outside the run, as `automator` hands a
+/// workflow to Automator's runner, may leave that work going when it is stopped: the run stays,
+/// stopped, until it is cleared, rather than leaving as if the work had ended
+/// (docs/decisions/0147-quick-actions.md).
+@MainActor @Test func aStoppedRunWhoseWorkMayOutliveItStaysUntilCleared() async throws {
+    let folder = try RunFolder()
+    let runs = CommandRuns(searchPath: .fixed(""), clock: ManualClock())
+
+    let id = runs.start(
+        title: "Sleep", arguments: ["/bin/sleep", "600"], in: folder.work.path, workspace: nil,
+        outlivesStop: true)
+    #expect(runs.runs.map(\.outlivesStop) == [true])
+    await settle { runs.process(of: id) != nil }
+    runs.stop(id)
+    #expect(runs.runs.map(\.phase) == [.stopping])
+    await end(of: id, in: runs)
+
+    #expect(runs.runs.map(\.phase) == [.stopped])
+    runs.stop(id)
+    #expect(runs.runs.map(\.phase) == [.stopped])
+    runs.clear(id)
+    #expect(runs.runs.isEmpty)
+}
+
 @MainActor @Test func stopKillsARunThatIgnoresItTwoSecondsLater() async throws {
     let folder = try RunFolder()
     let clock = ManualClock()

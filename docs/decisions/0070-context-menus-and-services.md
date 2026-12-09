@@ -109,8 +109,23 @@ has otherwise; the user's own alternate replaces it, and removing it is stored
 ([0106](0106-primary-and-alternate-shortcuts.md)). `PaneViewController.registry(for:)` makes
 the registry again only when the setting or the shortcuts change, not per key.
 
+## Amendment: Compress (2026-12-07, ZP.1)
+
+The row menu has Compress after Duplicate, with the symbol `doc.zipper`: Finder's binary names
+`zipper.page`, its name since macOS 15, which macOS 14 lacks. File has it after Duplicate too
+([0146](0146-compress.md)).
+
 ## Amendment: tag dots (2026-10-27, TG.1)
 
 The row menu has Finder's tag dots after Share…, an item with a view of its own
 (`ContextMenuBuilder.Item.tags`), and the File menu ends with a Tags submenu
 ([0121](0121-tag-commands.md)).
+
+## Amendment: Quick Actions (2026-12-07, QA.1)
+
+The row menu has a Quick Actions submenu after the tag dots, heading the group Reveal in Finder
+is in. It lists the Automator Quick Action workflows in the Services folders whose
+`NSSendFileTypes` take every selected item, read from each workflow's Info.plist, the documented
+Services keys, not `document.wflow`. Choosing one runs it with `/usr/bin/automator` as a command
+run, shown and stoppable in the operations panel ([0147](0147-quick-actions.md)). Action
+extensions and Shortcuts used as Quick Actions are still not listed.

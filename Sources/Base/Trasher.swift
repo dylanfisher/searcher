@@ -116,14 +116,118 @@ public struct Trasher: Sendable {
 
     /// Deletes the item at `path`, and everything in it if it is a folder, without the Trash.
     /// Call it only after the user has answered a delete-immediately question for this item, or
-    /// on the source of a move to another volume once its copy is complete. Blocks the calling
-    /// thread; call it off the main thread.
+    /// on something the app made. Blocks the calling thread; call it off the main thread.
     public static func deletePermanently(_ path: String) throws(FileOperationError) {
         preconditionOffMain("Trasher")
         do {
             try FileManager.default.removeItem(atPath: path)
         } catch {
             throw operationError(error, path: path)
+        }
+    }
+
+    /// Deletes the item at `path`, which the app made, with everything in it, as
+    /// `deletePermanently` does, first giving the owner write and search on each folder in it
+    /// and taking the user lock (`UF_IMMUTABLE`, `UF_APPEND`) off each item. A copy keeps its
+    /// source's modes and flags, so a tree the app copied for its own use, such as Compress's
+    /// copies, can hold a read-only folder or a locked file that would stop the delete. Links
+    /// aren't followed and another volume mounted inside isn't entered, so nothing outside the
+    /// tree changes. Blocks the calling thread; call it off the main thread.
+    public static func deleteMadeItem(_ path: String) throws(FileOperationError) {
+        preconditionOffMain("Trasher")
+        let locks = UInt32(UF_IMMUTABLE | UF_APPEND)
+        // `fts` lists a folder's items only after returning the folder, so it is opened up first.
+        try walk(path) { item throws(FileOperationError) in
+            let info = Int32(item.fts_info)
+            guard info != FTS_NS, let stat = item.fts_statp?.pointee else { return }
+            if stat.st_flags & locks != 0, lchflags(item.fts_path, stat.st_flags & ~locks) != 0 {
+                throw FileOperationError(errno: errno, path: String(cString: item.fts_path))
+            }
+            if info == FTS_D || info == FTS_DNR, isClosed(stat) {
+                try openFolder(item.fts_path, stat)
+            }
+        }
+        try deletePermanently(path)
+    }
+
+    /// Deletes the item at `path` with everything in it, or changes nothing: the source of a
+    /// move to another volume, once its copy is complete. Before anything changes, every item
+    /// is checked: none may carry a lock (`UF_IMMUTABLE`, `SF_IMMUTABLE`, or their append-only
+    /// flags), every folder must be readable, a folder without owner read, write or search must
+    /// be the user's own, so it can be opened, and no other volume may be mounted inside
+    /// (`crossVolume`). The folder holding the item must take the delete too. The first item
+    /// that fails the check is the error, and nothing is touched. Otherwise each closed folder
+    /// is opened and the item deleted; a delete that fails anyway, as on an ACL that denies it,
+    /// can leave part of it. Links aren't followed. Blocks the calling thread; call it off the
+    /// main thread. See docs/decisions/0150-copying-read-only-folders.md.
+    public static func deleteWhole(_ path: String) throws(FileOperationError) {
+        preconditionOffMain("Trasher")
+        let locks = UInt32(UF_IMMUTABLE | UF_APPEND | SF_IMMUTABLE | SF_APPEND)
+        let parent = (path as NSString).deletingLastPathComponent
+        var info = stat()
+        if lstat(parent, &info) != 0 { throw FileOperationError(errno: errno, path: parent) }
+        if info.st_flags & locks != 0 { throw FileOperationError(errno: EPERM, path: parent) }
+        if faccessat(AT_FDCWD, parent, W_OK | X_OK, 0) != 0 {
+            throw FileOperationError(errno: errno, path: parent)
+        }
+        // Each closed folder's path and mode, outermost first, so opening one lets the walk
+        // reach the next.
+        var closed: [(path: String, stat: stat)] = []
+        var volume: dev_t?
+        try walk(path) { item throws(FileOperationError) in
+            let path = String(cString: item.fts_path)
+            let kind = Int32(item.fts_info)
+            guard kind != FTS_NS, kind != FTS_ERR, let stat = item.fts_statp?.pointee else {
+                throw FileOperationError(errno: item.fts_errno, path: path)
+            }
+            if kind == FTS_DNR { throw FileOperationError(errno: item.fts_errno, path: path) }
+            // `FTS_XDEV` lists a volume mounted inside without entering it; the delete would
+            // empty the rest and then fail on the mount point.
+            let root = volume ?? stat.st_dev
+            volume = root
+            if stat.st_dev != root { throw FileOperationError(errno: EXDEV, path: path) }
+            if stat.st_flags & locks != 0 { throw FileOperationError(errno: EPERM, path: path) }
+            guard kind == FTS_D, isClosed(stat) else { return }
+            guard stat.st_uid == geteuid() else {
+                throw FileOperationError(errno: EACCES, path: path)
+            }
+            closed.append((path, stat))
+        }
+        for folder in closed { try openFolder(folder.path, folder.stat) }
+        try deletePermanently(path)
+    }
+
+    /// Whether a folder lacks owner read, write or search, any of which stops a delete of what
+    /// is in it.
+    private static func isClosed(_ folder: stat) -> Bool {
+        folder.st_mode & S_IRWXU != S_IRWXU
+    }
+
+    /// Gives the owner read, write and search on the folder at `path`, which has mode `stat`.
+    private static func openFolder(_ path: UnsafePointer<CChar>, _ stat: stat)
+        throws(FileOperationError)
+    {
+        let mode = (stat.st_mode & 0o7777) | S_IRWXU
+        if fchmodat(AT_FDCWD, path, mode, AT_SYMLINK_NOFOLLOW) != 0 {
+            throw FileOperationError(errno: errno, path: String(cString: path))
+        }
+    }
+
+    /// Calls `visit` with each item at and under `path`, a folder before what is in it and not
+    /// again after, without following links or entering another volume.
+    private static func walk(
+        _ path: String, _ visit: (FTSENT) throws(FileOperationError) -> Void
+    ) throws(FileOperationError) {
+        guard let root = strdup(path) else { throw FileOperationError(errno: ENOMEM, path: path) }
+        defer { free(root) }
+        var roots: [UnsafeMutablePointer<CChar>?] = [root, nil]
+        guard let tree = fts_open(&roots, FTS_PHYSICAL | FTS_NOCHDIR | FTS_XDEV, nil) else {
+            throw FileOperationError(errno: errno, path: path)
+        }
+        defer { fts_close(tree) }
+        while let entry = fts_read(tree) {
+            if Int32(entry.pointee.fts_info) == FTS_DP { continue }
+            try visit(entry.pointee)
         }
     }
 

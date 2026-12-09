@@ -29,7 +29,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             service: service, mountTable: mounts, systemActions: systemActions,
             settings: settings, folderSizes: folderSizes,
             clipboard: PasteboardFileClipboard(pasteboard: .general), store: workspaceStore,
-            cache: cache)
+            cache: cache,
+            quickActions: QuickActions(
+                home: settings.home,
+                log: { Logger(category: .quickActions).error("\($0)") }))
     }()
     /// Runs the dialog palette while its setting is on and Searcher has Accessibility access,
     /// made at launch, after the config file is read, so a bench launch never makes it

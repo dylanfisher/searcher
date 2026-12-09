@@ -126,3 +126,12 @@ file written after that lands in the hidden folder and goes to the Trash with
 it. A folder left by a crash, or by a quit that took longer than 1 s to remove it, is removed
 the next time a drop or a replace makes a folder beside it, if it is empty; one with files in
 it stays for the user. Undo of a drop is whatever undoes a queued copy or move.
+
+## Amendment: rows of a list's tree (TV.5, 2026-12-07)
+
+[0148](0148-list-tree.md): a drag of a selection spanning folders of a list's tree drags every
+selected row's URL, but a row inside a selected expanded folder, which drags with the folder.
+A drop on a file row of an expanded folder, or between its rows, goes into that folder, whose
+row takes the drop highlight, and what it drops is selected there; a drop on a folder or an
+app among those rows acts as on one at the top. Below the last row the drop goes into the
+list's own folder as before.

@@ -681,8 +681,8 @@ extension Fixture {
     let listing = try #require(column.listing)
     let table = column.tableView
     let alphas = try (0..<listing.count).map { row in
-        let cell = column.tableView(table, viewFor: table.tableColumns[0], row: row)
-        return (listing[row].name, try #require(cell).alphaValue)
+        let cell = try column.cell(row: row, column: table.tableColumns[0])
+        return (listing[row].name, cell.alphaValue)
     }
     #expect(alphas.map(\.0) == ["sub", "x.txt"])
     #expect(alphas.map(\.1) == [1, Opacity.dimmed])
@@ -714,8 +714,8 @@ extension Fixture {
     let controller = fixture.controller.columnControllers[2]
     let table = controller.tableView
     let icons = try (0..<2).map { row in
-        let view = controller.tableView(table, viewFor: table.tableColumns[0], row: row)
-        return try #require((view as? NSTableCellView)?.imageView?.image)
+        let cell = try controller.cell(row: row, column: table.tableColumns[0])
+        return try #require(cell.imageView?.image)
     }
     #expect(icons[0] === icons[1])
     #expect(maker.calls[.init(filenameExtension: "flac")!] == 1)
@@ -1601,8 +1601,7 @@ private func drawnChevron(
     #expect(scrollView.hasHorizontalScroller)
 
     for row in 0..<2 {
-        let cell = try #require(
-            list.tableView(table, viewFor: table.tableColumns[0], row: row) as? NSTableCellView)
+        let cell = try list.cell(row: row, column: table.tableColumns[0])
         #expect(!(cell is ColumnNameCellView))
         #expect(
             !cell.subviews.contains {
@@ -2531,11 +2530,8 @@ private let gripDrags: [[Double]] = [[-30.37, -60.81, -90.13], [-60.4, -20.77, 4
         func event(_ type: NSEvent.EventType, at time: Double) throws -> NSEvent {
             try mouseEvent(type, at: point, in: window, timestamp: time)
         }
-        nonisolated(unsafe) let down = try event(.leftMouseDown, at: now)
-        try performRealPress(releasedBy: try event(.leftMouseUp, at: now + 0.05), selectsText: true)
-        {
-            field.mouseDown(with: down)
-        }
+        try sendThroughTheQueue(
+            try event(.leftMouseDown, at: now), releasedBy: try event(.leftMouseUp, at: now + 0.05))
     }
     try select(view.nameField)
     #expect(view.textHasKeys)

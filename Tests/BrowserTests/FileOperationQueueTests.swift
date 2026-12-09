@@ -231,6 +231,17 @@ final class FakeFiles: @unchecked Sendable {
             }
             self.events.append("move \(source) to \(destination)")
         }
+        // Deleting what the queue made, and a moved source whole, is the same delete here.
+        let delete: @Sendable (String) throws(FileOperationError) -> Void = {
+            path throws(FileOperationError) in
+            if let failure = self.condition.withLock({
+                self.deleteFailures.removeValue(forKey: path)
+            }) {
+                self.events.append("delete failed \(path)")
+                throw failure
+            }
+            self.events.append("delete \(path)")
+        }
         return FileOperationQueue.FileSystem(
             volumeOf: { path throws(ListingError) in
                 let (volumes, failure) = self.condition.withLock {
@@ -279,15 +290,7 @@ final class FakeFiles: @unchecked Sendable {
             putBack: { url, destination throws(FileOperationError) in
                 try move(url.path, destination)
             },
-            deletePermanently: { path throws(FileOperationError) in
-                if let failure = self.condition.withLock({
-                    self.deleteFailures.removeValue(forKey: path)
-                }) {
-                    self.events.append("delete failed \(path)")
-                    throw failure
-                }
-                self.events.append("delete \(path)")
-            },
+            deletePermanently: delete,
             makeUntitledFolder: { folder throws(FileOperationError) in
                 self.condition.withLock {
                     if self.heldNewFolders.contains(folder) {
@@ -354,7 +357,8 @@ final class FakeFiles: @unchecked Sendable {
                 ])
             },
             sourceHolding: { _, _ throws(FileOperationError) in nil },
-            log: { self.events.append("log \($0)") })
+            log: { self.events.append("log \($0)") }, deleteMade: delete,
+            deleteWhole: delete)
     }
 
     /// Runs on the copy's thread.
@@ -937,6 +941,197 @@ func pause() async throws {
         #expect(!FileManager.default.fileExists(atPath: image.mountPoint + "/unreadable.txt"))
         try await image.detach()
     }
+
+    /// A folder holding a read-only folder with a file in it copies whole to another volume,
+    /// and duplicates whole on APFS and off it, the read-only folder keeping its mode
+    /// (docs/decisions/0150-copying-read-only-folders.md).
+    @Test func copiesAndDuplicatesOfAFolderHoldingAReadOnlyOneAreWhole() async throws {
+        let folder = try TemporaryFolder("FileOperationQueueTests")
+        defer { reopen(under: folder.url.path) }
+        let image = try await DiskImage("FileOperationQueueTests")
+        defer { reopen(under: image.mountPoint) }
+        let source = try makeReadOnlyTree(in: folder.url.path)
+        let onImage = image.mountPoint + "/Folder"
+        let queue = FileOperationQueue(prompts: .unexpected) { _ in }
+
+        let states = [
+            (source + " copy", await queue.perform(.duplicate([source]))),
+            (onImage, await queue.perform(.copy([source], into: image.mountPoint))),
+            (onImage + " copy", await queue.perform(.duplicate([onImage]))),
+        ]
+
+        let expected = try TreeManifest(source)
+        #expect(expected.items["sub"]?.mode == UInt16(S_IFDIR | 0o555))
+        for (copy, state) in states {
+            #expect(state.phase == .done, "\(copy)")
+            #expect(state.errors == [], "\(copy)")
+            #expect(try TreeManifest(copy) == expected, "\(copy)")
+        }
+        try await image.detach()
+    }
+
+    /// Undo of a duplicate holding a read-only folder trashes the copy whole, as it trashes
+    /// any made item (docs/decisions/0072-undo.md).
+    @MainActor @Test func undoingADuplicateHoldingAReadOnlyFolderTrashesIt() async throws {
+        let image = try await DiskImage("FileOperationQueueTests")
+        defer { reopen(under: image.mountPoint) }
+        let source = try makeReadOnlyTree(in: image.mountPoint)
+        let history = UndoHistory(log: { _ in })
+        let queue = followedQueue(history)
+        #expect(await queue.perform(.duplicate([source])).phase == .done)
+        await history.catchUp(with: queue)
+
+        let undone = try #require(await history.undo(with: queue).value)
+
+        #expect(undone.phase == .done)
+        guard case .uncreated(source + " copy", _, let trashed) = undone.record.changes.first
+        else {
+            Issue.record("the undo recorded \(undone.record.changes) \(undone.errors)")
+            return
+        }
+        #expect(!exists(source + " copy"))
+        #expect(try TreeManifest(trashed.path) == TreeManifest(source))
+        try await image.detach()
+    }
+
+    /// A move to another volume of a tree holding a read-only folder the user owns is a move:
+    /// the source goes whole, and Undo brings it back whole with the folder's mode
+    /// (docs/decisions/0150-copying-read-only-folders.md).
+    @MainActor @Test func aCrossVolumeMoveOfAReadOnlyFolderMovesItAndUndoBringsItBack()
+        async throws
+    {
+        let folder = try TemporaryFolder("FileOperationQueueTests")
+        defer { reopen(under: folder.url.path) }
+        let image = try await DiskImage("FileOperationQueueTests")
+        defer { reopen(under: image.mountPoint) }
+        let source = try makeReadOnlyTree(in: folder.url.path)
+        for name in ["a.txt", "z.txt"] {
+            try Data(name.utf8).write(to: URL(fileURLWithPath: source + "/" + name))
+        }
+        let before = try TreeManifest(source)
+        let moved = image.mountPoint + "/Folder"
+        let history = UndoHistory(log: { _ in })
+        let queue = followedQueue(history)
+
+        let state = await queue.perform(.move([source], into: image.mountPoint))
+        await history.catchUp(with: queue)
+
+        #expect(state.phase == .done)
+        #expect(state.errors == [])
+        #expect(state.record.changes == [.moved(from: source, to: moved)])
+        #expect(!exists(source))
+        #expect(try TreeManifest(moved) == before)
+        #expect(before.items["sub"]?.mode == UInt16(S_IFDIR | 0o555))
+
+        let undone = try #require(await history.undo(with: queue).value)
+
+        #expect(undone.phase == .done)
+        #expect(undone.errors == [])
+        #expect(try TreeManifest(source) == before)
+        #expect(!exists(moved))
+        try await image.detach()
+    }
+
+    /// A move to another volume of a tree holding a locked file keeps the whole source, the
+    /// lock included, and the copy, recorded as a copy; the failure names the locked file.
+    /// Undo trashes the copy and leaves the source whole.
+    @MainActor @Test func aCrossVolumeMoveOfATreeHoldingALockedFileKeepsTheSourceWhole()
+        async throws
+    {
+        let folder = try TemporaryFolder("FileOperationQueueTests")
+        let source = folder.url.path + "/Folder"
+        let locked = source + "/locked.txt"
+        try makeFolder(source)
+        for name in ["a.txt", "locked.txt", "z.txt"] {
+            try Data(name.utf8).write(to: URL(fileURLWithPath: source + "/" + name))
+        }
+        #expect(chflags(locked, UInt32(UF_IMMUTABLE)) == 0)
+        defer { _ = chflags(locked, 0) }
+        let before = try TreeManifest(source)
+        let image = try await DiskImage("FileOperationQueueTests")
+        let copy = image.mountPoint + "/Folder"
+        let history = UndoHistory(log: { _ in })
+        let queue = followedQueue(history)
+
+        let state = await queue.perform(.move([source], into: image.mountPoint))
+        await history.catchUp(with: queue)
+
+        #expect(state.phase == .failed)
+        #expect(state.errors == [FileOperationError(errno: EPERM, path: locked)])
+        #expect(state.record.changes == [.created(copy, from: .copy(of: source))])
+        #expect(try TreeManifest(source) == before)
+        var info = stat()
+        #expect(lstat(locked, &info) == 0 && info.st_flags & UInt32(UF_IMMUTABLE) != 0)
+        #expect(try TreeManifest(copy) == before)
+
+        let undone = try #require(await history.undo(with: queue).value)
+
+        #expect(undone.phase == .done)
+        #expect(!exists(copy))
+        #expect(try TreeManifest(source) == before)
+        try await image.detach()
+    }
+
+    /// A replace declined where the volume has no Trash takes its staged copy away whole, a
+    /// read-only folder in it included, and leaves the original.
+    @Test func aDeclinedReplaceRemovesAStagedCopyHoldingAReadOnlyFolder() async throws {
+        let folder = try TemporaryFolder("FileOperationQueueTests")
+        defer { reopen(under: folder.url.path) }
+        let target = folder.url.path + "/to"
+        try makeFolder(folder.url.path + "/from")
+        try makeFolder(target + "/Folder")
+        try Data("old".utf8).write(to: URL(fileURLWithPath: target + "/Folder/old.txt"))
+        let source = try makeReadOnlyTree(in: folder.url.path + "/from")
+        var fileSystem = FileOperationQueue.FileSystem.real
+        fileSystem.trash = { path throws(FileOperationError) in
+            throw FileOperationError(reason: .noTrash, path: path, errno: nil)
+        }
+        let prompter = Prompter()
+        prompter.answer(ConflictResolution(choice: .replace, appliesToAll: false))
+        prompter.answer(confirming: false)
+        let queue = FileOperationQueue(
+            fileSystem: fileSystem, prompts: prompter.prompts, clock: ContinuousClock(),
+            onChange: { _ in })
+
+        let state = await queue.perform(.copy([source], into: target))
+
+        #expect(state.phase == .cancelled(leftBehind: nil))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: target) == ["Folder"])
+        #expect(
+            try FileManager.default.contentsOfDirectory(atPath: target + "/Folder") == ["old.txt"])
+    }
+}
+
+/// A queue over the real file system whose finished operations `history` follows, as the
+/// app's windows make theirs.
+@MainActor
+private func followedQueue(_ history: UndoHistory) -> FileOperationQueue {
+    let (finished, feed) = AsyncStream.makeStream(of: FileOperationQueue.Snapshot.self)
+    history.follow(finished)
+    return FileOperationQueue(
+        fileSystem: .real, prompts: .unexpected, clock: ContinuousClock(),
+        onChange: { _ in }, onAnyFinish: { feed.yield($0) })
+}
+
+/// In `root`, a folder `Folder` holding a read-only folder `sub` that holds a file; its path.
+private func makeReadOnlyTree(in root: String) throws -> String {
+    try makeFolder(root + "/Folder/sub")
+    try Data("inside".utf8).write(to: URL(fileURLWithPath: root + "/Folder/sub/file"))
+    guard chmod(root + "/Folder/sub", 0o555) == 0 else {
+        throw POSIXError(.init(rawValue: errno) ?? .EIO)
+    }
+    return root + "/Folder"
+}
+
+/// Gives the owner write on every folder under `root`, so the test's folder can go.
+private func reopen(under root: String) {
+    let found = FileManager.default.enumerator(atPath: root)
+    while let relative = found?.nextObject() as? String {
+        var info = stat()
+        let path = root + "/" + relative
+        guard lstat(path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR else { continue }
+        _ = chmod(path, 0o755)
+    }
 }
 
 // MARK: Drop folders
@@ -1148,12 +1343,14 @@ private final class StuckCopier: FileOperationQueue.Copier, @unchecked Sendable 
     #expect(await queue.cancelAll(by: clock.now.advanced(by: .seconds(5)), clock: clock))
 }
 
-/// Cancels everything with a 2 s deadline and says whether it finished well inside it.
+/// Cancels everything and says whether it finished without waiting for what the caller holds
+/// back. Each caller keeps its operation from ending by itself until after this returns, so a
+/// cancel-all that waited for it would run into the deadline. The deadline is long because a
+/// parallel test run can keep the cooperative pool busy for seconds; no bound on the time taken
+/// would hold there.
 private func cancelAllFinishesAtOnce(_ queue: FileOperationQueue) async -> Bool {
     let clock = ContinuousClock()
-    let start = clock.now
-    let finished = await queue.cancelAll(by: start.advanced(by: .seconds(2)), clock: clock)
-    return finished && start.duration(to: clock.now) < .milliseconds(500)
+    return await queue.cancelAll(by: clock.now.advanced(by: .seconds(30)), clock: clock)
 }
 
 /// A cancel finishes an operation still planning at once, before cancel-all waits for it.

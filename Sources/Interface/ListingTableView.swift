@@ -49,6 +49,10 @@ class ListingTableView: NSTableView, NSMenuItemValidation, NSSpringLoadingDestin
     /// What Open With acts on: this table's pane and the app's Open With cache; nil in a window
     /// without the cache, as the UI bench opens it. Set with `runCommand`.
     var openWith: @MainActor () -> OpenWithMenu.Target? = { nil }
+    /// What the Quick Actions submenu acts on: where the actions are found and this table's
+    /// pane's command context; nil in a window without Quick Actions, as the UI bench opens it.
+    /// Set with `runCommand`.
+    var quickActions: @MainActor () -> QuickActionsMenu.Target? = { nil }
     /// Builds the context menu for a right-click on a row, or below the rows at -1. Set by the
     /// list's controller.
     var contextMenu: @MainActor (_ row: Int) -> NSMenu? = { _ in nil }

@@ -2,10 +2,10 @@ import Base
 import Foundation
 
 extension Pane {
-    /// The tab whose selection history the pane's changes go into: its own, or its trail owner's
-    /// for a column. Nil for a pane in no tab, as a bench or a test makes one; Undo and Redo
-    /// Selection are off there.
-    var tab: Tab? { containingTrail?.owner.holdingTab ?? holdingTab }
+    /// The tab whose selection history the pane's changes go into: its own, its trail owner's
+    /// for a column, or its list pane's for an expanded folder. Nil for a pane in no tab, as a
+    /// bench or a test makes one; Undo and Redo Selection are off there.
+    var tab: Tab? { (containingTrail?.owner ?? containingTree?.owner)?.holdingTab ?? holdingTab }
 
     /// Selects `selection`, a step resolved against the rows (`restorable`), for Undo or Redo
     /// Selection, recording nothing; `owner` is this pane, or the pane whose trail this column is

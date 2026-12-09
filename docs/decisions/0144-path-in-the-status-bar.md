@@ -1,7 +1,8 @@
 # 0144. The focused pane's path in the status bar, the count on its right
 
 - **Date:** 2026-11-04
-- **Status:** accepted
+- **Status:** accepted; amended by [0149](0149-pane-titles.md) (a title row at each pane's top,
+  and the top inset it brings back)
 - **Amends:** [0026](0026-path-bar.md) (where the bar lives, and which bar is emphasized),
   [0052](0052-pane-status.md) (where the status sits), [0131](0131-status-bar.md) (what the bar
   shows), [0132](0132-glass-path-bar.md) and [0133](0133-flat-translucent-bars.md) (the path
@@ -63,7 +64,8 @@ under the panes, the focused pane's.
 - **No row, no inset.** `pathBarGlass` and `pathBarCover` are gone. The list's, the columns' and
   the preview's last rows scroll to `Margin.standard` above the pane's bottom, their scrollers run
   to it, and Go to Item and the access and error messages center below the header and the bars
-  over the list.
+  over the list. (2026-12-07: [0149](0149-pane-titles.md) puts a title row over each pane's
+  top; the list, the columns and the preview start below it, and the top cover counts it.)
 - **Cmd-/ hides the path with the line.** Finder has a separate Show Path Bar (Option-Cmd-P) in
   its View menu; Searcher has no such item, since the path has no other home.
 

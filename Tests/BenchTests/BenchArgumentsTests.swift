@@ -48,6 +48,12 @@ import Testing
     #expect(
         try BenchArguments.parse([BenchCase.footprintArgument, "/w2"])
             == .footprintOfOpening(folder: "/w2"))
+    #expect(
+        try BenchArguments.parse([BenchCase.treeArgument, "/w2"])
+            == .footprintOfTree(folder: "/w2", names: []))
+    #expect(
+        try BenchArguments.parse([BenchCase.treeArgument, "/w2", "a b", "c"])
+            == .footprintOfTree(folder: "/w2", names: ["a b", "c"]))
 }
 
 @Test func uiNamesTheAppAndKeepsThePath() throws {

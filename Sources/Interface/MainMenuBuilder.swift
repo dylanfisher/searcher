@@ -278,6 +278,7 @@ public enum MainMenuBuilder {
                 .command(SystemCommands.getInfo.id),
                 .command(FileCommands.rename.id),
                 .command(FileCommands.duplicate.id),
+                .command(FileCommands.compress.id),
                 .command(FileCommands.copyToOtherPane.id),
                 .command(FileCommands.moveToOtherPane.id),
                 .separator,
@@ -343,6 +344,9 @@ public enum MainMenuBuilder {
             items: [
                 .command(ViewCommands.asList.id), .command(ViewCommands.asColumns.id),
                 .command(ViewCommands.toggleColumnsStartAtHome.id),
+                .separator,
+                // The list's disclosure triangles, by the view modes.
+                .command(ViewCommands.expandAll.id), .command(ViewCommands.collapseAll.id),
                 .separator,
                 // Where Finder puts Hide Sidebar.
                 .command(WorkspaceCommands.toggleSidebar.id),

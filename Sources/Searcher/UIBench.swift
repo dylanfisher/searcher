@@ -29,7 +29,9 @@ import os
 /// A launch for a scenario (`UIBenchOptions.Scenario`) times only that scenario's spans after
 /// the launch: column view on W2, the split cases on W2, or on a share's folder the runner names,
 /// opening subfolders cold (B3), opening them again to their cached rows (B4), or walking it in
-/// column view (B10), or typing palette queries over 50k folders (B11). The `restored-session`
+/// column view (B10), or typing palette queries over 50k folders (B11), or W2 with folders
+/// expanded in its list (B2, B6, B8), or Option-→ expanding every folder of W3 (B10). The
+/// `restored-session`
 /// launch instead times the launch itself to a saved session's windows, rebuilt as a normal
 /// launch rebuilds them (B1).
 ///
@@ -208,6 +210,10 @@ final class UIBench {
             }
         case .palette:
             try await typeInPalette()
+        case .tree:
+            try await timeTree()
+        case .treeExpandAll:
+            try await timeTreeExpandAll()
         case .restoredSession:
             preconditionFailure("restored-session opens its own windows in restoreSession")
         case .restoredNetworkPane:

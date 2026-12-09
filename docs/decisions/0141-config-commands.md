@@ -134,3 +134,11 @@ Launch only parses the list (B1 unchanged); the login shell runs at the first co
 a program without a `/`, off the main thread. A user command whose program hangs holds two
 threads until it is stopped. A command renamed in the file gets a new ID, so its shortcut under
 the old ID becomes an error that names it.
+
+## Amendment: runs whose work outlives a stop (2026-12-07, QA.1)
+
+`CommandRuns.start(…, outlivesStop: true)` is for a program that hands its work to a process
+outside the run, as `automator` hands a Quick Action to Automator's runner. Stopped and ended,
+such a run doesn't leave the panel: it stays `stopped`, reading "Stopped waiting for “x”" over
+"It may still finish.", until it is cleared. Config commands don't use it: their stop ends
+their program ([0147](0147-quick-actions.md)).

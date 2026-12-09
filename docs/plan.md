@@ -729,5 +729,457 @@ detail. These questions were still open in them:
 - **Amends:** 0026, 0131, 0132/0133 (the path bar's row). **New record.**
 - **Runs:** subagent + Dylan (a look by hand)
 
+### Finder parity: open, compress, Quick Actions, tree (Dylan 2026-12-07)
+
+Built on branch `finder-parity`, made from `main` at 7cac1c1. The local `m1-base` is an older,
+unrelated history, so builders use `finder-parity` wherever `docs/agent-rules.md` says `m1-base`.
+
+#### OP.1 — Open on several items works as Finder's
+- **Dylan, 2026-12-07:** "opening multiple files should work like finder (like open all on a
+  bunch of zip files unzips all those files)".
+- **Today:** `Pane.openSelection(foldersIn:)` sends each file to `SystemActions.openFile` alone,
+  one `NSWorkspace.open(url)` per file, and skips every folder of a selection of several. Ten
+  zips reach Archive Utility as ten events, and it drops some while it starts or quits.
+- **Goal:** Open (Cmd-O, Cmd-↓, double-click, the row menu) on several items does what Finder
+  does. The files go to their default apps as one open per app, each with all of that app's
+  files in the selection's row order, so ten zips are one event to Archive Utility. Each selected
+  folder opens in a new tab of the window, in row order, with the pane left where it is
+  (0056's `Pane.newPane(at:)` route). Packages go to the system as files do. A link in a
+  selection of several goes to the system with the files. A file no app opens gets the system's
+  own alert, once per file, as today.
+- **How:** `SystemActions.openFiles(_:)` replaces `openFile`. `WorkspaceSystemActions` asks
+  `NSWorkspace.urlForApplication(toOpen:)` for each URL off the main thread (it reads the file's
+  type, 0035 "Main thread"), groups by app, and calls `open(_:withApplicationAt:)` once per app.
+  One selected file keeps today's path. Column view opens folders of a selection of several in
+  tabs too.
+- **Files:** `Sources/Browser/SystemActions.swift`, `Pane.swift`,
+  `Sources/Interface/WorkspaceSystemActions.swift`, `Sources/BrowserTestSupport/StubSystemActions.swift`,
+  `Sources/Bench/BenchCase+ViewSettings.swift` (its stub), their tests.
+- **Test:** a window-level test: three files of one type and two of another selected, Open sends
+  two opens whose URL lists are in row order; two folders and a file selected, Open adds two tabs
+  and opens the file, and the pane's folder is unchanged.
+- **Amends:** 0035. **New record:** 0145.
+- **Runs:** subagent
+
+#### ZP.1 — Compress
+- **Dylan, 2026-12-07:** "right click needs a zip button (use the best archive method the
+  machine has access to)".
+- **Goal:** `FileCommands.compress`, "Compress", in the row menu after Duplicate and in the File
+  menu, makes a zip of the selection beside it, as Finder's Compress does: one item makes an archive named
+  after it (check Finder's exact name for a file with an extension and for a folder, and match
+  it); several items make `Archive.zip`; a taken name gets Finder's ` 2`, ` 3`. The archive opens in
+  Finder and Archive Utility to the same items, with links kept as links and extended attributes
+  and resource forks kept the way Archive Utility keeps them (`__MACOSX`).
+- **Probe first, and record it:** which tool on the Mac makes that archive for one item and for
+  several: `ditto -c -k --sequesterRsrc --keepParent` (what Archive Utility's output matches for
+  one item; it takes one source), `bsdtar --format zip`, `/usr/bin/zip -r -y`, a staging folder.
+  Compare each with Archive Utility's own archive of the same items: entry list, links, modes,
+  `__MACOSX` entries, and that Archive Utility expands it back to equal items. Pick the one that
+  matches for both cases; no third-party tool, and no zip writer of our own.
+- **How:** a `FileOperation.compress([String])` that runs in the queue (0065) as a `ChildProcess`
+  (0115, "The subprocess, exactly") on a `BlockingCallThread`, writing to a hidden temporary name
+  in the destination folder and renaming once whole, so a cancel or failure leaves nothing.
+  Cancel stops the process. The operations panel shows it; progress can be indeterminate. The
+  archive is a made item: Undo trashes it and Redo makes it again (0072, "Made items record how
+  they were made"). The pane learns of it through `FolderMonitor`, and the new archive is
+  selected when it lands, as Finder selects it. A folder that can't be written fails loudly in
+  the panel.
+- **Files:** `Sources/Browser/FileCommands.swift`, `FileOperation.swift`, `FileOperationQueue.swift`,
+  `OperationPlan.swift`, `OperationRecord.swift`, a new Base or Browser file for the archiver,
+  `Sources/Interface/ContextMenuBuilder.swift`, `MainMenuBuilder.swift`, their tests.
+- **Test:** on a temp folder, Compress of one folder and of three items makes archives that
+  `ditto -x -k` expands to equal trees (names, bytes, a link, an extended attribute); a second
+  run makes ` 2`; a cancel leaves no file; Undo trashes the archive on a `DiskImage`; a
+  window-level test runs it from the row menu.
+- **Amends:** 0065, 0070, 0072. **New record:** 0146.
+- **Runs:** subagent
+
+#### QA.1 — Quick Actions from `~/Library/Services` in the row menu
+- **Dylan, 2026-12-07:** "if a user registers quick actions in finder, those should be available
+  in searcher (like my convert mp3 320 action)".
+- **Goal:** the row menu has a Quick Actions submenu, where Finder has it, listing the Automator
+  Quick Action workflows whose file types every selected item conforms to. Choosing one runs it
+  on the selection.
+- **Listing:** read `Contents/Info.plist` of each `*.workflow` in `~/Library/Services`,
+  `/Library/Services` and `/System/Library/Services`, off the main thread, through Browser. Each
+  `NSServices` entry with `NSMessage` `runWorkflowAsService` and `NSSendFileTypes` is an action:
+  its title is `NSMenuItem.default`, its types are the `NSSendFileTypes` UTIs. These are the
+  documented Services keys, not the workflow's private format (0070's M4.16 amendment rejected
+  parsing `document.wflow`; this doesn't). The list is read again when the menu opens, so a
+  workflow saved a moment ago shows; the menu never waits on the read.
+- **Probe first, and record it:** how to run one from outside Finder, on a fixture workflow kept
+  in the test bundle: `AMWorkflow.run(at:withInput:)` in Automator.framework off the main thread,
+  `/usr/bin/automator -i`, and `NSPerformService` (which 0070 expects `NSRequiredContext` to
+  refuse). The run must pass the files as files, give the workflow's errors back, and not block
+  the main thread. Prefer a child process, shown and stoppable in the panel as `CommandRuns`
+  shows config commands (0141).
+- **Not built, and recorded:** action extensions (Markup, Rotate, Create PDF) and Shortcuts
+  marked Use as Quick Action still have no public list (0070). Say in the record what would show
+  for a Shortcut that is also in the Services menu.
+- **Files:** new Browser files for the list and the run, `Sources/Interface/ContextMenuBuilder.swift`,
+  `ListingViewController.swift`, their tests.
+- **Test:** a fixture workflow folder with an Info.plist for `public.audio`: an mp3 selection
+  lists it, an mp3 and a text file don't; a window-level test builds the row menu with the
+  submenu and runs the item through a stub runner; the real runner runs the fixture workflow on
+  a temp file.
+- **Amends:** 0070 (Quick Actions). **New record:** 0147.
+- **Runs:** subagent + Dylan (his own action; it is on no Mac the builder can reach)
+
+#### Tree view in the list (TV steps)
+
+**Dylan, 2026-12-07:** "enable tree view when in list view, like mac os finder does it".
+
+Design, 2026-12-07: a `ListTree` of branch panes, as `ColumnTrail` is a trail of column panes
+(0041, 0046). Each expanded folder is a child `Pane`, so load, patches, sort, slow and offline
+states and `FolderMonitor` are reused. The table stays a plain `NSTableView` (0004, 0017).
+Rejected: one `Listing` holding nested entries with a depth, which breaks name lookup, the index
+sort and selection by name (0015, 0025, 0028), and shifts a 100k-row array for a change in a
+20-row child. Order: TV.1, then TV.2; TV.3 can run beside either; then TV.4, TV.5, TV.6, TV.7
+one at a time.
+
+Finder's behavior taken from memory, for Dylan to check by hand at TV.4: ← on a child row does
+nothing; a collapse deselects the rows it hides and doesn't select the folder; New Folder and
+Paste with a nested row selected act in the window's folder; a drop on a nested file goes into
+its containing folder. Open for Dylan: Option-→ on a deep folder opens a pane and an FSEvents
+stream per folder, and a cap would differ from Finder; TV.7 measures it first.
+
+#### TV.1 — `ListTree`: expanded folders as branch panes, and the row map
+- **Goal:** the model of Finder's disclosure triangles, with no way to reach it yet. A list pane
+  can expand a folder row into a branch, a child `Pane` listing that folder in the owner's sort
+  and hidden-files setting, and collapse it. The tree maps a flat row to `(pane, row, depth)` and
+  back.
+- **How:** `Pane.listTree`, nil until the first expand and in column mode, so the flat list keeps
+  today's path. `TreeBranch` wraps a pane made by `Pane(branchAt:)`, as `Column` does (0041),
+  with `containingTree` beside `containingTrail`. Each branch keeps its expanded children sorted
+  by row with running totals of the rows shown beneath each; a lookup is a binary search per
+  level, with no flat array. A branch's patch or sort finds its children's rows by name off the
+  main thread and updates its ancestors' totals only. Loads run at `ListingLoad.Priority.visible`.
+  The owner's `setSort` and hidden-files change reach every branch. A branch closes when its
+  parent's rows that listed it lose it (0103), when its volume goes, and when the owner
+  navigates or leaves list mode. Collapse closes the panes, so loads and monitors stop, and
+  keeps the expanded paths below it; `collapseAll` forgets them. `expandAll` expands each level
+  as its rows land. A loading, denied or failed branch has no rows.
+- **Files:** `Sources/Browser/ListTree.swift`, `TreeBranch.swift`, `Pane.swift`, their tests.
+- **Test:** with `GatedLister`: expand shows the child's rows after its parent's row at depth 1;
+  row lookups agree both ways after a patch, a re-sort and a nested expand; removing an expanded
+  folder closes its branch and load; collapse then expand restores a nested branch;
+  `Selection.work` shows a patch in one branch does no per-entry work in another.
+- **Budget:** B6 and B9, model part: a row lookup with 20 branches on W2 does no work per entry.
+- **New record:** 0148. Follows 0041, 0103; amends 0017 (rows come from the tree).
+- **Depends on:** OP.1 (`Pane.swift`).
+- **Runs:** subagent
+
+#### TV.2 — Selection, keys and commands across a tree
+- **Goal:** selection works over the tree's rows, and no command can act on the wrong file. ↑,
+  ↓, Shift-↑/↓, pages, Home, End, Cmd-A and type-to-select move over flat rows across levels. A
+  selection inside one folder is that branch pane's own, and commands act on it.
+- **How:** the tree holds the cursor's pane, the anchor's pane and the panes with a selection.
+  `Pane.moveSelection`, `selectFirstRow`, `selectLastRow`, `selectAll` and `jump(to:)` send to
+  the tree. `Pane.commandPane` returns `ListTree.selectionPane`, the one pane holding the whole
+  selection, so every `childLocation`, `selectedEntries`, `selectedURLs` and `selectedPaths`
+  caller is right for a selection inside one folder. On a branch pane, navigate, Back, Forward,
+  Go to Parent, open folder, sort, filter, view mode and `tab` go to the owner, at the
+  `containingTrail` sites. `FileCommands.destination` is the owner's folder. **Off until TV.5:**
+  a selection spanning folders sets `selectsAcrossFolders`, which every `selectsUnmountedShare`
+  gate also reads, so Copy, Cut, Trash, Rename, Duplicate, Compress, tags, Open, Open With, Quick
+  Look, Quick Actions, services, drags and dual-pane copy are off for it. A non-empty filter
+  shows the root's filtered rows flat, and the tree comes back when it clears. A selection change
+  in a tree records no selection-history step until TV.6. Collapse deselects the rows it hides.
+- **Files:** `Sources/Browser/ListTree.swift`, `Pane.swift`, `Pane+Selection.swift`,
+  `Selection.swift`, `FileCommands.swift`, `ClipboardCommands.swift`, `NavigationCommands.swift`,
+  `DualPaneCommands.swift`, `OpenWith.swift`, `TypeSelect.swift`, their tests.
+- **Test:** ↓ from a folder's last child lands on the parent's next row; Shift-↓ across a border
+  selects in two panes, and a loop over `AppCommands` finds every gated command off; Trash on one
+  nested file queues that file's path; New Folder with a nested row selected targets the owner's
+  folder; Cmd-A then a patch adding a child row leaves it unselected.
+- **Budget:** B6: a move costs the rows that change.
+- **Amends:** 0037, 0115 (the gate), 0148.
+- **Depends on:** TV.1, ZP.1 (`FileCommands.swift`).
+- **Runs:** subagent
+
+#### TV.3 — The list reads each row through one accessor
+- **Goal:** no behavior change. Every place in the list that turns a row into an entry or a path
+  asks `ListingViewController.item(atRow:)`, which answers `(pane, row, depth 0)` today.
+- **How:** move the `listing[row]`, `pane.location.folderChild(named:)` and `pane.childLocation`
+  uses in cells, labels, the row menu, drags, drops, spring loading, thumbnails, cut dimming,
+  folder sizes, Quick Look, the rename field and accessibility labels to the accessor and its
+  pane. Column view's tables use the same code.
+- **Files:** `Sources/Interface/ListingViewController.swift`, `ListingViewController+Drop.swift`,
+  `ListingViewController+Thumbnails.swift`, `QuickLookController.swift`,
+  `RenameFieldController.swift`, `scripts/arch` and its fixture, their tests.
+- **Test:** existing window-level tests pass unchanged; a `scripts/arch` rule with its fixture
+  fails on a direct `pane.location.folderChild` in those files.
+- **Budget:** B2, B6 unchanged.
+- **Runs:** subagent; not beside QA.1 (`ListingViewController.swift`)
+
+#### TV.4 — Triangles, indented rows, and the expand keys
+- **Goal:** list view shows a disclosure triangle on each folder row (not packages, links or
+  shares). A click toggles it without changing the selection; Option-click does the subtree. →
+  expands the selected folders, ← collapses them, Option-→ and Option-← do the subtree. Children
+  show indented one step per level, sorted by the list's column.
+- **How:** `item(atRow:)` reads the tree; `numberOfRows` is its count. `ListingCellLayout` takes
+  a depth: triangle, icon and name shift by it, and `nameFrame(atRow:)` with them, so inline
+  rename lines up. `ColumnCommands.intoFolder` and `toParent` expand and collapse in list mode;
+  new `ViewCommands` Expand All and Collapse All take Option-→/← and get View menu items (0010,
+  0060). `PaneViewController.startMonitor(for:)` starts each branch's monitor on a
+  `BlockingCallThread` (0038). A drop on a nested folder row goes into it; a drop anywhere else
+  on nested rows is refused until TV.5. Rows report their disclosure level and state to
+  accessibility (0040). No expand animation; record that.
+- **Files:** `Sources/Interface/ListingViewController.swift`, `ListingCellLayout.swift`,
+  `ListingNameCellView.swift`, `ListingTableView.swift`, `PaneViewController.swift`,
+  `MainMenuBuilder.swift`, `Sources/Browser/ColumnCommands.swift`, `ViewCommands.swift`, their
+  tests.
+- **Test:** window-level, on a temp folder through the real listing service and icon cache: → on
+  a folder adds its children indented; a file made in it on disk appears through the monitor; ←
+  removes them; a click on the triangle keeps the selection; Rename on a nested row renames the
+  nested file; a click on a row right after a patch in a branch above it selects that row;
+  switching to column view and back shows a flat list.
+- **Budget:** B2 (expand → child rows, W1), B6, B10.
+- **Amends:** 0017, 0027, 0040, 0068, 0135, 0148.
+- **Depends on:** TV.2, TV.3.
+- **Runs:** subagent + Dylan (the Finder cases above)
+
+#### TV.5 — Commands on a selection spanning folders
+- **Goal:** every command TV.2 turned off works on a selection across levels, on each item's
+  own path, in row order. Drops on nested rows target the containing folder. Renaming an
+  expanded folder keeps it expanded.
+- **How:** `ListTree.selectedItems` is the one source for `ClipboardCommands.selectedURLs`,
+  `FileCommands.selectedPaths`, Open, Open With, Quick Look, services, drags and the status
+  count; `selectsAcrossFolders` goes. A selected folder and its selected descendant queue the
+  folder only. Operations hold paths, so Undo needs no change (0072). Cursor after trash picks
+  the next flat row. Rename re-keys the expanded paths under the old name.
+- **Files:** `Sources/Browser/ListTree.swift`, `Pane.swift`, `Pane+CursorAfterTrash.swift`,
+  `FileCommands.swift`, `ClipboardCommands.swift`, `OpenWith.swift`, `SystemCommands.swift`,
+  `Sources/Interface/ListingViewController+Drop.swift`, `QuickLookController.swift`,
+  `BrowserWindowController.swift`, their tests.
+- **Test:** window-level on a `DiskImage`: a root file and a nested file selected, Trash trashes
+  exactly those two and Undo restores both; Copy writes both URLs; a folder and its child
+  selected trashes one item; a drop on a nested file lands in its folder; Rename of an expanded
+  folder, then Undo, keeps it expanded both times.
+- **Amends:** 0066, 0069, 0071, 0072, 0115.
+- **Depends on:** TV.4.
+- **Runs:** subagent
+
+#### TV.6 — Expanded folders are remembered
+- **Goal:** a pane's expanded folders survive quit, Back and Forward, and Undo Selection covers
+  tree selections.
+- **How:** `TabState.PaneState.expanded` and `History.Entry.expanded` hold folder paths, omitted
+  when empty; a restore expands each as its parent's rows list it and drops the rest.
+  `SelectionHistory.Position` holds the selection per folder; a step naming a collapsed folder
+  restores the part still shown, and is skipped when that changes nothing.
+- **Files:** `Sources/Browser/TabState.swift`, `History.swift`, `SelectionHistory.swift`,
+  `Pane+SelectionUndo.swift`, `Pane.swift`, `ListTree.swift`, their tests.
+- **Test:** an encode and decode round trip; a window-level restore shows two levels expanded
+  with a nested row selected; a restore whose expanded folder is gone shows the rest; Back
+  restores the tree; Undo Selection after a Shift-↓ across levels. From TV.5's review
+  ([0148](decisions/0148-list-tree.md), known limits): an expanded hidden folder renamed, with
+  hidden files turned off before newer rows list its new name, must not leave its folder's rows
+  skipped for good; fix it if the test shows it.
+- **Budget:** B1.
+- **Amends:** 0077, 0080. Record that Finder remembers per folder on disk and this is per pane.
+- **Depends on:** TV.5.
+- **Runs:** subagent
+
+#### TV.6b — The tree survives a view switch, a split and a spring back
+- **Found:** 2026-12-08, TV.6's review. `setViewMode(.column)`, `Pane.copy` (a split) and
+  `springBack` each close the list's tree, so the list comes back with nothing expanded. Finder
+  keeps a list's expanded folders through a switch to another view and back.
+- **Goal:** a list switched to column view and back to the same folder shows the folders it had
+  expanded, with its selection; a split's new pane shows the folders its source shows expanded;
+  a spring-loaded drag that returns shows the list as it was left.
+- **How:** carry `ListTree.expandedFolders` and the nested selection through each, restored by
+  `Pane.restoreTree` as TV.6 restores a Back entry; no second restore path.
+- **Test:** one window-level test for each of the three.
+- **Amends:** 0148.
+- **Depends on:** TV.6.
+- **Runs:** subagent
+
+#### TV.7 — Tree bench cases
+- **Goal:** the budgets are measured with a tree open.
+- **How:** UI bench cases on W2 with 20 folders of W1 shape expanded: 500 ↓ presses crossing
+  branch borders and 100 Cmd-A (B6), a sort change (B8), expand to child rows (B2, W1), Option-→
+  on W3's root with stalls counted (B10), footprint (B9). `docs/performance.md` lists them.
+- **Files:** `Sources/Searcher/UIBench.swift`, `Sources/Bench/`, `docs/performance.md`.
+- **Budget:** B2, B6, B8, B9, B10.
+- **Depends on:** TV.6.
+- **Runs:** alone (bench step)
+- **Open:** the UI scenarios `tree` and `tree-expand-all` and the no-tree rerun of B2, B6 and
+  B10 have no numbers. The bench refuses a locked screen. Run them unlocked on a quiet machine
+  and record the numbers, then add the tree scenarios to CI.
+
+#### TV.8 — Expand All on a deep tree meets B10
+- **Found:** 2026-12-08, in TV.7. Option-→ on W3's root expands 8,853 folders in about 1 s on
+  the model alone, with five main-thread passes over 50 ms and the longest near 270 ms.
+- **Known:** the main thread's time goes to `Pane.startLoad`, where `BlockingCallThread.start`
+  makes one thread per branch load, to autorelease-pool releases, and to `restartStallTimers`
+  and task creation.
+- **After TV.11:** in the app, W3's 8,853 folders list in 17.8 s with a longest stall of 5.1 s
+  (60 Hz screen-sharing display). Most of the main thread's time is in
+  `ListingViewController.refreshRows`, run once for each branch remap's report.
+- **How:** refresh the list once per run-loop pass. Then load the branches of one Expand All in
+  batches, or on reused threads.
+- **Also:** the tree reuses its kept selected rows when the selection's version and count are
+  unchanged (TV.11). A selection holding a name not yet listed can keep its count while a patch
+  removes one selected row and lists that name. Reuse the kept rows only for a selection with
+  no such name, with a test.
+- **Test:** the `tree-expand-all` scenario's longest stall.
+- **Budget:** B10.
+- **Depends on:** TV.11, for a run that finishes.
+- **Runs:** alone (bench step)
+
+#### TV.11 — A sort change with a tree meets B8, and Expand All's bench finishes
+- **Found:** 2026-12-08, first unlocked run of TV.7's scenarios, over screen sharing (a 60 Hz
+  virtual display; `main` misses B2 and B6 there too, so only these two results are the
+  tree's own).
+- **Sort:** `tree`'s sort change takes 728 ms median and 752 ms p95 against B8's 150 ms, with a
+  main-thread stall near 680 ms each time. Without a tree the same change takes 39 ms.
+- **Expand All:** `tree-expand-all` fails with "the expanded folders did not all list in 90 s":
+  801 folders expanded on W3, 511 folder watches. The model alone lists them in about 1 s.
+- **How:** profile both with `sample` first. Fix the cause, not the bench's wait.
+- **Test:** a test that fails without each fix; both scenarios rerun.
+- **Budget:** B8, B10.
+- **Depends on:** TV.7.
+- **Runs:** alone (bench step)
+
+#### TV.9 — One watch for the whole tree
+- **Found:** 2026-12-08, in TV.7. FSEvents allows 512 streams in one process. With 801 folders
+  expanded, 289 go unwatched, and each failure logs an error. With 8,853 expanded, starting the
+  streams takes 3.5 to 11 s and 60 MB or more.
+- **How:** needs a design and a decision record first. Either one stream that takes many paths,
+  or one recursive stream at the tree's root that hands each event to the branch of its parent
+  folder.
+- **Test:** 600 folders expanded, a file made in the last one shows in its rows.
+- **Depends on:** TV.7.
+
+#### TV.10 — Quick Look's items in a large tree
+- **Found:** 2026-12-08, in TV.7. With the Quick Look panel open and 105,000 tree rows
+  selected, `treeItems` takes about 300 ms on each selection change, against B6's 16 ms.
+- **How:** build the URLs from the rows when the panel asks for them, as `listItems` does.
+- **Test:** a bench case for Cmd-A with the panel open.
+- **Budget:** B6.
+- **Depends on:** TV.7.
+
+#### TS.1 — The press and key-focus tests fail on this Mac
+- **Found:** 2026-12-07. 17 Interface tests fail every run on `finder-parity`, on 06f1907, on
+  `main` 7cac1c1, and on 9c42aaa and 371aea7 from October, whose gate was logged green on
+  2026-10-24 under macOS 27.0.1. The Mac has run macOS 27.2 since 2026-10-31, and no green gate
+  is logged after it. The screen lock is not the cause: they fail unlocked.
+- **The tests:** the `RealPress` ones (`reposted == nil`), the key-focus and `BeepGuard` ones
+  (`theSidebarKeepsItsOwnKeys`, `ctrlTabWithOneTabMovesTheKeyViewLikeAppKitDoes`,
+  `tabFromTheSidebarGivesTheFocusedPaneTheKeysAndTheRing`, `escapeInTheLastColumnChangesNothing`,
+  the preview-text ones), the sidebar glass frames, the sidebar glyph colour, the eject press
+  through the window, and the server share icon.
+- **Known:** the test process is never active and no window is key (`activationPolicy`
+  `.prohibited`), from a background session and from an Aqua `launchctl` job alike. In a bare
+  window with two table views, a Tab `keyDown` beeps and moves nothing, while
+  `selectNextKeyView` moves the focus. The accent colour resolves right; the selected glyph
+  isn't drawn in it. Event-posting and Accessibility permissions are off and unused.
+- **Not known:** whether macOS 27.2 changed AppKit, or this Mac's state did. Dylan to run
+  `./scripts/test --filter theSidebarKeepsItsOwnKeys` from Terminal.app at the Mac's own screen:
+  a pass there means a test process started remotely can't take the keys.
+- **Goal:** the 17 pass in the gate as agents run it, or each tests the same behavior by a route
+  that needs no active app, and a canary at `BeepGuard`'s install fails the run with one message
+  naming the condition (app not active, Tab inert, macOS and SDK versions) before 17 tests do.
+- **Files:** `Tests/InterfaceTests/RealPress.swift`, `BeepGuard`, the tests named, `TestSupport`.
+- **Runs:** subagent + Dylan (the run at the Mac)
+
+#### SI.1 — A share's icon on macOS 27.2
+- **Found:** 2026-12-08, by TS.1's builder and confirmed by its reviewer on 7be3a21.
+- **Today:** `TypeIconCache.shareIcon` reads `GenericSharepoint.icns` from `CoreTypes.bundle` by
+  name (`TypeIconCache.swift:14`). macOS 27.2 ships no such file, so a server's share rows show
+  the volume icon, and `aWindowAtAServerReadsTheShareIconFromTheSystem` fails for that reason.
+- **Goal:** a share row shows the icon Finder shows for it on every supported macOS, read from a
+  source that doesn't name a file the system may drop; a missing source fails loudly once.
+- **Probe first, and record it:** what Finder draws for a share row on 27.2 and on macOS 14;
+  whether `NSWorkspace` gives it for the share's URL or type; `SidebarServerDrive.icns` and
+  `GenericNetworkIcon.icns` are the nearest files left in the bundle.
+- **Files:** `Sources/Interface/TypeIconCache.swift`, `ServerListingTests.swift`.
+- **Runs:** subagent + Dylan (Finder's share rows on 27.2)
+
+#### TS.2 — Tests that bound real time fail in a parallel run
+- **Found:** 2026-12-08, hunting `cancelAllReturnsAtOnceWhenOnlyAPlanningCopyIsLeft`, which
+  failed once in the gate on 4e6513c and passes alone. A sample 12 s into a parallel run showed
+  all 15 cooperative threads running synchronous test bodies that do disk work (`FileCopierTests`
+  `makeFile`, `TrasherTests`, `FileOperationQueueDiskTests`, `FileMoverTests`,
+  `UndoHistoryDiskImageTests`) and 620 live `BlockingCallThread`s. A `Task` start or actor hop
+  then waits behind them: the same `cancelAll` took 30 ms to 800 ms within one run, and dozens of
+  fast tests reported about 10 s.
+- **Done:** 146dfde took the 500 ms bound out of `cancelAllFinishesAtOnce`; its callers hold
+  their operation back, so a cancel-all that waited runs into the deadline.
+- **Left:** the same shape in `FileEventStreamTests.stopSilencesTheStream`,
+  `StallWatchdogTests.blockUnderTheThresholdIsNotReported` and
+  `aFlushWritesAnInsertStartedJustBeforeIt`, each seen failing once under load.
+- **Goal:** no test's result depends on how long the pool takes: each of the three proves its
+  point by an injected clock or by an event, as 146dfde does. Then decide, with a measurement,
+  whether the disk-bound test bodies move their blocking work to `BlockingCallThread` or run
+  serialized as InterfaceTests do (0064), so they stop holding the pool.
+- **Files:** the three tests and their helpers; `TestSupport`.
+- **Runs:** subagent
+
+#### TS.3 — Window tests list folders as the app does
+- **Found:** 2026-12-08, TV.6's review. `Sources/Searcher/main.swift` builds its
+  `ListingService` with `RecentListings()`; the window fixtures in InterfaceTests build it
+  without, so a pane in a test never gets kept rows in the turn it starts loading. TV.6 as first
+  built crashed the app on Back over kept rows and no window test saw it. 122804e gave
+  `ListTreeViewTests` the app's setup.
+- **Goal:** one shared helper builds the service as `main.swift` does, and every window fixture
+  uses it: first `ListTreeAcrossFoldersTests` and `ListTreeCommandsTests`, then
+  `BrowserWindowControllerTests`, `WorkspaceWindowsTests`, `WorkspaceWindowsRestoreTests`,
+  `WorkspaceWindowsHistoryTests`, `PaneViewControllerTests`, `ListingViewControllerTests`,
+  `ColumnViewControllerTests` and `SpringLoaderTests`. A test that needs no kept rows says so.
+- **Test:** the suites pass; any test that fails with kept rows is a finding to fix or record.
+- **Runs:** subagent
+
+#### CP.1 — Copy and Duplicate of a read-only folder that holds something
+- **Found:** 2026-12-07, by ZP.1's builder and confirmed by its reviewer on 06f1907.
+- **Today:** `FileCopier.copy` fails `permissionDenied` at the first item inside a folder whose
+  mode has no owner write bit (0555 `sub` holding `file`). The recursive `copyfile` sets the
+  folder's mode before it fills it. Copy, Duplicate, a drop that copies, and Compress off APFS
+  (0146) all fail on such a tree. Finder copies it.
+- **Goal:** a tree with read-only folders copies whole, each folder ending with its own mode,
+  flags and dates. A cancel or failure partway leaves nothing, read-only copies included
+  (`Trasher.deleteMadeItem`, 0146). Undo of the copy trashes it.
+- **Probe first, and record it:** what Finder leaves for a 0555 folder, a `uchg` folder and a
+  0000 folder (which can't be read at all); whether `clonefile` first, as Compress does, is the
+  route for one volume, and what the copy does across volumes.
+- **Files:** `Sources/Base/FileCopier.swift`, `Sources/Browser/FileOperationQueue.swift`, their
+  tests.
+- **Test:** on a temp folder and on a non-APFS `DiskImage`: a tree with a 0555 folder holding a
+  file copies to an equal tree with the mode kept; a cancel partway leaves nothing; Undo trashes
+  the copy; Compress of several items holding it works off APFS, and 0146's consequence goes.
+- **Amends:** 0146, and the copy record `FileCopier` follows.
+- **Runs:** subagent
+
+#### PT.1 — A title at the top of every pane
+- **Dylan, 2026-12-07:** "each window/panel gets its own title that is always visible, at the
+  top of each panel. right now only the overall window title updates when a panel is focused,
+  but this is confusing. then, the overall window title can probably be used for somthine else".
+- **Goal:** every pane shows its own title in a row at its top, always, with one pane too: the
+  folder's icon and name, as the window title shows them today, updated as soon as the pane's
+  title location changes (0128, "selecting a directory should update the title right away").
+  Column view shows the focused column's folder, as the path does (0052). The focused pane's
+  title is emphasized and the others are dimmed, in an inactive window too, so the title also
+  says which pane has the keys. A click on a title focuses its pane. The name truncates in the
+  middle and never wraps.
+- **Layout:** the row sits below the toolbar and tab strip, over the pane's top edge, as a flat
+  translucent bar in 0133's style. The list's header, the columns and the placeholder views
+  start below it; this brings back a top inset that 0144 removed with the path row, so read
+  0144's "No row, no inset" and 0133 first. Drags over the row pass to the list, as they do for
+  the status badge. `PaneStatusView`'s badge stays where it is.
+- **The window title:** shows the saved workspace's name when the window has one
+  (`Workspace.name`), and otherwise the focused pane's folder as today. Dylan hasn't chosen what
+  it shows; this is the default taken, and the record says so.
+- **Files:** a new `Sources/Interface/PaneTitleView.swift`, `PaneViewController.swift`,
+  `BrowserWindowController.swift`, `ListingViewController.swift`, `ColumnViewController.swift`,
+  their tests.
+- **Test:** a window-level test: a split shows two titles naming each pane's folder; selecting
+  a folder in one changes that title only; focusing the other pane swaps the emphasis; the
+  list's first row starts below the title row; a window with a named workspace is titled with
+  its name.
+- **Budget:** B6 (a selection change rewrites a title), B2 unchanged.
+- **Amends:** 0128 (the title), 0133, 0144. **New record:** 0149.
+- **Depends on:** TV.3 (`ListingViewController.swift`).
+- **Runs:** subagent + Dylan (a look by hand)
+
 ### Ideas to explore
 - More ways to show which pane in Searcher is active (mute other panes, optional focus outline, etc)

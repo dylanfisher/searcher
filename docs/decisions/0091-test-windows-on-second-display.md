@@ -27,6 +27,11 @@ global coordinates opens on the main display, where he is working.
 - **No placement hook.** Swizzling `NSWindow` or observing `didBecomeVisible` would catch windows a
   future test adds, but the observer moves a window after it appears, and a swizzle changes the
   code under test. A new test that shows a window uses `SecondDisplay.orderFront`.
+- **Key routing without a key window.** A test process is never active on macOS 27.2, so no
+  window is key. A test that sends Tab, Shift-Tab or Esc through a window makes it stand in as
+  the key window for AppKit's routing (`KeyWindowStandIn`), which leaves it unshown or where
+  `orderFront` put it, and not key
+  ([0151](0151-key-routing-without-an-active-app.md)).
 - **Outside the tests.** `scripts/bench --ui` already puts its windows on the second display.
   `scripts/dev` launches the app, which opens its windows where the user last left them; agents
   don't run it.

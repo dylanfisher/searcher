@@ -54,3 +54,12 @@ measured. Whether `activateFileViewerSelecting` blocks on a slow share is unchec
 terminal app needs to open a folder handed to it as a document, as Terminal and iTerm do; one
 that doesn't fails or ignores it. Dylan checks all three by hand; tests never touch Finder,
 Terminal or the real pasteboard.
+
+## Amendment: opening files (2026-12-07, OP.1)
+
+`openFile` is now `openFiles(_:)`, which takes files in row order
+([0145](0145-open-several-items.md)). One file opens alone with `NSWorkspace.open(_:)` as before,
+now on a `BlockingCallThread` rather than a GCD queue ([0038](0038-slow-volumes.md)). Several
+are looked up with `urlForApplication(toOpen:)` on one `BlockingCallThread`, since each lookup
+reads a file's type, and go to `open(_:withApplicationAt:configuration:)` on the main thread, once
+per app. A file with no app, or that is an app, opens alone.

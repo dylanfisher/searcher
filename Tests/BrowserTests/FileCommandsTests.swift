@@ -112,7 +112,9 @@ private func write(_ names: String..., in folder: String) throws {
     for (chord, command) in expected {
         #expect(registry.command(for: chord) == command, "\(chord)")
     }
-    #expect(FileCommands.bindings.count == expected.count)
+    // Compress has no chord, as in Finder.
+    #expect(FileCommands.compress.chords.isEmpty)
+    #expect(FileCommands.bindings.count == expected.count + 1)
 }
 
 // MARK: Commander F-key preset

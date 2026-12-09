@@ -89,11 +89,19 @@ public enum SelectionCommands: CommandSet {
 
     /// Type-to-select: selects the first row in display order whose name starts with `query`,
     /// alone, with the cursor on it. Returns false and leaves the selection as it is when no
-    /// row matches.
+    /// row matches. With folders expanded, the rows of every folder the list's tree shows.
     @MainActor
     public static func selectFirstRow(startingWith query: String, in context: CommandContext)
         -> Bool
     {
+        if let tree = context.pane.tree {
+            guard let item = TypeSelect.firstItem(startingWith: query, in: tree),
+                let listing = tree.listing(of: item.pane)
+            else { return false }
+            let name = ExactName(listing[item.row].name)
+            item.pane.select(Selection([name], cursor: name), as: .typing)
+            return true
+        }
         guard let listing = context.pane.state.listing,
             let row = TypeSelect.firstRow(startingWith: query, in: listing)
         else { return false }

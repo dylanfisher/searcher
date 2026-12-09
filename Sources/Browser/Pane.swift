@@ -122,6 +122,7 @@ public final class Pane {
     var onTabChange: (@MainActor () -> Void)?
 
     func reportChange() {
+        listTree?.ownerDidChange()
         onChange?()
         onTabChange?()
     }
@@ -133,9 +134,23 @@ public final class Pane {
     /// For a column's pane, the trail it is in. Its Open, Go to parent, Back and Forward act on
     /// the trail and its owner, and it never navigates itself.
     public internal(set) weak var containingTrail: ColumnTrail?
+    /// The list's expanded folders: nil until the first expand, and in column mode, so the
+    /// list without one shows its own rows alone (0148-list-tree.md).
+    public private(set) var listTree: ListTree?
+    /// For an expanded folder's pane, the tree it is a branch of.
+    public internal(set) weak var containingTree: ListTree?
+    /// The tree this pane is in: its own list's, or the one it is a branch of.
+    var tree: ListTree? { containingTree ?? listTree }
+    /// The pane whose folder the window shows: this one, or for an expanded folder's pane the
+    /// list pane it is expanded in. Navigation, sort, filter, view mode and the commands that
+    /// make items in the window's folder act on it (0148-list-tree.md).
+    public var listPane: Pane { containingTree?.owner ?? self }
     /// The pane keys and commands act on: this one in list mode, the focused column's in column
-    /// mode. Its rows, selection, sort and filter are the ones a key changes.
-    public var commandPane: Pane { columnTrail?.focused.pane ?? self }
+    /// mode. Its rows, selection, sort and filter are the ones a key changes. With folders
+    /// expanded, the pane holding the whole selection (`ListTree.selectionPane`), or this one
+    /// while the selection spans folders, whose commands read every folder's part through
+    /// `selectedItems(outermost:)`.
+    public var commandPane: Pane { columnTrail?.focused.pane ?? listTree?.selectionPane ?? self }
     /// The folder the window and the tab are titled after: in list mode the pane's; in column
     /// mode the folder selected alone in the focused column from the moment it is selected,
     /// else the focused column's, as Finder titles its windows
@@ -218,6 +233,7 @@ public final class Pane {
             for column in columnTrail?.columns ?? [] {
                 column.pane.isVisible = isVisible
             }
+            listTree?.ownerVisibilityDidChange()
             updateLoadPriority()
             if isVisible {
                 startSizeScan()
@@ -333,6 +349,16 @@ public final class Pane {
             listsNow: false)
     }
 
+    /// An expanded folder's pane at `location`, in `owner`'s list sort, listing it right away
+    /// behind the focused pane's loads, with `selection` to be selected once it's listed: a
+    /// restored one. `ListTree` makes it, as `ColumnTrail` makes a column's (0148-list-tree.md).
+    convenience init(branchAt location: Location, of owner: Pane, selecting selection: Selection) {
+        self.init(
+            location: location, service: owner.service, systemActions: owner.systemActions,
+            settings: owner.settings, sortedBy: owner.sortColumn, ascending: owner.sortAscending,
+            isFocused: false, selection: selection, viewMode: .list, rows: nil)
+    }
+
     /// Starts the first load of a pane made `waitingAt` its folder, unless one started already.
     func listIfWaiting() {
         guard load == nil, !isClosed else { return }
@@ -344,7 +370,9 @@ public final class Pane {
     /// rows bring them, and the full listing drops the ones the folder no longer has, as for any
     /// selection made before its rows arrive. In column mode the column at the folder selects
     /// them the same way, with the cursor where it was. A folder that isn't there shows the
-    /// missing state (`ListingState.missingFolder`).
+    /// missing state (`ListingState.missingFolder`). In list mode the saved folders are expanded
+    /// as their parents' rows list them, each selecting its saved names as its rows bring them
+    /// (`restoreTree`).
     public convenience init(
         restoring saved: TabState.PaneState, service: ListingService,
         systemActions: any SystemActions, settings: Settings
@@ -352,10 +380,19 @@ public final class Pane {
         self.init(
             location: saved.location, service: service, systemActions: systemActions,
             settings: settings, sortedBy: saved.sortColumn, ascending: saved.sortAscending,
-            isFocused: false, selection: Selection(saved.selection, cursor: saved.cursor),
+            isFocused: false,
+            selection: Selection(
+                saved.selection, cursor: saved.cursorFolder == nil ? saved.cursor : nil),
             viewMode: saved.viewMode, rows: nil)
         history = saved.history
         columnWidths = saved.columnWidths
+        let kept = KeptTree(
+            expanded: saved.expanded, selection: saved.nestedSelection, cursor: saved.cursor,
+            cursorFolder: saved.cursorFolder)
+        if saved.viewMode == .column, !saved.expanded.isEmpty {
+            columnKeptTree = (KeptTree(expanded: saved.expanded), saved.location, Selection())
+        }
+        restoreTree(kept)
     }
 
     /// Returns once the rows the listing cache keeps for the pane's folder, or for each column's
@@ -424,7 +461,9 @@ public final class Pane {
     /// a listing or a patch to land, which its rows lack. With `takingFocus` such a pane is
     /// focused already, so gaining the focus doesn't list it either. In column mode the new trail
     /// selects the focused column's selection in its column at the folder, as a restore does,
-    /// and its columns open by Name ascending. It has this pane's list sort and column widths.
+    /// and its columns open by Name ascending. It has this pane's list sort and column widths. In
+    /// list mode its tree has the folders this pane's has expanded, with their selection and the
+    /// cursor (`restoreTree`), expanded from the rows it has as their branches list.
     func copy(takingFocus: Bool) -> Pane {
         let rows: Listing? =
             if viewMode == .list, case .loaded(let listing) = state { listing } else { nil }
@@ -439,6 +478,7 @@ public final class Pane {
         if let folderVisits { pane.countVisits(in: folderVisits) }
         pane.copiedFrom = self
         pane.columnWidths = columnWidths
+        if let keptTree { pane.restoreTree(keptTree) }
         guard rows != nil else { return pane }
         pane.keptVolume = folderVolume.map { (location, $0) }
         pane.loadedAt = loadedAt
@@ -483,9 +523,14 @@ public final class Pane {
     /// pane is in.
     public func navigate(to location: Location, selection: Selection?) {
         precondition(containingTrail == nil, "a column navigates through its trail's owner")
+        if let tree = containingTree {
+            return tree.owner.navigate(to: location, selection: selection)
+        }
         guard location != self.location else {
             cancelGoToFolder()
-            if let selection { commandPane.select(selection) }
+            // The names are the folder's own: in list mode the list's rows, never an expanded
+            // folder's.
+            if let selection { (columnTrail?.focused.pane ?? self).select(selection) }
             reload()
             return
         }
@@ -500,9 +545,11 @@ public final class Pane {
     /// is part of the navigation, which is a barrier of the selection history, so it records no
     /// step (docs/decisions/0112-position-history.md).
     public func navigateSelectingFirstRow(to location: Location) {
+        if let tree = containingTree { return tree.owner.navigateSelectingFirstRow(to: location) }
         navigate(to: location)
         if let trail = columnTrail { return trail.selectFirstRowOnceListed() }
-        guard selection.isEmpty else { return }
+        // A selection in an expanded folder's rows is kept too.
+        guard !hasSelection else { return }
         selectsFirstRowAt = selectionVersion
         selectFirstRowIfWanted()
     }
@@ -514,15 +561,21 @@ public final class Pane {
         tab?.onNavigate?()
     }
 
-    /// A column's pane answers for its trail's owner, whose history it is.
-    public var canGoBack: Bool { containingTrail?.owner.canGoBack ?? history.canGoBack }
-    public var canGoForward: Bool { containingTrail?.owner.canGoForward ?? history.canGoForward }
+    /// A column's pane answers for its trail's owner, whose history it is, and an expanded
+    /// folder's for its list pane.
+    public var canGoBack: Bool {
+        (containingTrail?.owner ?? containingTree?.owner)?.canGoBack ?? history.canGoBack
+    }
+    public var canGoForward: Bool {
+        (containingTrail?.owner ?? containingTree?.owner)?.canGoForward ?? history.canGoForward
+    }
 
     /// Shows the folder the pane was in before this one, with the entry selected there when the
     /// pane left it. Does nothing at the start of the history. A folder gone since fails to
     /// list like any other.
     public func goBack() {
         if let trail = containingTrail { return trail.owner.goBack() }
+        if let tree = containingTree { return tree.owner.goBack() }
         guard let entry = history.back(from: here) else { return }
         show(entry)
     }
@@ -531,6 +584,7 @@ public final class Pane {
     /// the history.
     public func goForward() {
         if let trail = containingTrail { return trail.owner.goForward() }
+        if let tree = containingTree { return tree.owner.goForward() }
         guard let entry = history.forward(from: here) else { return }
         show(entry)
     }
@@ -538,15 +592,28 @@ public final class Pane {
     /// Shows `entry`'s folder, from Back or Forward, recording nothing. In column view a folder
     /// the trail shows is shown as it was left: its column takes the keys with the entry
     /// selected, and nothing is listed again (`ColumnTrail.show`). Any other folder starts the
-    /// trail again at it (0041-column-model.md).
+    /// trail again at it (0041-column-model.md). In list mode the folders expanded there are
+    /// expanded again as their parents' rows list them, with the cursor's entry selected in its
+    /// folder's rows.
     private func show(_ entry: History.Entry) {
-        guard let trail = columnTrail,
-            let column = trail.columns.first(where: { $0.pane.location == entry.location })
-        else { return move(to: entry.location, selecting: entry.selected) }
+        // The entry of the folder's own rows; an expanded folder's is no entry of it.
+        let selected = entry.cursorFolder == nil ? entry.selected : nil
+        guard let trail = columnTrail else {
+            move(to: entry.location, selecting: selected)
+            let nested = entry.cursorFolder.flatMap { folder in
+                entry.selected.map { [folder: Set([$0])] }
+            }
+            return restoreTree(
+                KeptTree(
+                    expanded: entry.expanded, selection: nested ?? [:], cursor: entry.selected,
+                    cursorFolder: entry.cursorFolder))
+        }
+        guard let column = trail.columns.first(where: { $0.pane.location == entry.location })
+        else { return move(to: entry.location, selecting: selected) }
         cancelGoToFolder()
         isSteppingHistory = true
         defer { isSteppingHistory = false }
-        trail.show(column, selecting: entry.selected)
+        trail.show(column, selecting: selected)
     }
 
     /// Set while Back, Forward or Undo and Redo Selection move the trail's focus, which is no
@@ -575,6 +642,11 @@ public final class Pane {
 
     // MARK: - View mode
 
+    /// In column mode, the list's tree as the switch to columns left it, with the list's folder
+    /// and its own rows' selection then, for the switch back; nil in list mode, or with nothing
+    /// expanded. `TabState` keeps its folders, so a pane restored in column mode has them too.
+    private(set) var columnKeptTree: (tree: KeptTree, location: Location, selection: Selection)?
+
     /// Switches between the list and columns. Columns start at the root of the pane's folder's
     /// volume and run down to a focused column at the folder, with the list's selection selected
     /// (`ColumnTrail`); the pane's own load and monitor stop and its rows go, since that
@@ -584,6 +656,12 @@ public final class Pane {
     /// several rows selected, so neither switch drops any, as in Finder. Neither is a step in the
     /// history; either drops the pane's selection steps, as a navigation does. Switching to the
     /// mode the pane is in does nothing.
+    ///
+    /// The list's expanded folders come back with the list, as Finder keeps them through a
+    /// switch to another view: those the list's rows list, kept below a collapsed one among
+    /// them (`restoreTree`). Back at the folder it left, with the names selected the columns
+    /// opened on, the list takes back its whole selection as it left it: its own rows', its
+    /// expanded folders', the cursor and the anchor.
     public func setViewMode(_ mode: ViewMode) {
         precondition(containingTrail == nil, "a column has no view mode of its own")
         guard mode != viewMode else { return }
@@ -591,23 +669,136 @@ public final class Pane {
         stopShareMount()
         switch mode {
         case .column:
+            let selection = selectionByName
+            columnKeptTree = keptTree.map { ($0, location, selection) }
+            closeListTree()
             stopListing()
             // The columns hold the rows now. The pane's own would only be sorted again on each
             // settings change and read by a view that should show the columns instead.
             show(.loading, after: .loaded(complete: true))
             viewMode = .column
-            columnTrail = ColumnTrail(owner: self, at: location, selecting: selectionByName)
+            columnTrail = ColumnTrail(owner: self, at: location, selecting: selection)
             reportChange()
         case .list:
             guard let trail = columnTrail else {
                 preconditionFailure("column mode without a trail")
             }
             let focused = trail.focused.pane
+            let selection = focused.selectionByName
+            let kept = columnKeptTree
+            columnKeptTree = nil
+            // The columns place their own cursor and anchor, so the names alone tell whether
+            // the selection is the one they opened on.
+            let isAsLeft =
+                kept.map {
+                    $0.location == focused.location && $0.selection.members == selection.members
+                } ?? false
             trail.close()
             columnTrail = nil
             viewMode = .list
-            move(to: focused.location, selection: focused.selectionByName)
+            move(
+                to: focused.location, selection: isAsLeft ? kept?.selection ?? selection : selection
+            )
+            guard let kept else { return }
+            restoreTree(isAsLeft ? kept.tree : KeptTree(expanded: kept.tree.expanded))
         }
+    }
+
+    // MARK: - Expanded folders
+
+    /// Expands the folder row `name` in this pane's rows into a branch of the list's tree,
+    /// making the tree at the first expand; with `all`, every folder below it too, each level as
+    /// its rows land. Does nothing for a row that isn't a folder (0148-list-tree.md).
+    public func expand(_ name: String, all: Bool = false) {
+        if let tree = containingTree { return tree.expand(name, in: self, all: all) }
+        precondition(
+            viewMode == .list && containingTrail == nil, "only a list pane expands folders")
+        if listTree == nil { listTree = ListTree(owner: self) }
+        listTree?.expand(name, in: self, all: all)
+    }
+
+    /// Collapses the expanded folder row `name` in this pane's rows, keeping the folders
+    /// expanded below it for the next expand unless `all` forgets them.
+    public func collapse(_ name: String, all: Bool = false) {
+        (containingTree ?? listTree)?.collapse(name, in: self, all: all)
+    }
+
+    /// Expands the selected folder rows of the list, in every folder of its tree, as → does in
+    /// list view; with `all`, every folder below them too, as Option-→ does. Packages, links
+    /// and files are left as they are.
+    public func expandSelectedFolders(all: Bool = false) {
+        let list = listPane
+        if let tree = list.listTree { return tree.expandSelectedFolders(all: all) }
+        for entry in list.selectedEntries where entry.type == .directory {
+            list.expand(entry.name, all: all)
+        }
+    }
+
+    /// Collapses the selected expanded folder rows of the list, in every folder of its tree, as
+    /// ← does in list view; with `all`, forgetting what was expanded below them, as Option-←
+    /// does. A selected row inside an expanded folder doesn't collapse that folder.
+    public func collapseSelectedFolders(all: Bool = false) {
+        listPane.listTree?.collapseSelectedFolders(all: all)
+    }
+
+    /// A list's tree as plain values, as a restore at launch, Back, a switch back from columns, a
+    /// split and a drag's spring back bring it to `restoreTree`.
+    struct KeptTree: Equatable {
+        /// The folders the tree remembers as expanded (`ListTree.expandedFolders`).
+        var expanded: Set<Location>
+        /// The names selected in each expanded folder's rows, by folder.
+        var selection: [Location: Set<ExactName>] = [:]
+        /// The cursor's entry and the expanded folder whose rows hold it; nil for the list's own
+        /// rows, whose selection holds the cursor.
+        var cursor: ExactName? = nil
+        var cursorFolder: Location? = nil
+        /// The anchor's entry and its expanded folder, as for the cursor. `TabState` and Back
+        /// keep no anchor.
+        var anchor: ExactName? = nil
+        var anchorFolder: Location? = nil
+    }
+
+    /// The list's tree as `restoreTree` takes it back; nil with no tree.
+    var keptTree: KeptTree? {
+        guard let tree = listTree else { return nil }
+        var selection: [Location: Set<ExactName>] = [:]
+        for branch in tree.branchPanes where !branch.selection.isEmpty {
+            selection[branch.location] = branch.selectedNames
+        }
+        let cursorPane = tree.cursorPane
+        let anchorPane = tree.anchorPane
+        let isNested = cursorPane !== self
+        let isAnchorNested = anchorPane !== self
+        return KeptTree(
+            expanded: tree.expandedFolders, selection: selection,
+            cursor: isNested ? cursorPane.selection.cursor : nil,
+            cursorFolder: isNested ? cursorPane.location : nil,
+            anchor: isAnchorNested ? anchorPane.selection.anchor : nil,
+            anchorFolder: isAnchorNested ? anchorPane.location : nil)
+    }
+
+    /// Expands `kept`'s folders, each as its parent's rows list it
+    /// (`ListTree.restore(expanded:selecting:)`), with its names selected in each expanded
+    /// folder's rows as they bring them, and its cursor in its cursor's folder's. Nothing in
+    /// column mode, or with no folder expanded.
+    func restoreTree(_ kept: KeptTree) {
+        guard viewMode == .list, !kept.expanded.isEmpty else { return }
+        var selections = kept.selection.mapValues { Selection($0, cursor: nil) }
+        for folder in Set([kept.cursorFolder, kept.anchorFolder].compactMap(\.self)) {
+            selections[folder] = Selection(
+                kept.selection[folder] ?? [],
+                cursor: folder == kept.cursorFolder ? kept.cursor : nil,
+                anchor: folder == kept.anchorFolder ? kept.anchor : nil)
+        }
+        let tree = ListTree(owner: self)
+        listTree = tree
+        tree.restore(expanded: kept.expanded, selecting: selections)
+    }
+
+    /// Closes every expanded folder's pane and drops the tree.
+    private func closeListTree() {
+        listTree?.close()
+        listTree = nil
     }
 
     /// The trail's focus or a column changed. The pane is in the focused column's folder, so the
@@ -730,9 +921,11 @@ public final class Pane {
         isClosed = true
         stopShareMount()
         stopListing()
+        closeListTree()
         columnTrail?.close()
         columnTrail = nil
         containingTrail = nil
+        containingTree = nil
         onChange = nil
         onTabChange = nil
         holdingTab = nil
@@ -762,6 +955,7 @@ public final class Pane {
         _ target: Location, then finish: @escaping @MainActor (ListingError?) -> Void
     ) {
         precondition(containingTrail == nil, "a column goes to a folder through its trail's owner")
+        if let tree = containingTree { return tree.owner.goToFolder(target, then: finish) }
         cancelGoToFolder()
         // The folder the pane is in is listed again, as a reload, keeping its monitor.
         guard target != location else {
@@ -849,9 +1043,18 @@ public final class Pane {
         finish(nil)
     }
 
-    /// The pane as it is, as History keeps it.
+    /// The pane as it is, as History keeps it: the cursor, in column mode the focused column's,
+    /// and in list mode its tree's, with the folder holding it and the folders expanded.
     private var here: History.Entry {
-        History.Entry(location: location, selected: commandPane.selection.cursor)
+        guard let tree = listTree else {
+            return History.Entry(
+                location: location, selected: (columnTrail?.focused.pane ?? self).selection.cursor)
+        }
+        let cursorPane = tree.cursorPane
+        return History.Entry(
+            location: location, selected: cursorPane.selection.cursor,
+            cursorFolder: cursorPane === self ? nil : cursorPane.location,
+            expanded: tree.expandedFolders)
     }
 
     /// Moves to `location` without touching the history, and lists it: in column mode, in a
@@ -889,6 +1092,7 @@ public final class Pane {
     /// (`isNavigation`).
     private func leave(for location: Location, selection: Selection, isNavigation: Bool = true) {
         if isNavigation, !isSpringing { tab?.paneDidNavigate(self) }
+        closeListTree()
         cancelGoToFolder()
         stopShareMount()
         loadedAt = nil
@@ -906,16 +1110,24 @@ public final class Pane {
     }
 
     /// Opens the selected folder in this pane, or hands the selected files to the system. With
-    /// several entries selected, folders are skipped and symbolic links count as files, which the
-    /// system resolves. A single selected link opens as what it points at does (`openLink`). A
-    /// package is a file here (docs/decisions/0093-packages-are-files.md).
-    public func openSelection() {
+    /// several entries selected, the folders go to `inNewTabs` in one call, in row order, and the
+    /// pane stays where it is; the rest go to the system in one `openFiles` call, in row order,
+    /// symbolic links among them unresolved. A single selected link opens as what it points at
+    /// does (`openLink`). A package is a file here (docs/decisions/0093-packages-are-files.md,
+    /// 0145-open-several-items.md).
+    public func openSelection(
+        inNewTabs: @MainActor ([Location]) -> Void = { folders in
+            preconditionFailure("this pane can't open \(folders) in new tabs")
+        }
+    ) {
         if selectedUnmountedShare != nil { return mountSelectedShare() }
-        openSelection(foldersIn: nil)
+        openSelection(foldersIn: nil, inNewTabs: inNewTabs)
     }
 
-    /// The one selected entry when it is a package; nil for any other selection.
+    /// The one selected entry when it is a package; nil for any other selection, one of rows
+    /// in several folders of the list's tree among them.
     public var selectedPackage: DirectoryEntry? {
+        guard selectedItemCount == 1 else { return nil }
         let entries = selectedEntries
         guard entries.count == 1, entries[0].type == .package else { return nil }
         return entries[0]
@@ -930,11 +1142,14 @@ public final class Pane {
         navigate(to: location.folderChild(named: package.name))
     }
 
-    /// Opens a single selected folder in `other`, which must not be a column. Any other
+    /// Opens a single selected folder in `other`, which must not be a column. Any other single
     /// selection opens as `openSelection` opens it, so a file goes to the system; Open in Other
-    /// Pane calls this for a folder only, and `openSelectedLink(asFolderIn:)` for a link.
+    /// Pane calls this for a folder only, and `openSelectedLink(asFolderIn:)` for a link. Several
+    /// selected items with a folder among them trap.
     public func openSelection(in other: Pane) {
-        openSelection(foldersIn: other)
+        openSelection(foldersIn: other) { folders in
+            preconditionFailure("Open in Other Pane ran on several items, among them \(folders)")
+        }
     }
 
     /// Opens the one selected link as a folder in the pane `other` returns, as Open opens a link
@@ -986,8 +1201,12 @@ public final class Pane {
         }
     }
 
-    private func openSelection(foldersIn other: Pane?) {
-        let entries = selectedEntries
+    private func openSelection(
+        foldersIn other: Pane?, inNewTabs: @MainActor ([Location]) -> Void
+    ) {
+        // Rows of several folders of the list's tree open each from its own folder.
+        let items = selectedItems(outermost: false)
+        let entries = items.map(\.entry)
         if entries.count == 1, entries[0].type == .directory {
             // A server's row opens only while its share is mounted where the row says.
             guard let folder = childLocation(of: entries[0]) else { return }
@@ -999,15 +1218,25 @@ public final class Pane {
         }
         if entries.count == 1, entries[0].type == .symbolicLink {
             // A link has no column, so a column opens it as the owner would: a link to a folder
-            // starts the trail again at the link.
-            (other ?? containingTrail?.owner ?? self).openLink(
+            // starts the trail again at the link. An expanded folder's link opens in the list.
+            (other ?? containingTrail?.owner ?? containingTree?.owner ?? self).openLink(
                 location.folderChild(named: entries[0].name))
             return
         }
-        // A share that isn't mounted has no file to open.
-        for entry in entries where entry.type != .directory {
-            if let file = childLocation(of: entry) { openFile(file) }
+        var folders: [Location] = []
+        var files: [URL] = []
+        for item in items {
+            let entry = item.entry
+            // A share that isn't mounted has nothing to open.
+            guard let child = item.pane.childLocation(of: entry) else { continue }
+            if entry.type == .directory {
+                folders.append(child)
+            } else {
+                files.append(URL(fileURLWithPath: child.folderPath, isDirectory: false))
+            }
         }
+        if !folders.isEmpty { inNewTabs(folders) }
+        if !files.isEmpty { systemActions.openFiles(files) }
     }
 
     /// Opens `link` as Go to folder would, so listing it is the check: a link to a folder moves
@@ -1056,7 +1285,7 @@ public final class Pane {
     }
 
     private func openFile(_ location: Location) {
-        systemActions.openFile(URL(fileURLWithPath: location.folderPath, isDirectory: false))
+        systemActions.openFiles([URL(fileURLWithPath: location.folderPath, isDirectory: false)])
     }
 
     /// Shows the place before this one in `ancestors`, with this one selected: the folder that
@@ -1065,6 +1294,7 @@ public final class Pane {
     /// first folder column at the home folder (`ColumnTrail.moveUp`).
     public func goToParent() {
         if let trail = containingTrail { return trail.moveUp() }
+        if let tree = containingTree { return tree.owner.goToParent() }
         let ancestors = ancestors
         guard ancestors.count > 1 else { return }
         navigate(to: ancestors[ancestors.count - 2], selecting: location.name)
@@ -1113,6 +1343,31 @@ public final class Pane {
     public var selectsUnmountedShare: Bool {
         guard case .server = location else { return false }
         return selectedEntries.contains { childLocation(of: $0) == nil }
+    }
+
+    /// The selected rows in the order the list shows them, each with the pane whose rows hold
+    /// it: in a list's tree, every folder's (`ListTree.selectedItems(outermost:)`), so a
+    /// command acts on each item's own path; otherwise this pane's own. With `outermost`, a row
+    /// inside a selected expanded folder is left out, since the folder holds it. Every command
+    /// that takes the selection reads it here (0148-list-tree.md).
+    public func selectedItems(outermost: Bool) -> [ListTree.SelectedItem] {
+        if let tree { return tree.selectedItems(outermost: outermost) }
+        guard let listing = state.listing else { return [] }
+        return selectedRows.map {
+            ListTree.SelectedItem(pane: self, listing: listing, row: $0, flatRow: $0)
+        }
+    }
+
+    /// How many rows are selected: in every folder of the list's tree, or this pane's. Reads
+    /// no entry.
+    public var selectedItemCount: Int {
+        tree?.selectedRows.count ?? selectedRows.count
+    }
+
+    /// Whether any row is selected: in any folder of the list's tree, or this pane's. Reads no
+    /// row, so a menu can ask it.
+    public var hasSelection: Bool {
+        tree?.hasSelection ?? !selection.isEmpty
     }
 
     // MARK: - Listing
@@ -1283,6 +1538,7 @@ public final class Pane {
     public func setSort(_ column: SortColumn, ascending: Bool) {
         sortColumn = column
         sortAscending = ascending
+        listTree?.setSort(column, ascending: ascending)
         startSortIfNeeded()
         reportChange()
     }
@@ -1291,6 +1547,8 @@ public final class Pane {
     /// as `setSort` sorts them; the rows change when that lands. A query typed before it lands
     /// starts its own, and the older result is dropped.
     public func setFilter(_ text: String) {
+        // An expanded folder's rows are never filtered: the list's filter shows its own rows.
+        if let tree = containingTree { return tree.owner.setFilter(text) }
         guard text != filter.text else { return }
         filter = NameFilter(text)
         namesToSelect = nil

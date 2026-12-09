@@ -181,7 +181,7 @@ public final class Favorites {
             case .folder:
                 pane.navigate(to: Location(path: path))
             case .file:
-                pane.systemActions.openFile(URL(fileURLWithPath: path, isDirectory: false))
+                pane.systemActions.openFiles([URL(fileURLWithPath: path, isDirectory: false)])
             case .missing, .unknown:
                 break
             }

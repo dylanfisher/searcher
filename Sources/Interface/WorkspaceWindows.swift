@@ -130,6 +130,9 @@ public final class WorkspaceWindows {
     /// The runs of the user's commands, each listed in the operations panel of the window that
     /// started it (docs/decisions/0141-config-commands.md). The app stops them as it quits.
     public let commandRuns: CommandRuns
+    /// Where every window's row menu finds its Quick Actions and how they run; nil for none
+    /// (docs/decisions/0147-quick-actions.md).
+    let quickActions: QuickActions?
     /// The ⌘K panel over other apps' Open and Save dialogs, listing the windows' folders and the
     /// favorites. Made on first use; it watches for its chords only once started
     /// (docs/decisions/0142-dialog-palette.md).
@@ -156,12 +159,12 @@ public final class WorkspaceWindows {
     /// `mountTable` is the app's one table: the one `service` lists servers from, when it has
     /// one, since each table made reads the mounts again on every mount event. `freeSpace`
     /// reads the volumes' free space for the status bars. `commandRuns` runs the user's
-    /// commands.
+    /// commands, and the Quick Actions in `quickActions`, which the row menus list.
     public init(
         service: ListingService, mountTable: MountTable, systemActions: any SystemActions,
         settings: Settings, folderSizes: FolderSizeService?, clipboard: any FileClipboard,
         store: WorkspaceStore?, cache: ListingCache? = nil, freeSpace: FreeSpace = FreeSpace(),
-        commandRuns: CommandRuns = CommandRuns()
+        commandRuns: CommandRuns = CommandRuns(), quickActions: QuickActions? = nil
     ) {
         precondition(
             service.mounts.map { $0 === mountTable } ?? true,
@@ -175,6 +178,7 @@ public final class WorkspaceWindows {
         self.cache = cache
         self.freeSpace = freeSpace
         self.commandRuns = commandRuns
+        self.quickActions = quickActions
         folderVisits = FolderVisits(store: store)
         favorites = Favorites(settings: settings)
         self.clipboard = CutState(clipboard: clipboard)
@@ -198,9 +202,13 @@ public final class WorkspaceWindows {
         // after one ends undoes it.
         let (finished, finishedFeed) = AsyncStream.makeStream(of: FileOperationQueue.Snapshot.self)
         self.finishedFeed = finishedFeed
+        let history = undoHistory
         fileOperations = FileOperationQueue(
             prompts: prompter.prompts, onChange: { feed.yield($0) },
-            onAnyFinish: { finishedFeed.yield($0) })
+            onAnyFinish: { finishedFeed.yield($0) },
+            willRun: { [weak history] id, operation in
+                await history?.willRun(operation, id: id)
+            })
         undoHistory.follow(finished)
         prompter.queue = fileOperations
         prompter.window = { [weak self] id in self?.questionWindow(for: id) }
@@ -1074,7 +1082,8 @@ public final class WorkspaceWindows {
             freeSpace: freeSpace, settings: settings,
             fileOperations: fileOperations,
             clipboard: clipboard, mountTable: mountTable, undoHistory: undoHistory,
-            openWith: openWith, commandRuns: commandRuns, folderVisits: folderVisits,
+            openWith: openWith, commandRuns: commandRuns, quickActions: quickActions,
+            folderVisits: folderVisits,
             frame: frame.map { Self.placed($0, on: screens()) },
             takePaneController: { [weak self] id, pane in self?.takePaneController(id, of: pane) },
             openSavedWorkspace: { [weak self] id in self?.open(savedWorkspace: id) })

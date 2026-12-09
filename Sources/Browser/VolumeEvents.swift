@@ -11,6 +11,13 @@ import Foundation
 public enum VolumeEvents {
     /// Every pane made, weakly, so a released pane leaves no entry behind once it is pruned.
     private static var panes: [WeakPane] = []
+    /// The entry count at which `add(_:)` next prunes the released panes: twice the count left by
+    /// the last prune, so each pane added costs a constant share of the prunes. Expand All in a
+    /// list adds a pane per folder, thousands at once (0148-list-tree.md).
+    private static var panesToPruneAt = fewestPanesToPruneAt
+    private static let fewestPanesToPruneAt = 16
+    /// How many times `add(_:)` has pruned the released panes. Tests read it.
+    private(set) static var panePrunes = 0
     /// Every operation queue made, weakly. Queues are made off the main actor too, so the list
     /// has a lock of its own.
     private nonisolated static let queues = QueueList()
@@ -24,7 +31,11 @@ public enum VolumeEvents {
     private static var freeSpaces: [WeakFreeSpace] = []
 
     static func add(_ pane: Pane) {
-        panes.removeAll { $0.pane == nil }
+        if panes.count >= panesToPruneAt {
+            panes.removeAll { $0.pane == nil }
+            panePrunes += 1
+            panesToPruneAt = max(fewestPanesToPruneAt, 2 * panes.count)
+        }
         panes.append(WeakPane(pane: pane))
     }
 

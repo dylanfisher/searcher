@@ -27,6 +27,9 @@ public actor FileOperationQueue {
     /// How the folder a drop's promised files are written to starts its name; the rest is a
     /// UUID.
     static let dropFolderPrefix = ".searcher-drop-"
+    /// How the folder a compress writes its archive in, beside its items, starts its name; the
+    /// rest is a UUID (docs/decisions/0146-compress.md).
+    static let compressFolderPrefix = ".searcher-compress-"
 
     public struct ID: Hashable, Comparable, Sendable, CustomStringConvertible {
         let value: Int
@@ -76,6 +79,13 @@ public actor FileOperationQueue {
         ) throws -> CopyProgress
         func pause()
         func resume()
+        func cancel()
+    }
+
+    /// What a compress archives with: `ZipArchiver` outside tests. One serves one operation, and
+    /// `cancel` acts on it from any thread while `zip` blocks its own.
+    public protocol Archiver: AnyObject, Sendable {
+        func zip(_ source: String, keepingParent: Bool, to archive: String) throws
         func cancel()
     }
 
@@ -160,6 +170,19 @@ public actor FileOperationQueue {
         var writeTags:
             @Sendable ([String], String) throws(FileOperationError) -> FileOperationError? =
                 FinderTags.set(entries:at:)
+        var makeArchiver: @Sendable () -> any Archiver = { ZipArchiver() }
+        /// Clones the item at the first path to the second; false where the volume can't
+        /// (`FileCopier.clone`).
+        var clone: @Sendable (String, String) throws(FileOperationError) -> Bool =
+            FileCopier.clone(_:to:)
+        /// Deletes an item the queue made with whatever is in it, read-only folders and
+        /// locked files included (`Trasher.deleteMadeItem`).
+        var deleteMade: @Sendable (String) throws(FileOperationError) -> Void =
+            Trasher.deleteMadeItem
+        /// Deletes the source of a move to another volume whole or not at all
+        /// (`Trasher.deleteWhole`).
+        var deleteWhole: @Sendable (String) throws(FileOperationError) -> Void =
+            Trasher.deleteWhole
 
         static let real = FileSystem(
             volumeOf: VolumeIdentity.init(path:),
@@ -186,6 +209,9 @@ public actor FileOperationQueue {
     let prompts: Prompts
     private let onChange: @Sendable ([Snapshot]) -> Void
     private let onAnyFinish: @Sendable (Snapshot) -> Void
+    /// Runs as each operation starts, before it changes anything, and the operation waits for
+    /// it: the undo history hears of the renames it is about to make (`UndoHistory.willRun`).
+    private let willRun: @Sendable (ID, FileOperation) async -> Void
     /// Time since the queue was made, on its clock.
     private let elapsed: @Sendable () -> Duration
     /// Sleeps until the given time since the queue was made.
@@ -272,22 +298,25 @@ public actor FileOperationQueue {
     /// unmount.
     public init(
         prompts: Prompts, onChange: @escaping @Sendable ([Snapshot]) -> Void,
-        onAnyFinish: @escaping @Sendable (Snapshot) -> Void = { _ in }
+        onAnyFinish: @escaping @Sendable (Snapshot) -> Void = { _ in },
+        willRun: @escaping @Sendable (ID, FileOperation) async -> Void = { _, _ in }
     ) {
         self.init(
             fileSystem: .real, prompts: prompts, clock: ContinuousClock(), onChange: onChange,
-            onAnyFinish: onAnyFinish)
+            onAnyFinish: onAnyFinish, willRun: willRun)
     }
 
     init<C: Clock<Duration>>(
         fileSystem: FileSystem, prompts: Prompts, clock: C,
         onChange: @escaping @Sendable ([Snapshot]) -> Void,
-        onAnyFinish: @escaping @Sendable (Snapshot) -> Void = { _ in }
+        onAnyFinish: @escaping @Sendable (Snapshot) -> Void = { _ in },
+        willRun: @escaping @Sendable (ID, FileOperation) async -> Void = { _, _ in }
     ) {
         self.fileSystem = fileSystem
         self.prompts = prompts
         self.onChange = onChange
         self.onAnyFinish = onAnyFinish
+        self.willRun = willRun
         let start = clock.now
         elapsed = { start.duration(to: clock.now) }
         sleepUntil = { offset in
@@ -339,7 +368,8 @@ public actor FileOperationQueue {
             let inUse = pathInUse(by: operation)
             let entry = Entry(
                 id: id, operation: operation, workspace: workspace,
-                copier: fileSystem.makeCopier(), onFinish: onFinish)
+                copier: fileSystem.makeCopier(), archiver: fileSystem.makeArchiver(),
+                onFinish: onFinish)
             entries.append(entry)
             if let inUse {
                 finish(entry, as: .refused(.inUse(path: inUse)))
@@ -404,13 +434,14 @@ public actor FileOperationQueue {
     }
 
     /// Stops the operation: one still being planned, waiting for an answer or waiting in its
-    /// lane finishes at once and never starts, and a running one stops at its copy's next block
-    /// or before its next item. Items finished stay. Does nothing to an operation that has
+    /// lane finishes at once and never starts, and a running one stops at its copy's next block,
+    /// as its archiver ends its run, or before its next item. Items finished stay. Does nothing to an operation that has
     /// finished.
     public func cancel(_ id: ID) {
         guard let entry = unfinished(id), !entry.control.isCancelled else { return }
         entry.control.cancel()
         entry.copier.cancel()
+        entry.archiver.cancel()
         // A running one finishes in `run`, once its copy or its item stops.
         if entry.pendingAnswer != nil {
             answer(id, nil)
@@ -460,6 +491,7 @@ public actor FileOperationQueue {
             entry.volumeGone = gone
             entry.control.cancel()
             entry.copier.cancel()
+            entry.archiver.cancel()
             // A running one fails in `run`, once its copy or its item stops.
             if entry.pendingAnswer != nil {
                 answer(entry.id, nil)
@@ -570,8 +602,8 @@ public actor FileOperationQueue {
         return errors
     }
 
-    /// Removes the empty staging and drop folders in `folder` that this queue isn't using,
-    /// which a crash or a quit that ran out of time left (docs/decisions/0065-operation-queue.md).
+    /// Removes the empty staging, drop and compress folders in `folder` that this queue isn't
+    /// using, which a crash or a quit that ran out of time left (docs/decisions/0065-operation-queue.md).
     /// Only with `removeEmptyFolder`, so a folder with anything in it, such as an item a crash
     /// left staged or a folder another Searcher is filling, stays for the user. A folder that
     /// can't be listed, such as a symlink, isn't swept; the call that follows the sweep reports
@@ -586,9 +618,9 @@ public actor FileOperationQueue {
             return
         }
         for name in names
-        where (name.hasPrefix(stagingFolderPrefix) || name.hasPrefix(dropFolderPrefix))
-            && !liveFolders.contains(name)
-        {
+        where [stagingFolderPrefix, dropFolderPrefix, compressFolderPrefix].contains(where: {
+            name.hasPrefix($0)
+        }) && !liveFolders.contains(name) {
             do {
                 try fileSystem.removeEmptyFolder(join(folder, name))
             } catch {
@@ -642,7 +674,8 @@ public actor FileOperationQueue {
         takeIn()
         let entry = Entry(
             id: intake.reserveID(), operation: operation, workspace: Self.workspace,
-            copier: fileSystem.makeCopier(), onFinish: { _ in })
+            copier: fileSystem.makeCopier(), archiver: fileSystem.makeArchiver(),
+            onFinish: { _ in })
         entry.errors = errors
         entry.progress.itemCount = errors.count
         entry.progress.itemsDone = errors.count
@@ -746,8 +779,8 @@ public actor FileOperationQueue {
             switch entry.operation {
             case .copy: .copy
             case .move: .move
-            case .trash, .rename, .newFolder, .duplicate, .deleteImmediately, .receive, .undo,
-                .toggleTag:
+            case .trash, .rename, .newFolder, .duplicate, .compress, .deleteImmediately, .receive,
+                .undo, .toggleTag:
                 nil
             }
         var forAll: ConflictResolution.Choice?
@@ -829,6 +862,7 @@ public actor FileOperationQueue {
         guard let entry = unfinished(id), let plan = entry.plan else {
             preconditionFailure("\(id) started without a plan")
         }
+        await willRun(id, entry.operation)
         var leftBehind: FileOperationError?
         var wasCancelled = false
         let isTrash = if case .trash = entry.operation { true } else { false }
@@ -862,6 +896,7 @@ public actor FileOperationQueue {
             let operation = entry.operation
             let fileSystem = fileSystem
             let copier = entry.copier
+            let archiver = entry.archiver
             let control = entry.control
             let choice = entry.choices[index]
             let deletesWithoutTrash = entry.deletesWithoutTrash
@@ -876,7 +911,7 @@ public actor FileOperationQueue {
                     undoStep: undoStep, isFromDrop: isFromDrop, addsTag: addsTag,
                     fileSystem: fileSystem,
                     identify: identify, liveFolders: liveFolders, copier: copier,
-                    control: control
+                    archiver: archiver, control: control
                 ) { progress in
                     // The ticker reads it; a call into the actor per report would be one every
                     // 0.5 ms at full speed.
@@ -1060,7 +1095,8 @@ public actor FileOperationQueue {
         if staged.movesWithin {
             try fileSystem.move(staged.stagedItem, staged.source)
         } else {
-            try fileSystem.deletePermanently(staged.stagedItem)
+            // A copy keeps its source's modes and flags, read-only folders included.
+            try fileSystem.deleteMade(staged.stagedItem)
         }
         try fileSystem.deletePermanently(staged.staging)
     }
@@ -1183,7 +1219,8 @@ public actor FileOperationQueue {
                     FileOperationError(reason: .changedDuringMove, path: source, errno: nil),
                     copyIsThere: true)
             }
-            try fileSystem.deletePermanently(source)
+            // All or nothing: a locked item keeps the whole source, not part of it.
+            try fileSystem.deleteWhole(source)
         } catch is CancellationError {
             return .cancelled
         } catch let error as FileOperationError {
@@ -1238,8 +1275,8 @@ public actor FileOperationQueue {
         choice: ConflictResolution.Choice?, deletesWithoutTrash: Bool,
         undoStep: FileOperation.UndoStep?, isFromDrop: Bool, addsTag: Bool,
         fileSystem: FileSystem,
-        identify: Identifier, liveFolders: LiveFolders, copier: any Copier, control: Control,
-        progress: @escaping (CopyProgress) -> Void
+        identify: Identifier, liveFolders: LiveFolders, copier: any Copier,
+        archiver: any Archiver, control: Control, progress: @escaping (CopyProgress) -> Void
     ) -> ItemOutcome {
         guard control.waitWhilePaused() else { return .cancelled(leftBehind: nil) }
         let source = item.source
@@ -1410,6 +1447,10 @@ public actor FileOperationQueue {
                 let folder = try fileSystem.makeUntitledFolder(source)
                 return .done(
                     [.created(folder, from: .newFolder)], copied: CopyProgress(bytes: 0, files: 0))
+            case .compress(let sources):
+                return compress(
+                    sources, to: nil, fileSystem: fileSystem, liveFolders: liveFolders,
+                    copier: copier, archiver: archiver, control: control, progress: progress)
             case .toggleTag(let tag, _):
                 // Read again as it runs, so a tag another app gave the item since the plan read
                 // it stays.
@@ -1445,6 +1486,10 @@ public actor FileOperationQueue {
                 case .make(let path, .copy(let from)):
                     return .done(
                         [.created(path, from: .copy(of: from))], copied: try copy(to: path))
+                case .make(let path, .compress(let sources)):
+                    return compress(
+                        sources, to: path, fileSystem: fileSystem, liveFolders: liveFolders,
+                        copier: copier, archiver: archiver, control: control, progress: progress)
                 case .make(let path, .newFolder):
                     let made = try fileSystem.makeFolder(
                         lastComponent(of: path),
@@ -1486,13 +1531,114 @@ public actor FileOperationQueue {
         }
     }
 
+    /// Makes the zip archive of `sources`, all in one folder, beside them: at the path `exact`
+    /// for a redo, otherwise at the first free name `UniqueName.archive` gives, picked once the
+    /// archive is whole. Everything is written in a new hidden folder beside the items, which
+    /// goes once the archive has moved out of it, or on a cancel or a failure, so either leaves
+    /// nothing. One file or folder is archived from where it is; several items, or a link, are
+    /// archived from copies made in that folder, since ditto archives one item and follows a
+    /// link it is given. Each copy is a clone where the volume can make one, which writes no
+    /// data and keeps a read-only folder whole, and a `copier` copy elsewhere. Runs on a
+    /// `BlockingCallThread` (docs/decisions/0146-compress.md).
+    private static func compress(
+        _ sources: [String], to exact: String?, fileSystem: FileSystem, liveFolders: LiveFolders,
+        copier: any Copier, archiver: any Archiver, control: Control,
+        progress: @escaping (CopyProgress) -> Void
+    ) -> ItemOutcome {
+        let none = CopyProgress(bytes: 0, files: 0)
+        guard let first = sources.first else { return .done([], copied: none) }
+        let folder = exact.map { parentPath(of: $0) } ?? parentPath(of: first)
+        let name = compressFolderPrefix + UUID().uuidString
+        // Live before it exists, so a sweep on another thread never finds it unclaimed.
+        liveFolders.insert(name)
+        defer { liveFolders.remove(name) }
+        sweep(folder, liveFolders: liveFolders, fileSystem: fileSystem)
+        let staging: String
+        do {
+            staging = try fileSystem.makeFolder(name, folder)
+        } catch {
+            // Named by the folder, not by the hidden name it couldn't make there.
+            return .failed(
+                FileOperationError(reason: error.reason, path: folder, errno: error.errno),
+                changes: [])
+        }
+        /// Removes the staging folder with whatever is in it, copies of read-only folders and
+        /// locked files included, then ends as `outcome` or, if it can't be removed, with that
+        /// error.
+        func cleared(_ outcome: ItemOutcome) -> ItemOutcome {
+            do {
+                try fileSystem.deleteMade(staging)
+            } catch {
+                switch outcome {
+                case .cancelled(_, let changes):
+                    return .cancelled(leftBehind: error, changes: changes)
+                case .done(let changes, _), .failed(_, let changes):
+                    return .failed(error, changes: changes)
+                case .needsDelete: preconditionFailure("a compress asked about deleting")
+                }
+            }
+            return outcome
+        }
+        do {
+            let source: String
+            let keepsParent: Bool
+            if sources.count == 1, let item = try fileSystem.inspect(first),
+                item.isFolder || item.bytes != nil
+            {
+                source = first
+                keepsParent = item.isFolder
+            } else {
+                source = try fileSystem.makeFolder("items", staging)
+                for item in sources {
+                    guard control.waitWhilePaused() else { throw CancellationError() }
+                    let copy = join(source, lastComponent(of: item))
+                    // A clone writes no data; a volume that can't clone gets a copy.
+                    if try !fileSystem.clone(item, copy) {
+                        _ = try copier.copy(item, to: copy, progress: progress)
+                    }
+                }
+                keepsParent = false
+            }
+            guard control.waitWhilePaused() else { throw CancellationError() }
+            let written = join(staging, "Archive.zip")
+            do {
+                try archiver.zip(source, keepingParent: keepsParent, to: written)
+            } catch let error as FileOperationError {
+                guard case .archiveFailed = error.reason else { throw error }
+                // Named by what the user chose, not by the hidden copies it read.
+                throw FileOperationError(
+                    reason: error.reason, path: sources.count == 1 ? first : folder,
+                    errno: error.errno)
+            }
+            let destination =
+                try exact
+                ?? join(
+                    folder,
+                    UniqueName.archive(of: sources.map { lastComponent(of: $0) }) {
+                        name throws(FileOperationError) in try fileSystem.isTaken(name, folder)
+                    })
+            try fileSystem.move(written, destination)
+            return cleared(
+                .done([.created(destination, from: .compress(of: sources))], copied: none))
+        } catch is CancellationError {
+            return cleared(.cancelled(leftBehind: nil))
+        } catch let error as FileOperationError {
+            // A copy stopped by a cancel throws what it couldn't remove; that goes with the
+            // staging folder.
+            if control.isCancelled { return cleared(.cancelled(leftBehind: nil)) }
+            return cleared(.failed(error, changes: []))
+        } catch {
+            preconditionFailure("compressing \(sources) threw \(error)")
+        }
+    }
+
     /// A full volume or one that stopped answering fails every item after it too, so the
     /// operation stops there.
     private static func stopsOperation(_ error: FileOperationError) -> Bool {
         switch error.reason {
         case .noSpace, .unreachable: true
         case .permissionDenied, .sourceGone, .exists, .crossVolume, .noTrash, .invalidName,
-            .notTheSameItem, .tagsChanged, .changedDuringMove, .other:
+            .notTheSameItem, .tagsChanged, .changedDuringMove, .archiveFailed, .other:
             false
         }
     }
@@ -1553,8 +1699,8 @@ public actor FileOperationQueue {
     private static func paths(of operation: FileOperation) -> [String] {
         switch operation {
         case .copy(let sources, let folder), .move(let sources, let folder): sources + [folder]
-        case .trash(let paths), .duplicate(let paths), .deleteImmediately(let paths),
-            .toggleTag(_, let paths):
+        case .trash(let paths), .duplicate(let paths), .compress(let paths),
+            .deleteImmediately(let paths), .toggleTag(_, let paths):
             paths
         case .rename(let path, _): [path]
         case .newFolder(let folder), .receive(_, _, let folder): [folder]
@@ -1629,6 +1775,7 @@ public actor FileOperationQueue {
         /// The workspace whose window queued it, if any.
         let workspace: UUID?
         let copier: any Copier
+        let archiver: any Archiver
         let control = Control()
         let onFinish: @Sendable (Snapshot) -> Void
         /// The phase without a pause; a snapshot shows `paused` while `isPaused`.
@@ -1651,12 +1798,13 @@ public actor FileOperationQueue {
 
         init(
             id: ID, operation: FileOperation, workspace: UUID?, copier: any Copier,
-            onFinish: @escaping @Sendable (Snapshot) -> Void
+            archiver: any Archiver, onFinish: @escaping @Sendable (Snapshot) -> Void
         ) {
             self.id = id
             self.operation = operation
             self.workspace = workspace
             self.copier = copier
+            self.archiver = archiver
             self.onFinish = onFinish
         }
 
@@ -1696,10 +1844,11 @@ public actor FileOperationQueue {
                 let id = ID(next)
                 next += 1
                 workspaces[id] = workspace
-                // A copy or a duplicate always copies, so it is settled from the start.
+                // A copy, a duplicate or a compress always writes a whole new item, which can
+                // take minutes, so it is settled from the start.
                 open[id] =
                     switch operation {
-                    case .copy, .duplicate: true
+                    case .copy, .duplicate, .compress: true
                     case .move, .trash, .rename, .newFolder, .deleteImmediately, .receive, .undo,
                         .toggleTag:
                         false
@@ -1835,3 +1984,4 @@ public actor FileOperationQueue {
 }
 
 extension FileCopier: FileOperationQueue.Copier {}
+extension ZipArchiver: FileOperationQueue.Archiver {}

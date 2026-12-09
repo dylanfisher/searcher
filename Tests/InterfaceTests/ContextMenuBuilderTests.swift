@@ -208,6 +208,8 @@ private func selectedNames(_ pane: Pane) -> Set<String> {
     #expect(ContextMenuBuilder.symbols[ViewCommands.toggleQuickLook.id] == "eye")
     #expect(ContextMenuBuilder.symbols[FileCommands.rename.id] == "pencil")
     #expect(ContextMenuBuilder.symbols[FileCommands.duplicate.id] == "plus.square.on.square")
+    // Finder's binary names "zipper.page", the macOS 15 name of "doc.zipper".
+    #expect(ContextMenuBuilder.symbols[FileCommands.compress.id] == "doc.zipper")
     #expect(ContextMenuBuilder.symbols[ClipboardCommands.copy.id] == "doc.on.doc")
     #expect(ContextMenuBuilder.symbols[FileCommands.moveToTrash.id] == "trash")
     #expect(ContextMenuBuilder.symbols[FileCommands.newFolder.id] == "folder.badge.plus")

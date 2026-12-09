@@ -128,8 +128,8 @@ extension BenchCase {
     /// The bench opens nothing.
     @MainActor
     final class NoSystemActions: SystemActions {
-        func openFile(_ url: URL) {
-            preconditionFailure("the bench asked to open \(url.path)")
+        func openFiles(_ urls: [URL]) {
+            preconditionFailure("the bench asked to open \(urls.map(\.path))")
         }
 
         func openURL(_ url: URL) {

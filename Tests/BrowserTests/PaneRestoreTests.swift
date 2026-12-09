@@ -561,3 +561,123 @@ private func savedWidths() -> ColumnWidths {
     #expect(pane.columnWidth(of: trail.focused.pane) == Settings.defaultColumnWidth)
     pane.close()
 }
+
+// MARK: Expanded folders
+
+/// `/r` with `docs` holding `sub` and `x.txt`, `sub` holding `deep.txt` and `deeper.txt`, and
+/// `other` holding `inside`.
+private let treeFolders: [String: GatedLister.Outcome] = [
+    "/r": .batches([[folder("docs"), folder("other"), file("a.txt")]]),
+    "/r/docs": .batches([[folder("sub"), file("x.txt")]]),
+    "/r/docs/sub": .batches([[file("deep.txt"), file("deeper.txt")]]),
+    "/r/other": .batches([[folder("inside")]]),
+    "/r/other/inside": .batches([[file("i.txt")]]),
+]
+
+/// The rows `pane`'s tree shows, each name indented two spaces per level.
+@MainActor
+private func shownRows(_ pane: Pane) -> [String] {
+    guard let tree = pane.listTree else { return [] }
+    return (0..<tree.count).compactMap { flat in
+        let item = tree.item(atRow: flat)
+        guard let listing = tree.listing(of: item.pane) else { return nil }
+        return String(repeating: "  ", count: item.depth) + listing[item.row].name
+    }
+}
+
+/// A list restored with two levels expanded shows them as their parents' rows list them, with
+/// the nested row selected under the cursor; a folder kept below a collapsed one stays
+/// collapsed until its parent expands.
+@MainActor @Test func aRestoredListExpandsItsFoldersAndSelectsTheNestedRow() async throws {
+    let lister = GatedLister(treeFolders)
+    lister.releaseAll()
+    let sub = Location(path: "/r/docs/sub")
+    let state = TabState.PaneState(
+        location: Location(path: "/r"), viewMode: .list, history: History(), selection: [],
+        cursor: ExactName("deeper.txt"), sortColumn: .name, sortAscending: true,
+        columnWidths: ColumnWidths(),
+        expanded: [Location(path: "/r/docs"), sub, Location(path: "/r/other/inside")],
+        nestedSelection: [sub: [ExactName("deeper.txt")]], cursorFolder: sub)
+    let pane = restored(state, lister: lister)
+
+    await settle { shownRows(pane).count == 7 }
+    #expect(
+        shownRows(pane) == [
+            "a.txt", "docs", "  sub", "    deep.txt", "    deeper.txt", "  x.txt", "other",
+        ])
+    let tree = try #require(pane.listTree)
+    await settle { tree.cursorRow == 4 }
+    #expect(tree.selectedRows == [4])
+    #expect(tree.cursorPane.location == sub)
+    pane.expand("other")
+    await settle { shownRows(pane).count == 9 }
+    #expect(shownRows(pane).suffix(3) == ["other", "  inside", "    i.txt"])
+    pane.close()
+}
+
+/// A pane restored in column mode keeps the expanded folders it was saved with, and saves them
+/// again, so a switch to the list shows them.
+@MainActor @Test func aPaneRestoredInColumnsShowsItsFoldersInTheList() async throws {
+    let lister = GatedLister(treeFolders.merging(["/": .batches([[folder("r")]])]) { $1 })
+    lister.releaseAll()
+    let docs = Location(path: "/r/docs")
+    let state = TabState.PaneState(
+        location: Location(path: "/r"), viewMode: .column, history: History(), selection: [],
+        cursor: nil, sortColumn: .name, sortAscending: true, columnWidths: ColumnWidths(),
+        expanded: [docs])
+    let pane = restored(state, lister: lister)
+    let tab = Tab(pane: pane)
+    #expect(tab.state.panes.values.first?.expanded == [docs])
+
+    pane.setViewMode(.list)
+
+    await settle { shownRows(pane).count == 5 }
+    #expect(shownRows(pane) == ["a.txt", "docs", "  sub", "  x.txt", "other"])
+    tab.close()
+}
+
+/// A selection made before the restored folders open is the user's: the saved selection in
+/// them is dropped.
+@MainActor @Test func aSelectionMadeBeforeTheRestoredFoldersOpenIsKept() async throws {
+    let lister = GatedLister(treeFolders)
+    lister.release("/r/docs")
+    let docs = Location(path: "/r/docs")
+    let state = TabState.PaneState(
+        location: Location(path: "/r"), viewMode: .list, history: History(), selection: [],
+        cursor: ExactName("x.txt"), sortColumn: .name, sortAscending: true,
+        columnWidths: ColumnWidths(), expanded: [docs],
+        nestedSelection: [docs: [ExactName("x.txt")]], cursorFolder: docs)
+    let pane = restored(state, lister: lister)
+
+    pane.select(Selection([ExactName("a.txt")], cursor: ExactName("a.txt")))
+    lister.release("/r")
+
+    await settle { shownRows(pane).count == 5 && pane.selection.isSettled }
+    let tree = try #require(pane.listTree)
+    await settle { tree.cursorRow == 0 }
+    #expect(tree.selectedRows == [0])
+    #expect(tree.cursorPane === pane)
+    pane.close()
+}
+
+/// A restore whose expanded folder is gone shows the rest expanded, and forgets the gone one
+/// with the folders kept below it. A folder not under the list's is dropped, and one that is a
+/// file now is forgotten.
+@MainActor @Test func aRestoreWhoseExpandedFolderIsGoneShowsTheRest() async throws {
+    let lister = GatedLister(treeFolders)
+    lister.releaseAll()
+    let state = TabState.PaneState(
+        location: Location(path: "/r"), viewMode: .list, history: History(), selection: [],
+        cursor: nil, sortColumn: .name, sortAscending: true, columnWidths: ColumnWidths(),
+        expanded: [
+            Location(path: "/r/docs"), Location(path: "/r/gone"), Location(path: "/r/gone/in"),
+            Location(path: "/elsewhere/r"), Location(path: "/r"), Location(path: "/r/a.txt"),
+        ])
+    let pane = restored(state, lister: lister)
+
+    await settle { shownRows(pane).count == 5 }
+    await drainMainQueue()
+    #expect(shownRows(pane) == ["a.txt", "docs", "  sub", "  x.txt", "other"])
+    #expect(try #require(pane.listTree).expandedFolders == [Location(path: "/r/docs")])
+    pane.close()
+}

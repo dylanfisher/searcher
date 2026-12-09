@@ -31,7 +31,9 @@ public enum NavigationCommands: CommandSet {
                 open, isEnabled: { canOpen($0.pane) },
                 run: { context in
                     guard canOpen(context.pane) else { return }
-                    context.pane.openSelection()
+                    context.pane.openSelection(inNewTabs: { folders in
+                        WindowCommands.openInNewTabs(folders, in: context)
+                    })
                 }),
             CommandBinding(
                 showPackageContents, isEnabled: { $0.pane.selectedPackage != nil },
@@ -57,8 +59,9 @@ public enum NavigationCommands: CommandSet {
         ]
     }
 
-    /// Whether Open acts on `pane`'s selection: each selected row has a location, or the one
-    /// selected is a share that can be mounted.
+    /// Whether Open acts on `pane`'s selection: each row has a location, or the one selected
+    /// is a share that can be mounted. Rows of several folders of a list's tree each open from
+    /// their own folder (0148-list-tree.md).
     @MainActor private static func canOpen(_ pane: Pane) -> Bool {
         !pane.selectsUnmountedShare || pane.selectedUnmountedShare != nil
     }

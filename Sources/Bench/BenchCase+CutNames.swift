@@ -20,10 +20,11 @@ extension BenchCase {
         },
     ]
 
-    /// Every W2 entry's file URL.
+    /// Every top-level W2 entry's file URL.
     private static let cutNamesURLs: [URL] = {
         let folder = Fixture(.w2).path
-        return Fixture(.w2).entries.map { folder.appending(path: $0.path) }
+        return Fixture(.w2).entries.filter { !$0.path.contains("/") }
+            .map { folder.appending(path: $0.path) }
     }()
 
     @MainActor

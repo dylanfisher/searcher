@@ -285,7 +285,8 @@ private struct TextFieldWindow {
     let view = try #require(menu.items.first { $0.title == "View" }?.submenu)
     #expect(
         view.items.filter { !$0.isHidden }.map(\.title) == [
-            "as List", "as Columns", "Columns Start at Home Folder", "", "Show Sidebar",
+            "as List", "as Columns", "Columns Start at Home Folder", "", "Expand All",
+            "Collapse All", "", "Show Sidebar",
             "Focus Sidebar", "Show Favorites in Sidebar", "Show Locations in Sidebar",
             "Show Workspaces in Sidebar", "Show Toolbar", "Show Status Bar", "",
             "Show Hidden Files",
@@ -458,7 +459,7 @@ private struct TextFieldWindow {
     #expect(
         file.items.filter { !$0.isHidden }.map(\.title) == [
             "New Window", "New Folder", "New Tab", "Close Tab", "", "Get Info", "Rename",
-            "Duplicate",
+            "Duplicate", "Compress",
             "Copy to Other Pane", "Move to Other Pane", "", "Open With",
             "Show Package Contents", "Quick Look",
             "Reveal in Finder",
@@ -715,7 +716,14 @@ private struct TextFieldWindow {
         #expect(matching.count == 1, "\(command.id)")
         let item = try #require(matching.first)
         #expect(item.title == command.title, "\(command.id)")
-        let chord = try #require(command.chords.first)
+        // Only these have no key, as in Finder; any other command without a chord fails.
+        let chordless: Set<CommandID> = [FileCommands.compress.id]
+        guard let chord = command.chords.first else {
+            #expect(chordless.contains(command.id), "\(command.id) has no chord")
+            #expect(item.keyEquivalent.isEmpty, "\(command.id)")
+            continue
+        }
+        #expect(!chordless.contains(command.id), "\(command.id) has a chord")
         if chord.modifiers.isDisjoint(with: [.command, .control, .option]) {
             // Return, Rename's key, is a text field's key too.
             #expect(item.keyEquivalent.isEmpty, "\(command.id)")

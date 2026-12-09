@@ -1,7 +1,8 @@
 # 0077. Selection undo, the cursor after a trash, and selecting on mouse down
 
 - **Date:** 2026-10-23
-- **Status:** Amended by [0112](0112-position-history.md)
+- **Status:** Amended by [0112](0112-position-history.md) and
+  [0148](0148-list-tree.md)
 
 ## Context
 
@@ -143,3 +144,13 @@ The runtime's stop is recognised by `Thread.callStackSymbols[2]` containing
 "libswift_Concurrency". That depends on the frame layout and the image name. If a toolchain
 changes either, the runtime's exit stop is dropped too, and the Interface test process hangs at
 exit instead of passing. That is loud, but there is no timeout.
+
+## Amendment: steps in a list's tree (TV.6, 2026-12-08)
+
+In a list with folders expanded, a step is the selection of every folder the list shows: the
+list's own and each expanded folder's, by folder, with the cursor and anchor where the tree
+holds them ([0148](0148-list-tree.md), TV.6 amendment). Its place, for runs, is the list's
+folder, so a held Shift-↓ across levels is one step, as in one folder. Restoring a step leaves
+out the part of a folder collapsed since, with any cursor or anchor in it, as a cursor goes with
+an entry that went; a step that would then change nothing shown is skipped and dropped, as one
+whose entries all went is. Finder has no Undo Selection to compare with.

@@ -129,6 +129,10 @@ func runUI(
     if scenario == .cold || scenario == .revisit, let folder {
         folders = try ColdChildren.children(of: folder, lister: DirectoryLister())
     }
+    if scenario == .tree {
+        let w2 = Fixture(.w2)
+        folders = w2.treeFolderNames.map { w2.path.appending(path: $0).path }
+    }
     // One prefix per run, so a launch that had to be stopped can be cleaned up after.
     let tempPrefix = "\(UIBenchOptions.benchPrefix)-ui-\(ProcessInfo.processInfo.processIdentifier)"
     var number = 0
@@ -140,7 +144,8 @@ func runUI(
         let ciRun = launchScenario == nil
         let options = UIBenchOptions(
             output: output.path, w1: folder ?? Fixture(.w1).path.path,
-            w2: folder ?? Fixture(.w2).path.path, keyPresses: keyPresses, tempPrefix: tempPrefix,
+            w2: folder ?? Fixture(.w2).path.path, w3: folder ?? Fixture(.w3).path.path,
+            keyPresses: keyPresses, tempPrefix: tempPrefix,
             scenario: launchScenario, folders: folders,
             w8: ciRun ? w8.path.path : nil, image: ciRun ? image : nil)
         // A launch that fails before writing must not leave the last one's samples to be read.
@@ -322,6 +327,9 @@ Task.detached {
             exit(try checkIdle() ? 0 : 1)
         case .footprintOfOpening(let folder):
             print(try await BenchCase.footprintOfOpening(folder))
+            exit(0)
+        case .footprintOfTree(let folder, let names):
+            print(try await BenchCase.footprintOfTree(folder, names: names))
             exit(0)
         case .coldChildren(let folder):
             exit(try runColdChildren(folder: folder) ? 0 : 1)

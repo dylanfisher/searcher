@@ -1,18 +1,18 @@
 import Base
 import Foundation
 
-/// Changing files: Move to Trash, New Folder, Duplicate, Rename, and Copy and Move to Other
-/// Pane. Each reads the focused pane's selection from `Pane` and runs through the context's
+/// Changing files: Move to Trash, New Folder, Duplicate, Compress, Rename, and Copy and Move to
+/// Other Pane. Each reads the focused pane's selection from `Pane` and runs through the context's
 /// `FileOperationQueue`; every one is off without a queue, and those that act on the selection
 /// are off with nothing selected. Copy and Move to Other Pane put the selection in the folder of
 /// the selected tab's `Layout.otherPane`, only once the user confirms, and are off with one pane.
-/// New Folder, Duplicate and a rename select what they made once the pane lists it, unless the
-/// selection changed first (docs/decisions/0066-file-commands.md). New Folder then edits the new
+/// New Folder, Duplicate, Compress and a rename select what they made once the pane lists it,
+/// unless the selection changed first (docs/decisions/0066-file-commands.md). New Folder then edits the new
 /// folder's name, as Rename does (docs/decisions/0068-inline-rename.md). Once Move to Trash
 /// lands, the cursor goes to the row after what it trashed, unless the selection changed first
 /// (docs/decisions/0077-selection-history.md). At a server, which has no folder of its own, New
 /// Folder is off unless a share's column is its target, the selected shares can't be trashed,
-/// duplicated, renamed or moved, and nothing goes into another pane at a server
+/// duplicated, compressed, renamed or moved, and nothing goes into another pane at a server
 /// (docs/decisions/0114-server-location.md).
 public enum FileCommands: CommandSet {
     public static let moveToTrash = Command(
@@ -27,6 +27,10 @@ public enum FileCommands: CommandSet {
     public static let duplicate = Command(
         id: CommandID("file.duplicate"), title: "Duplicate",
         chords: [KeyChord("d", modifiers: .command)])
+    /// Makes a zip archive of the selection beside it, as Finder's Compress does. Finder gives
+    /// it no key, so neither does this (docs/decisions/0146-compress.md).
+    public static let compress = Command(
+        id: CommandID("file.compress"), title: "Compress", chords: [])
     /// Edits the one selected entry's name in place; the view commits it with
     /// `rename(_:to:in:queue:)`.
     public static let rename = Command(
@@ -58,13 +62,15 @@ public enum FileCommands: CommandSet {
                 run: { context in
                     let pane = context.pane
                     guard canChangeSelection(context), let queue = context.fileOperations,
-                        let paths = selectedPaths(in: pane)
+                        let paths = selectedPaths(in: pane, outermost: true)
                     else { return }
                     let trash = pane.moveCursorPastSelectionOnceGone()
                     let finished = queue.submit(.trash(paths))
-                    Task { [weak pane] in
+                    // The list pane, which holds the tree, outlives an expanded folder's pane
+                    // that the trash closes.
+                    Task { [weak list = pane.listPane] in
                         let state = await finished.value
-                        pane?.trashDidFinish(trash, state)
+                        list?.trashDidFinish(trash, state)
                     }
                 }),
             CommandBinding(
@@ -84,9 +90,19 @@ public enum FileCommands: CommandSet {
                 run: { context in
                     let pane = context.pane
                     guard canChangeSelection(context), let queue = context.fileOperations,
-                        let paths = selectedPaths(in: pane)
+                        let paths = selectedPaths(in: pane, outermost: true)
                     else { return }
-                    run(.duplicate(paths), selectingIn: pane, queue: queue)
+                    run(.duplicate(paths), selectingIn: madePane(in: pane), queue: queue)
+                }),
+            CommandBinding(
+                compress, isEnabled: { canChangeSelection($0) },
+                run: { context in
+                    let pane = context.pane
+                    guard canChangeSelection(context), let queue = context.fileOperations,
+                        let paths = selectedPaths(in: pane, outermost: true)
+                    else { return }
+                    let first = pane.selectedItems(outermost: true).first?.pane
+                    run(.compress(paths), selectingIn: first ?? pane, queue: queue)
                 }),
             CommandBinding(
                 rename, isEnabled: { canRename($0) },
@@ -118,14 +134,16 @@ public enum FileCommands: CommandSet {
     }
 
     /// Queues `operation` and selects what it made in `pane` once the pane lists it, then runs
-    /// `selected`. Nothing runs if it made nothing or the selection changed first.
+    /// `selected`. Nothing runs if it made nothing or the selection changed first, or with no
+    /// `pane`.
     @MainActor
     static func run(
-        _ operation: FileOperation, selectingIn pane: Pane, queue: FileOperationQueue,
+        _ operation: FileOperation, selectingIn pane: Pane?, queue: FileOperationQueue,
         then selected: (@MainActor () -> Void)? = nil
     ) {
-        let version = pane.selectionVersion
+        let version = pane?.selectionVersion
         let finished = queue.submit(operation)
+        guard let pane, let version else { return }
         Task { [weak pane] in
             let state = await finished.value
             pane?.select(
@@ -136,12 +154,14 @@ public enum FileCommands: CommandSet {
 
     /// The pane whose folder New Folder, Paste and Move Items Here put what they make in: in
     /// column view, the column of the folder selected alone in the focused one, as in Finder;
-    /// otherwise the context's pane. Read when the command runs, so a selection made while the
-    /// operation runs doesn't move it (docs/decisions/0111-column-view-target-folder.md).
+    /// otherwise the context's pane, or with a row of an expanded folder selected the list
+    /// pane, as Finder makes them in the window's folder. Read when the command runs, so a
+    /// selection made while the operation runs doesn't move it
+    /// (docs/decisions/0111-column-view-target-folder.md, 0148-list-tree.md).
     @MainActor
     static func destination(in context: CommandContext) -> Pane {
         guard let trail = context.pane.containingTrail, trail.focused.pane === context.pane else {
-            return context.pane
+            return context.pane.listPane
         }
         trail.openHeldColumn()
         return trail.selectedFolderColumn ?? context.pane
@@ -152,7 +172,7 @@ public enum FileCommands: CommandSet {
     /// has no folder of its own to put an item in (0114-server-location.md).
     @MainActor
     static func hasDestinationFolder(_ context: CommandContext) -> Bool {
-        if context.pane.location.isFolder { return true }
+        if context.pane.listPane.location.isFolder { return true }
         guard let trail = context.pane.containingTrail, trail.focused.pane === context.pane else {
             return false
         }
@@ -202,7 +222,8 @@ public enum FileCommands: CommandSet {
         _ operation: ([String], String) -> FileOperation
     ) {
         guard let folder = otherPaneFolder(context, moving: moving),
-            let queue = context.fileOperations, let paths = selectedPaths(in: context.pane)
+            let queue = context.fileOperations,
+            let paths = selectedPaths(in: context.pane, outermost: true)
         else { return }
         let operation = operation(paths, folder)
         Task {
@@ -222,19 +243,31 @@ public enum FileCommands: CommandSet {
         }
     }
 
-    /// The selected entries' paths; nil when one is a server's row whose share isn't mounted
-    /// where the row says, so a command refuses the selection rather than act on part of it
-    /// (docs/decisions/0115-server-shares.md).
+    /// The pane Duplicate selects its copies in, as they are made beside their items: the
+    /// pane holding the selection, or none for rows of several folders of a list's tree, whose
+    /// copies no one pane lists (0148-list-tree.md).
     @MainActor
-    static func selectedPaths(in pane: Pane) -> [String]? {
+    private static func madePane(in pane: Pane) -> Pane? {
+        let items = pane.selectedItems(outermost: true)
+        return items.allSatisfy { $0.pane === items.first?.pane } ? items.first?.pane : nil
+    }
+
+    /// The selected entries' paths, each in its own folder, in the order the list shows them
+    /// (`Pane.selectedItems(outermost:)`); nil when one is a server's row whose share isn't
+    /// mounted where the row says, so a command refuses the selection rather than act on part
+    /// of it (docs/decisions/0115-server-shares.md, 0148-list-tree.md). With `outermost`, a
+    /// row inside a selected expanded folder is left out, since the folder holds it.
+    @MainActor
+    static func selectedPaths(in pane: Pane, outermost: Bool) -> [String]? {
         var paths: [String] = []
-        for entry in pane.selectedEntries {
-            guard let location = pane.childLocation(of: entry) else { return nil }
+        for item in pane.selectedItems(outermost: outermost) {
+            guard let location = item.pane.childLocation(of: item.entry) else { return nil }
             paths.append(location.folderPath)
         }
         return paths
     }
 
+    /// How many of `pane`'s own rows are selected, the ones its rows list now.
     @MainActor
     private static func selectedCount(in pane: Pane) -> Int {
         guard let listing = pane.state.listing else { return 0 }
@@ -242,25 +275,28 @@ public enum FileCommands: CommandSet {
     }
 
     /// Whether a command that acts on the selection can run: there is a queue and a selection,
-    /// and each selected row has a location (`Pane.selectsUnmountedShare`).
+    /// in any folder of a list's tree, and each selected row has a location
+    /// (`Pane.selectsUnmountedShare`).
     @MainActor
     private static func canTakeSelection(_ context: CommandContext) -> Bool {
-        context.fileOperations != nil && selectedCount(in: context.pane) > 0
+        context.fileOperations != nil && context.pane.selectedItemCount > 0
             && !context.pane.selectsUnmountedShare
     }
 
-    /// Whether a command that trashes, duplicates, renames or moves the selection can run: it
-    /// can take the selection, and the pane is at a folder. A server's shares can't be changed
-    /// so (0114-server-location.md).
+    /// Whether a command that trashes, duplicates, compresses, renames or moves the selection
+    /// can run: it can take the selection, and the pane is at a folder. A server's shares can't
+    /// be changed so (0114-server-location.md).
     @MainActor
     static func canChangeSelection(_ context: CommandContext) -> Bool {
         context.pane.location.isFolder && canTakeSelection(context)
     }
 
+    /// Whether Rename can run: one row is selected, the list's own or an expanded folder's,
+    /// whose pane the name field renames in (0148-list-tree.md).
     @MainActor
     private static func canRename(_ context: CommandContext) -> Bool {
         context.pane.location.isFolder && context.fileOperations != nil
-            && context.editName != nil && selectedCount(in: context.pane) == 1
+            && context.editName != nil && context.pane.selectedItemCount == 1
     }
 
     /// The path of the selected tab's other pane's folder, when there is one, a queue and a

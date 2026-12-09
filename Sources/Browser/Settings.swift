@@ -426,6 +426,14 @@ public final class Settings {
 
     private let defaults: UserDefaults
     private var observers: [Observer] = []
+    /// The observer count at which `observe` next drops those whose owner is gone: twice the
+    /// count left by the last drop, so each observer added costs a constant share of the drops.
+    /// A list's tree adds one pane per expanded folder, thousands for Expand All, and dropping
+    /// on every add cost a pass over all of them each time (0148-list-tree.md).
+    private var observersToDropAt = Settings.fewestObserversToDropAt
+    /// How many times `observe` has dropped the observers whose owner is gone. Tests read it.
+    private(set) var observerDrops = 0
+    static let fewestObserversToDropAt = 16
 
     private struct Observer {
         weak var owner: AnyObject?
@@ -685,11 +693,16 @@ public final class Settings {
 
     /// Runs `handler` after each change of a setting, for as long as `owner` exists.
     public func observe(for owner: AnyObject, _ handler: @escaping @MainActor () -> Void) {
-        observers.removeAll { $0.owner == nil }
+        if observers.count >= observersToDropAt {
+            observers.removeAll { $0.owner == nil }
+            observerDrops += 1
+            observersToDropAt = max(Self.fewestObserversToDropAt, 2 * observers.count)
+        }
         observers.append(Observer(owner: owner, handler: handler))
     }
 
-    /// How many observers are kept, those whose owner is gone among them. Tests read it.
+    /// How many observers are kept, those whose owner is gone among them, which the next drop
+    /// removes. Tests read it.
     var observerCount: Int { observers.count }
 
     private func store(_ value: Any, for key: Key, changed: Bool) {

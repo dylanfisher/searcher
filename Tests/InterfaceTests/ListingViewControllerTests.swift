@@ -47,9 +47,17 @@ func controller(
 private func cell(_ controller: ListingViewController, row: Int, column: Int) throws
     -> NSTableCellView
 {
-    let table = controller.tableView
-    let view = controller.tableView(table, viewFor: table.tableColumns[column], row: row)
-    return try #require(view as? NSTableCellView)
+    try controller.cell(row: row, column: controller.tableView.tableColumns[column])
+}
+
+/// A wait for rows that timed out goes on to ask for a cell; the missing row fails the test
+/// rather than reaching the delegate, which traps on it and ends the test process.
+@MainActor @Test func askingForTheCellOfAMissingRowFailsTheTest() async throws {
+    let controller = await controller(showing: [file("a")])
+
+    withKnownIssue("row 1 isn't there") {
+        _ = try cell(controller, row: 1, column: 0)
+    }
 }
 
 /// Each row's cell text, column by column in the table's column order.
@@ -110,6 +118,21 @@ private func clickHeader(_ controller: ListingViewController, titled title: Stri
             ["shortcut", "--", date, linkKind],
             ["song.mp3", "4 MB", date, mp3Kind],
         ])
+}
+
+@MainActor @Test func eachRowIsItsPanesEntryAtTheSameRowAndDepthZero() async throws {
+    let controller = await controller(showing: [file("b.txt"), folder("a"), file("c.txt")])
+    let listing = try #require(controller.listing)
+
+    for row in 0..<listing.count {
+        let item = try #require(controller.item(atRow: row))
+        #expect(item.pane === controller.pane)
+        #expect(item.row == row)
+        #expect(item.depth == 0)
+        #expect(item.entry == listing[row])
+    }
+    #expect(controller.item(atRow: -1) == nil)
+    #expect(controller.item(atRow: listing.count) == nil)
 }
 
 @MainActor @Test func todayAndYesterdayAreRelative() throws {

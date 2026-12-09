@@ -15,6 +15,11 @@ other builds) a different test missed its deadline on each run.
 `scripts/test` runs everything except `InterfaceTests` in parallel, then runs `InterfaceTests`
 with `--no-parallel`. A focused run (any arguments) is a single call. A failure in either fails the script.
 
+The tests also share process-wide AppKit state that a parallel run would mix up: the key
+window a test stands in (`KeyWindowStandIn`,
+[0151](0151-key-routing-without-an-active-app.md)) and the app's event queue, which the press
+helpers empty after each press.
+
 ## Alternatives considered
 
 - **Longer settle deadlines** — rejected: hides slow tests and still fails under heavier load.
@@ -27,3 +32,7 @@ Measured with `--no-parallel` on `InterfaceTests` alone under 8 CPU burners: 3 o
 in 28 to 32 s. Parallel took about 12 s unloaded, so the test step costs about 18 s more. The
 folder-size tests that wait on timed chains should move to event-driven waits later, which would
 let the target go back to parallel.
+
+The disk-bound suites in the other targets stay in the parallel pass: skipping them didn't make
+the cooperative pool any quicker to start a task
+([0153](0153-tests-prove-timing-by-events.md)).

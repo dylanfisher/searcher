@@ -3,14 +3,14 @@ import Base
 import Browser
 
 extension ListingViewController {
-    /// The thumbnail the service keeps for `row`'s file, as it is in `listing`; nil when it keeps
-    /// none, the file has none, or may not show one.
-    func keptThumbnail(row: Int, in listing: Listing) -> CGImage? {
-        let entry = listing[row]
-        guard let thumbnails = pane.service.thumbnails,
-            ThumbnailService.shows(entry, kind: listing.kind(atRow: row))
+    /// The thumbnail the service keeps for `item`'s file, as it is in the item's listing; nil when
+    /// it keeps none, the file has none, or may not show one.
+    func keptThumbnail(_ item: ListingItem) -> CGImage? {
+        let entry = item.entry
+        guard let thumbnails = item.pane.service.thumbnails,
+            ThumbnailService.shows(entry, kind: item.listing.kind(atRow: item.row))
         else { return nil }
-        let path = pane.location.folderChild(named: entry.name).folderPath
+        let path = item.pane.location.folderChild(named: entry.name).folderPath
         guard entry.type != .directory || asksForIcon(at: path),
             case .some(.some(let image)) = thumbnails.cached(
                 at: path, entry: entry, side: rows.iconSize)
@@ -40,26 +40,30 @@ extension ListingViewController {
     /// volume hasn't answered with, as cached rows, ask for none, and neither does a folder
     /// whose volume isn't known yet or is a share, nor a volume mounted in it
     /// (`asksForIcon(at:)`). A folder Quick Look refused isn't asked again until the mount table
-    /// changes (`ThumbnailService.thumbnail`).
+    /// changes (`ThumbnailService.thumbnail`). An expanded folder's rows ask as their own
+    /// folder's pane has answered and its volume allows.
     func updateThumbnails() {
         guard let thumbnails = pane.service.thumbnails, isViewLoaded else { return }
         var onScreen: Set<String> = []
         let mountTableChange = pane.service.mounts?.changeCount
-        if let listing, pane.state.isAnswered, let volume = pane.folderVolume,
-            ThumbnailService.makes(on: volume)
-        {
+        let count = numberOfRows(in: tableView)
+        if listing != nil {
             let rows = tableView.rows(in: tableView.visibleRect)
-            for row in rows.lowerBound..<min(rows.upperBound, listing.count) {
-                let entry = listing[row]
-                guard ThumbnailService.shows(entry, kind: listing.kind(atRow: row)) else {
+            for row in rows.lowerBound..<min(rows.upperBound, count) {
+                guard let item = item(atRow: row) else {
+                    preconditionFailure("row \(row) of \(count) shows nothing")
+                }
+                guard item.pane.state.isAnswered, let volume = item.pane.folderVolume,
+                    ThumbnailService.makes(on: volume)
+                else { continue }
+                let entry = item.entry
+                guard ThumbnailService.shows(entry, kind: item.listing.kind(atRow: item.row)) else {
                     continue
                 }
-                let path = pane.location.folderChild(named: entry.name).folderPath
+                let path = item.pane.location.folderChild(named: entry.name).folderPath
                 guard entry.type != .directory || asksForIcon(at: path) else { continue }
-                if let request = thumbnailRequests[entry.name], request.path == path,
-                    request.entry == entry
-                {
-                    onScreen.insert(entry.name)
+                if let request = thumbnailRequests[path], request.entry == entry {
+                    onScreen.insert(path)
                     continue
                 }
                 if thumbnails.cached(
@@ -68,30 +72,30 @@ extension ListingViewController {
                 {
                     continue
                 }
-                onScreen.insert(entry.name)
-                thumbnailRequests[entry.name]?.task.cancel()
-                thumbnailRequests[entry.name] = ThumbnailRequest(
+                onScreen.insert(path)
+                thumbnailRequests[path]?.task.cancel()
+                thumbnailRequests[path] = ThumbnailRequest(
                     path: path, entry: entry,
                     task: requestThumbnail(
-                        at: path, entry: entry, on: volume, from: thumbnails,
+                        at: path, entry: entry, of: item.pane, on: volume, from: thumbnails,
                         mountTableChange: mountTableChange))
             }
         }
-        for (name, request) in thumbnailRequests where !onScreen.contains(name) {
+        for (path, request) in thumbnailRequests where !onScreen.contains(path) {
             request.task.cancel()
-            thumbnailRequests[name] = nil
+            thumbnailRequests[path] = nil
         }
     }
 
-    /// Asks `thumbnails` for the thumbnail of `entry`, the file at `path`, under the mount table's
-    /// `mountTableChange`, and shows it in the entry's row once made, unless the request was
-    /// cancelled first.
+    /// Asks `thumbnails` for the thumbnail of `entry`, the file at `path` in `itemPane`'s rows,
+    /// under the mount table's `mountTableChange`, and shows it in the entry's row once made,
+    /// unless the request was cancelled first.
     private func requestThumbnail(
-        at path: String, entry: DirectoryEntry, on volume: VolumeIdentity,
+        at path: String, entry: DirectoryEntry, of itemPane: Pane, on volume: VolumeIdentity,
         from thumbnails: ThumbnailService, mountTableChange: Int?
     ) -> Task<Void, Never> {
         let side = rows.iconSize
-        return Task { [weak self] in
+        return Task { [weak self, weak itemPane] in
             let thumbnail: CGImage?
             do {
                 thumbnail = try await thumbnails.thumbnail(
@@ -102,9 +106,9 @@ extension ListingViewController {
                 return
             }
             guard let self, !Task.isCancelled else { return }
-            thumbnailRequests[entry.name] = nil
-            guard let thumbnail, let listing, let row = listing.row(named: entry.name),
-                listing[row] == entry,
+            thumbnailRequests[path] = nil
+            guard let thumbnail, let itemPane, let row = row(of: itemPane, named: entry.name),
+                item(atRow: row)?.entry == entry,
                 let cell = tableView.view(
                     atColumn: tableView.column(withIdentifier: SortColumn.name.identifier),
                     row: row, makeIfNecessary: false) as? NSTableCellView

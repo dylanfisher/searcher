@@ -15,18 +15,20 @@ private struct Fixture {
     let controller: BrowserWindowController
     let window: NSWindow
 
-    /// `lister`, when given, lists in place of a `StubLister` of `folders`, on `clock`.
+    /// `lister`, when given, lists in place of a `StubLister` of `folders`, on `clock`. Files open
+    /// through `systemActions`.
     init(
         settings: Settings = untouchedSettings(),
         folders: [String: [DirectoryEntry]] = Self.folders, at path: String = "/root",
-        lister: (any Lister)? = nil, clock: ManualClock = ManualClock()
+        lister: (any Lister)? = nil, clock: ManualClock = ManualClock(),
+        systemActions: any SystemActions = StubSystemActions()
     ) async throws {
         controller = BrowserWindowController(
             location: Location(path: path),
             service: lister.map {
                 ListingService(lister: $0, clock: clock, rootVolumeName: { "Test Disk" })
             } ?? ListingService(lister: StubLister(folders)) { "Test Disk" },
-            systemActions: StubSystemActions(), settings: settings,
+            systemActions: systemActions, settings: settings,
             favorites: Favorites(settings: settings), volumes: StubSidebarVolumes().list())
         window = try #require(controller.window)
         window.contentView?.layoutSubtreeIfNeeded()
@@ -294,6 +296,101 @@ private func shiftedBracket(_ typed: String, keyCode: UInt16) throws -> NSEvent 
     #expect(fixture.tab.focusedPane.viewMode == .column)
 }
 
+// MARK: Open on several items
+
+/// `/root` with three zips, two text files and two folders, and the folders' contents.
+private let openFolders = [
+    "/root": [
+        file("a.zip"), file("b.txt"), file("c.zip"), folder("docs"), file("d.txt"),
+        file("e.zip"), folder("more"),
+    ],
+    "/root/docs": [file("inside.txt")],
+    "/root/more": [file("other.txt")],
+    "/": [folder("root")],
+]
+
+/// Selects `names` in the pane the window's commands act on and presses Cmd-O.
+@MainActor
+private func open(_ names: [String], in fixture: Fixture) throws {
+    let pane = fixture.tab.focusedPane.commandPane
+    pane.select(Selection(Set(names.map(ExactName.init)), cursor: ExactName(names[0])))
+    try #require(pane.selectedEntries.count == names.count)
+    try fixture.press(try keyEvent("o", modifiers: .command))
+}
+
+private func rootURL(_ name: String) -> URL {
+    URL(fileURLWithPath: "/root/" + name, isDirectory: false)
+}
+
+/// Cmd-O on three zips and two text files sends two opens, one per app, each with its files in
+/// row order, as Finder sends Archive Utility one event for all the zips.
+@MainActor @Test func openOnSeveralFilesSendsOneOpenPerAppInRowOrder() async throws {
+    let opens = RecordedOpens()
+    let fixture = try await Fixture(folders: openFolders, systemActions: opens.actions())
+
+    try open(["e.zip", "d.txt", "c.zip", "b.txt", "a.zip"], in: fixture)
+
+    await settle { opens.openedInApps.count == 2 }
+    #expect(
+        opens.openedInApps == [
+            OpenedWithApp(
+                urls: ["a.zip", "c.zip", "e.zip"].map(rootURL),
+                application: RecordedOpens.archiveUtility),
+            OpenedWithApp(
+                urls: ["b.txt", "d.txt"].map(rootURL), application: RecordedOpens.textEdit),
+        ])
+    #expect(fixture.workspace.tabs.count == 1)
+}
+
+/// Cmd-O on two folders and a file adds a tab for each folder, in row order, right after the
+/// window's tab, the last one selected, and opens the file. The pane stays where it was.
+@MainActor @Test func openOnTwoFoldersAndAFileAddsTwoTabsAndOpensTheFile() async throws {
+    let opens = RecordedOpens()
+    let fixture = try await Fixture(folders: openFolders, systemActions: opens.actions())
+    let first = fixture.tab
+
+    try open(["more", "b.txt", "docs"], in: fixture)
+
+    #expect(fixture.workspace.tabs.count == 3)
+    #expect(fixture.workspace.tabs.first === first)
+    #expect(
+        fixture.workspace.tabs.map(\.focusedPane.location.path) == [
+            "/root", "/root/docs", "/root/more",
+        ])
+    #expect(fixture.tab === fixture.workspace.tabs.last)
+    #expect(first.focusedPane.location == Location(path: "/root"))
+    #expect(await opens.openedAlone.wait { $0 == [rootURL("b.txt")] })
+    #expect(opens.openedInApps.isEmpty)
+    #expect(
+        try fixture.keyTable.isDescendant(
+            of: fixture.paneController(fixture.tab.layout.focused).view))
+}
+
+/// In column view the folders of a selection of several open in column view tabs too, and the
+/// trail keeps its columns.
+@MainActor @Test func openOnTwoFoldersInAColumnAddsTwoColumnViewTabs() async throws {
+    let opens = RecordedOpens()
+    let fixture = try await Fixture(folders: openFolders, systemActions: opens.actions())
+    try fixture.press(try keyEvent("3", modifiers: .command))
+    let pane = fixture.tab.focusedPane
+    await settle { pane.commandPane !== pane && pane.commandPane.state.isLoaded }
+    let trail = try #require(pane.columnTrail)
+    let columns = trail.columns.map(\.pane.location.path)
+    let first = fixture.tab
+
+    try open(["docs", "more"], in: fixture)
+
+    #expect(fixture.workspace.tabs.count == 3)
+    #expect(
+        fixture.workspace.tabs.dropFirst().map(\.focusedPane.location.path) == [
+            "/root/docs", "/root/more",
+        ])
+    #expect(fixture.workspace.tabs.dropFirst().allSatisfy { $0.focusedPane.viewMode == .column })
+    #expect(trail.columns.map(\.pane.location.path) == columns)
+    #expect(first.focusedPane.location == Location(path: "/root"))
+    #expect(opens.lookups.all.isEmpty)
+}
+
 @MainActor @Test func tabKeysSwitchTabsAndEachTabKeepsItsLayout() async throws {
     let fixture = try await Fixture()
     let first = fixture.tab
@@ -378,6 +475,57 @@ private func shiftedBracket(_ typed: String, keyCode: UInt16) throws -> NSEvent 
     await settle { fixture.tab.focusedPane.state.isLoaded }
     #expect(fixture.controller.tabStrip.tabStripView.titles == ["root", "docs"])
     #expect(fixture.window.title == "docs")
+}
+
+/// Each pane shows its own folder in a title row at its top, the focused pane's emphasized; the
+/// list starts below the row, a click on the row focuses its pane, and a window with a saved
+/// workspace is titled with the workspace's name (0149-pane-titles.md).
+@MainActor @Test func eachPaneShowsItsTitleInARowAtItsTop() async throws {
+    let fixture = try await Fixture()
+    let left = fixture.tab.layout.focused
+    let right = try fixture.splitRight()
+    let leftTitle = try fixture.paneController(left).titleView
+    let rightTitle = try fixture.paneController(right).titleView
+    #expect(leftTitle.title == "root" && rightTitle.title == "root")
+    #expect(rightTitle.isFocusedPane && !leftTitle.isFocusedPane)
+    #expect(rightTitle.label.font != leftTitle.label.font)
+
+    // A folder selected in the right pane's column titles that pane at once, before its column
+    // opens.
+    try fixture.press(try keyEvent("3", modifiers: .command))
+    let trail = try #require(fixture.tab.panes[right]?.columnTrail)
+    await settle { trail.focused.pane.state.isLoaded }
+    trail.focused.pane.select(Selection([ExactName("docs")], cursor: ExactName("docs")))
+    #expect(rightTitle.title == "docs")
+    #expect(leftTitle.title == "root")
+    #expect(fixture.window.title == "docs")
+
+    try fixture.press(try arrow(NSLeftArrowFunctionKey, [.command, .option, .shift]))
+    #expect(leftTitle.isFocusedPane && !rightTitle.isFocusedPane)
+
+    // The left pane's list: the row sits under the toolbar, and the header and the first row
+    // below the row.
+    fixture.window.contentView?.layoutSubtreeIfNeeded()
+    let row = leftTitle.convert(leftTitle.bounds, to: nil)
+    #expect(row.height == PaneTitleView.height)
+    #expect(row.maxY <= fixture.window.contentLayoutRect.maxY + 0.5)
+    let table = try fixture.paneController(left).listingViewController.tableView
+    let header = try #require(table.headerView)
+    let headerFrame = header.convert(header.bounds, to: nil)
+    #expect(headerFrame.maxY <= row.minY + 0.5)
+    #expect(table.convert(table.rect(ofRow: 0), to: nil).maxY <= headerFrame.minY + 0.5)
+
+    // A click on the right pane's title gives it the focus.
+    rightTitle.label.mouseDown(
+        with: try mouseEvent(.leftMouseDown, at: NSPoint(x: row.midX, y: row.midY), in: nil))
+    #expect(fixture.tab.layout.focused == right)
+    #expect(rightTitle.isFocusedPane && !leftTitle.isFocusedPane)
+
+    try fixture.controller.saveWorkspace(as: "Photos")
+    #expect(fixture.window.title == "Photos")
+    fixture.tab.panes[left]?.navigate(to: Location(path: "/root/docs"))
+    #expect(leftTitle.title == "docs")
+    #expect(fixture.window.title == "Photos")
 }
 
 /// A volume that unmounts sends every pane on it to `/`, in a background tab too and in column
@@ -887,6 +1035,8 @@ private func receiver(of item: NSMenuItem, in window: NSWindow) throws -> NSResp
 
 @MainActor @Test func ctrlTabWithOneTabMovesTheKeyViewLikeAppKitDoes() async throws {
     let fixture = try await Fixture()
+    KeyWindowStandIn.begin(fixture.window)
+    defer { KeyWindowStandIn.end() }
     // A second pane gives the key view loop somewhere to go.
     try fixture.press(try keyEvent("T", modifiers: [.command, .shift]))
     let only = fixture.tab
@@ -1998,6 +2148,8 @@ private func addSidebarRows(to fixture: Fixture) throws {
 
 @MainActor @Test func theSidebarKeepsItsOwnKeys() async throws {
     let fixture = try await Fixture()
+    KeyWindowStandIn.begin(fixture.window)
+    defer { KeyWindowStandIn.end() }
     let pane = fixture.tab.focusedPane
     let paneTable = try fixture.keyTable
     // Rows to move to and type-select, so the list has no cause to beep.
@@ -2243,6 +2395,8 @@ private func twoPanes(_ axis: Axis, in fixture: Fixture) throws -> (PaneID, Pane
 
 @MainActor @Test func tabFromTheSidebarGivesTheFocusedPaneTheKeysAndTheRing() async throws {
     let fixture = try await Fixture()
+    KeyWindowStandIn.begin(fixture.window)
+    defer { KeyWindowStandIn.end() }
     // The first pane has the focus, not the one the split added.
     let (left, _) = try twoPanes(.horizontal, in: fixture)
     let outline = try keysToSidebar(in: fixture)
@@ -2379,7 +2533,8 @@ extension PressFixture {
 
     /// A press at `point`, in `view`'s coordinates, sent to the view hit there, as
     /// `NSWindow.sendEvent` does, with its mouse up queued first so any tracking ends at once.
-    /// `selectsText` says the press lands on selectable text, whose tracking keeps the mouse up.
+    /// `selectsText` says the press lands on selectable text, a text field, which takes a press
+    /// only through the window (`sendThroughTheQueue`), so it goes that way.
     /// The up is stamped 50 ms after the down, as a real click's is. What matters is that it is
     /// not 0: `NSTextView` takes the up before its tracking starts when the press lands in the
     /// field's selection, as on a value no wider than its text, and an up with a zero timestamp
@@ -2398,9 +2553,12 @@ extension PressFixture {
         let hit = try #require(content.hitTest(frameView.convert(location, from: nil)))
         if selectsText {
             try #require(hit is NSTextField, "the press hits \(hit), not selectable text")
+            try sendThroughTheQueue(
+                try event(.leftMouseDown), releasedBy: try event(.leftMouseUp))
+            return
         }
         nonisolated(unsafe) let down = try event(.leftMouseDown)
-        try performRealPress(releasedBy: try event(.leftMouseUp), selectsText: selectsText) {
+        try performRealPress(releasedBy: try event(.leftMouseUp)) {
             hit.mouseDown(with: down)
         }
     }
@@ -2666,19 +2824,20 @@ extension PressFixture {
     let point = bar.convert(NSPoint(x: segment.frame.midX, y: segment.frame.midY), to: nil)
     let content = try #require(window.contentView)
     #expect(content.hitTest(try #require(content.superview).convert(point, from: nil)) === segment)
-    func event(_ type: NSEvent.EventType) throws -> NSEvent {
-        try mouseEvent(type, at: point, in: window, clickCount: type == .mouseMoved ? 0 : 1)
+    let now = ProcessInfo.processInfo.systemUptime
+    func event(_ type: NSEvent.EventType, at time: Double = 0) throws -> NSEvent {
+        try mouseEvent(
+            type, at: point, in: window, timestamp: time,
+            clickCount: type == .mouseMoved ? 0 : 1)
     }
     #expect(bar.highlightFill == nil)
     bar.mouseMoved(with: try event(.mouseMoved))
     #expect(bar.highlightFill == HoverButton.hoverFill)
-    nonisolated(unsafe) let down = try event(.leftMouseDown)
-    nonisolated(unsafe) var held: (fill: NSColor?, frame: NSRect?)?
+    var held: (fill: NSColor?, frame: NSRect?)?
 
-    try performRealPress(
-        releasedBy: try event(.leftMouseUp), pressesButton: true,
-        whileDown: { held = (bar.highlightFill, bar.highlightFrame) },
-        { segment.mouseDown(with: down) })
+    try sendThroughTheQueue(
+        try event(.leftMouseDown, at: now), releasedBy: try event(.leftMouseUp, at: now + 0.05),
+        whileDown: { held = (bar.highlightFill, bar.highlightFrame) })
 
     let shot = try #require(held)
     #expect(shot.fill == HoverButton.pressedFill)
@@ -2834,12 +2993,9 @@ extension PressFixture {
 }
 
 /// A window whose sidebar lists HAL9000 for its shares `main` and `music`, with its one pane at
-/// `/root` in `viewMode`, its rows drawn with `iconCache`: by default the app's own, which reads
-/// the share icon from CoreTypes (0114-server-location.md).
+/// `/root` in `viewMode`, its rows drawn with the app's own icon cache (0114-server-location.md).
 @MainActor
-private func serverWindow(
-    viewMode: ViewMode, iconCache: TypeIconCache = .shared
-) async throws -> (BrowserWindowController, Pane) {
+private func serverWindow(viewMode: ViewMode) async throws -> (BrowserWindowController, Pane) {
     let settings = untouchedSettings()
     let shares = ["main", "music"].map { name in
         SidebarVolume(
@@ -2864,7 +3020,7 @@ private func serverWindow(
         volumes: volumes, settings: settings,
         takePaneController: { _, pane in
             PaneViewController(
-                pane: pane, iconCache: iconCache, formatter: .init(),
+                pane: pane, iconCache: .shared, formatter: .init(),
                 tableView: ListingTableView(), monitorsFolders: true)
         })
     let window = try #require(controller.window)
@@ -2894,13 +3050,10 @@ private func sidebarRow(_ name: String, in controller: BrowserWindowController) 
 }
 
 /// A click on a server's sidebar row lists its shares in the focused pane, each with the share
-/// icon once its read lands. The cache is a real one; only its read of the CoreTypes file is a
-/// stub, which answers at once, so a loaded run doesn't redraw rows for a slow disk read
-/// (`aWindowAtAServerReadsTheShareIconFromTheSystem` reads the real file).
+/// icon.
 @MainActor @Test func aServerClickedInTheSidebarListsItsSharesWithTheShareIcon() async throws {
-    let data = try redSquareData(side: 40)
-    let cache = TypeIconCache(readIcons: { _ in [TypeIconCache.shareIconName: data] })
-    let (controller, pane) = try await serverWindow(viewMode: .list, iconCache: cache)
+    let cache = TypeIconCache.shared
+    let (controller, pane) = try await serverWindow(viewMode: .list)
     let id = controller.workspace.selectedTab.layout.focused
 
     controller.sidebar.openClicked(row: try sidebarRow("HAL9000", in: controller))
@@ -2911,15 +3064,9 @@ private func sidebarRow(_ name: String, in controller: BrowserWindowController) 
     let list = try #require(controller.paneViewController(for: id)).listingViewController
     let table = list.tableView
     let name = try #require(table.tableColumns.first { $0.title == "Name" })
-    let standIn = cache.icon(for: .volume)
-    let icon = {
-        (list.tableView(table, viewFor: name, row: 0) as? NSTableCellView)?.imageView?.image
-    }
-    await settle { icon() != nil && icon() !== standIn }
-    let shareIcon = cache.shareIcon(for: list) {}
-    #expect(shareIcon !== standIn)
-    #expect(icon() === shareIcon)
-    #expect(shareIcon.size == NSSize(width: 40, height: 40))
+    let icon = try list.cell(row: 0, column: name).imageView?.image
+    #expect(cache.shareIcon !== cache.icon(for: .volume))
+    #expect(icon === cache.shareIcon)
 }
 
 /// In column view a click or Return on a server's sidebar row shows the server's column alone,
@@ -3012,6 +3159,8 @@ private func columnTable(_ index: Int, in fixture: Fixture) throws -> ListingTab
 /// Escape in the last column, with only a file's preview right of it, changes nothing.
 @MainActor @Test func escapeInTheLastColumnChangesNothing() async throws {
     let (fixture, trail) = try await nestedColumns()
+    KeyWindowStandIn.begin(fixture.window)
+    defer { KeyWindowStandIn.end() }
     let table = try fixture.keyTable
     let preview = trail.preview
 

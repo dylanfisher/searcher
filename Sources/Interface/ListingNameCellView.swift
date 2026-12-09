@@ -5,9 +5,13 @@ import AppKit
 /// cells of other rows carry no button (docs/decisions/0118-row-eject-buttons.md). A row whose
 /// item has colored tags adds their dots after the name, made the same way
 /// (docs/decisions/0124-tags-in-rows-and-preview.md). The button takes the selected row's text
-/// color on an emphasized selection, as the sidebar's does, and the dots a white outline.
+/// color on an emphasized selection, as the sidebar's does, and the dots a white outline. A
+/// list's cell has a disclosure triangle before the icon, shown on a folder's row
+/// (0148-list-tree.md).
 class ListingNameCellView: NSTableCellView {
     private(set) var ejectButton: HoverButton?
+    /// The disclosure triangle of a list's cell; nil in a column's.
+    private(set) var disclosureButton: NSButton?
     private(set) var tagDots: RowTagDotsView?
     /// The not-downloaded badge, and the spinner shown in its place while a share connects,
     /// which every name cell has (`ListingCellLayout.makeCell`). Kept here, as the eject button
@@ -28,6 +32,13 @@ class ListingNameCellView: NSTableCellView {
         button.isOnEmphasizedSelection = backgroundStyle == .emphasized
         addSubview(button)
         ejectButton = button
+    }
+
+    /// Adds `button` as the cell's disclosure triangle.
+    func addDisclosureButton(_ button: NSButton) {
+        precondition(disclosureButton == nil, "the cell has a disclosure triangle already")
+        addSubview(button)
+        disclosureButton = button
     }
 
     /// Adds `badge` and `spinner` as the cell's badge and connecting spinner.

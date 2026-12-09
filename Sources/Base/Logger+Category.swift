@@ -17,6 +17,8 @@ extension Logger {
         case mounts
         case openWith = "open-with"
         case pane
+        /// Quick Action workflows that couldn't be read.
+        case quickActions = "quick-actions"
         case reveal
         case settings
         case sidebar

@@ -34,6 +34,15 @@ private func samples(for scenario: Scenario, atFraction fraction: Double) throws
         record.restoredCachedRows = try at("B4", UIBenchReport.launches)
     case .palette:
         record.paletteKey = try at("B11", UIBenchReport.paletteKeys)
+    case .tree:
+        record.treeExpand = try at("B2.W1", UIBenchOptions.treeFolders)
+        record.treeDown = try at("B6", UIBenchReport.keyPresses)
+        record.treeSelectAll = try at("B6", UIBenchOptions.allSelectedSamples)
+        record.treeSortChange = try at("B8", UIBenchOptions.treeSortChanges)
+    case .treeExpandAll:
+        record.stalls = try at("B10", 1).map {
+            UIBenchRecord.Stall(milliseconds: $0, span: UIBenchRecord.treeExpandAllRestSpan)
+        }
     }
     return record
 }
@@ -62,7 +71,7 @@ func scenarioOverBudgetFailsNamingEachCase(_ scenario: Scenario) throws {
     #expect(
         budgets == [
             ["B6", "B6", "B6"], ["B3"], ["B4"], ["B6"], ["B6", "B6", "B2.W2"], ["B1"], ["B4"],
-            ["B11"],
+            ["B11"], ["B2.W1", "B6", "B6", "B8"], ["B10"],
         ])
 }
 
@@ -100,7 +109,7 @@ func scenarioOverBudgetFailsNamingEachCase(_ scenario: Scenario) throws {
             ["--ui", "/b/Searcher.app", "--scenario", "restored-network-pane", "--path", folder])
             == .ui(app: "/b/Searcher.app", folder: folder, scenario: .restoredNetworkPane))
     let options = UIBenchOptions(
-        output: "/o.json", w1: folder, w2: folder, keyPresses: 0, tempPrefix: "p",
+        output: "/o.json", w1: folder, w2: folder, w3: folder, keyPresses: 0, tempPrefix: "p",
         scenario: .restoredNetworkPane, folders: [])
     #expect(
         UIBenchOptions(
@@ -160,6 +169,7 @@ func scenarioOverBudgetFailsNamingEachCase(_ scenario: Scenario) throws {
 
 @Test(arguments: [
     Scenario.columnKeys, .cold, .revisit, .splits, .restoredSession, .restoredNetworkPane, .palette,
+    .tree, .treeExpandAll,
 ])
 func otherScenariosReportStallsOnly(_ scenario: Scenario) throws {
     var record = try samples(for: scenario, atFraction: 0.5)
@@ -177,7 +187,7 @@ func otherScenariosReportStallsOnly(_ scenario: Scenario) throws {
     } throws: { error in
         String(describing: error)
             == "unknown scenario warm; the scenarios are column-keys, cold, revisit, column-walk, "
-            + "splits, restored-session, restored-network-pane, palette"
+            + "splits, restored-session, restored-network-pane, palette, tree, tree-expand-all"
     }
 }
 
@@ -187,7 +197,7 @@ func otherScenariosReportStallsOnly(_ scenario: Scenario) throws {
     } throws: { error in
         String(describing: error).contains(
             "column-keys, cold, revisit, column-walk, splits, restored-session, restored-network-pane, "
-                + "palette")
+                + "palette, tree, tree-expand-all")
     }
 }
 
@@ -265,6 +275,8 @@ func pathScenarioWithoutAPathFails(_ scenario: Scenario) {
     #expect(UIBenchReport.keyPresses(launch: 1, scenario: nil) == 0)
     #expect(UIBenchReport.keyPresses(launch: 0, scenario: .columnKeys) == UIBenchReport.keyPresses)
     #expect(UIBenchReport.keyPresses(launch: 0, scenario: .splits) == UIBenchReport.keyPresses)
+    #expect(UIBenchReport.keyPresses(launch: 0, scenario: .tree) == UIBenchReport.keyPresses)
+    #expect(UIBenchReport.keyPresses(launch: 0, scenario: .treeExpandAll) == 0)
     #expect(UIBenchReport.keyPresses(launch: 0, scenario: .cold) == 0)
 }
 
@@ -273,7 +285,7 @@ func pathScenarioWithoutAPathFails(_ scenario: Scenario) {
         try BenchArguments.parse(["--ui", "/b/Searcher.app", "--scenario", "palette"])
             == .ui(app: "/b/Searcher.app", folder: nil, scenario: .palette))
     let options = UIBenchOptions(
-        output: "/o.json", w1: "/w1", w2: "/w2", keyPresses: 0, tempPrefix: "p",
+        output: "/o.json", w1: "/w1", w2: "/w2", w3: "/w3", keyPresses: 0, tempPrefix: "p",
         scenario: .palette, folders: [])
     #expect(
         UIBenchOptions(
@@ -289,4 +301,47 @@ func pathScenarioWithoutAPathFails(_ scenario: Scenario) {
     #expect(UIBenchReport.launches(for: .palette) == 1)
     #expect(UIBenchReport.keyPresses(launch: 0, scenario: .palette) == 0)
     #expect(UIBenchOptions.paletteCandidates == 50_000)
+}
+
+@Test(arguments: [Scenario.tree, .treeExpandAll])
+func treeScenariosRunOnTheFixturesWithoutAPath(_ scenario: Scenario) throws {
+    #expect(
+        try BenchArguments.parse(["--ui", "/b/Searcher.app", "--scenario", scenario.rawValue])
+            == .ui(app: "/b/Searcher.app", folder: nil, scenario: scenario))
+    let options = UIBenchOptions(
+        output: "/o.json", w1: "/w1", w2: "/w2", w3: "/w3", keyPresses: 500, tempPrefix: "p",
+        scenario: scenario, folders: ["/w2/a", "/w2/b"])
+    #expect(
+        UIBenchOptions(
+            arguments: ["Searcher"] + options.arguments,
+            environment: UIBenchOptions.runnerEnvironment) == options)
+}
+
+@Test func treeTimesItsSpansWithTheTreeOpen() throws {
+    let report = try UIBenchReport(
+        record: try samples(for: .tree, atFraction: 0.5), scenario: .tree)
+    #expect(
+        report.cases.map(\.name) == [
+            "W2 tree: → on a W1 folder → its first rows frame",
+            "W2 tree: ↓ key across folders → frame",
+            "W2 tree: Cmd-A key → frame", "W2 tree: sort change → frame",
+        ])
+}
+
+@Test func treeExpandAllFailsOnAStallDuringTheExpansionOnly() throws {
+    var record = UIBenchRecord(launch: [200])
+    record.stalls = [
+        UIBenchRecord.Stall(milliseconds: 90, span: UIBenchRecord.warmUpSpan),
+        UIBenchRecord.Stall(milliseconds: 70, span: "open W3"),
+    ]
+    let calm = try UIBenchReport(record: record, scenario: .treeExpandAll)
+    #expect(calm.passed, "\(calm.text)")
+    #expect(calm.cases.map(\.name) == [UIBenchReport.expandAllStallCase])
+    #expect(calm.cases[0].p95 == 0)
+
+    record.stalls.append(
+        UIBenchRecord.Stall(milliseconds: 60, span: "\(UIBenchRecord.treeExpandAllSpan)"))
+    let stalled = try UIBenchReport(record: record, scenario: .treeExpandAll)
+    #expect(!stalled.passed)
+    #expect(stalled.cases[0].p95 == 60)
 }

@@ -9,7 +9,7 @@ public struct OperationPlan: Equatable, Sendable {
     public struct Item: Equatable, Sendable {
         public let source: String
         /// Where the item goes; nil for a trash or a delete, for a duplicate, whose name is
-        /// picked when it runs, and for the folder a new folder is made in.
+        /// picked when it runs, and for the folder a new folder or an archive is made in.
         public let destination: String?
         /// The pre-scan of an item that is copied; nil for one that isn't.
         public let size: TreeSizeWalker.Total?
@@ -179,6 +179,9 @@ public struct OperationPlan: Equatable, Sendable {
                         source: folder, destination: nil, size: nil, crossesVolumes: false,
                         conflict: nil)
                 ], lane: nil, failures: [])
+        case .compress(let sources):
+            return try compressing(
+                sources, volumeOf: volumeOf, inspect: inspect, isCancelled: isCancelled)
         case .undo(let record, _, _):
             return try undoing(
                 FileOperation.steps(undoing: record), identities: record.identities,
@@ -190,9 +193,68 @@ public struct OperationPlan: Equatable, Sendable {
 
     private static let empty = OperationPlan(items: [], lane: nil, failures: [])
 
+    /// Plans a compress of `sources` as one item: the first source's folder, which the archive
+    /// is made in, waiting in the lane of its volume, since it writes there. Each source is
+    /// looked for with `inspect`; one that is gone or can't be read fails the whole compress,
+    /// since an archive without it isn't the one asked for. Sources of several folders, as a
+    /// list's tree selects, sit side by side in the archive, so one whose name another took,
+    /// by the comparison a volume that doesn't tell case apart makes, fails it as `exists`
+    /// before anything is made (0148-list-tree.md).
+    private static func compressing(
+        _ sources: [String], volumeOf: (String) throws(ListingError) -> VolumeIdentity,
+        inspect: (String) throws(FileOperationError) -> ConflictRequest.Item?,
+        isCancelled: () -> Bool
+    ) throws -> OperationPlan {
+        guard let first = sources.first else { return empty }
+        let folder = parentPath(of: first)
+        var names: Set<String> = []
+        let taken = sources.filter {
+            !names.insert(FileOperation.comparable(lastComponent(of: $0))).inserted
+        }
+        guard taken.isEmpty else {
+            return OperationPlan(
+                items: [], lane: nil,
+                failures: taken.map { FileOperationError(reason: .exists, path: $0, errno: EEXIST) }
+            )
+        }
+        let lane: VolumeIdentity
+        do {
+            lane = try volumeOf(folder)
+        } catch {
+            return OperationPlan(items: [], lane: nil, failures: [failure(error)])
+        }
+        var failures: [FileOperationError] = []
+        for source in sources {
+            if isCancelled() { throw CancellationError() }
+            do throws(FileOperationError) {
+                if try inspect(source) == nil {
+                    failures.append(
+                        FileOperationError(reason: .sourceGone, path: source, errno: ENOENT))
+                }
+            } catch {
+                failures.append(error)
+            }
+        }
+        guard failures.isEmpty else {
+            return OperationPlan(items: [], lane: nil, failures: failures)
+        }
+        return OperationPlan(
+            items: [
+                Item(
+                    source: folder, destination: nil, size: nil, crossesVolumes: false,
+                    conflict: nil)
+            ], lane: lane, failures: [])
+    }
+
     /// Plans a copy, or a move, of `sources` into `folder`. Every copy waits in the lane of
     /// `folder`'s volume; a move only when an item crosses volumes, judged by the volume of the
     /// item's parent folder, read once per folder.
+    ///
+    /// An item conflicts with what is at its destination, or, when nothing is, with an earlier
+    /// item of the same name, from another folder, which will be by then: the same question,
+    /// with that item as the one there (0148-list-tree.md). Only names spelled alike clash
+    /// this way; two that differ only by case, on a volume that doesn't tell case apart, still
+    /// fail the later one as `exists` when it runs.
     private static func transfer(
         _ sources: [String], into folder: String, isMove: Bool,
         volumeOf: (String) throws(ListingError) -> VolumeIdentity,
@@ -209,6 +271,8 @@ public struct OperationPlan: Equatable, Sendable {
         var parentVolumes: [String: Result<VolumeIdentity, ListingError>] = [:]
         var items: [Item] = []
         var failures: [FileOperationError] = []
+        // The earlier items' sources, by their destinations as spelled.
+        var earlier: [String: String] = [:]
         for source in sources {
             if isCancelled() { throw CancellationError() }
             var crosses = true
@@ -238,7 +302,18 @@ public struct OperationPlan: Equatable, Sendable {
             let destination = FileOperation.path(of: source, in: folder)
             var conflict: Conflict?
             do throws(FileOperationError) {
-                if let existing = try inspect(destination) {
+                var existing = try inspect(destination)
+                if existing == nil,
+                    let other = earlier[FileOperation.comparable(destination, foldsCase: false)]
+                {
+                    guard let item = try inspect(other) else {
+                        throw FileOperationError(reason: .sourceGone, path: other, errno: ENOENT)
+                    }
+                    existing = ConflictRequest.Item(
+                        path: destination, isFolder: item.isFolder, bytes: item.bytes,
+                        modified: item.modified)
+                }
+                if let existing {
                     guard let item = try inspect(source) else {
                         throw FileOperationError(reason: .sourceGone, path: source, errno: ENOENT)
                     }
@@ -248,6 +323,9 @@ public struct OperationPlan: Equatable, Sendable {
                 failures.append(error)
                 continue
             }
+            // The first item of a name is the one there for each later one.
+            let spelled = FileOperation.comparable(destination, foldsCase: false)
+            if earlier[spelled] == nil { earlier[spelled] = source }
             items.append(
                 Item(
                     source: source, destination: destination, size: size,
@@ -261,8 +339,8 @@ public struct OperationPlan: Equatable, Sendable {
     /// step's item is at its source, its destination is free and the folder it goes in is
     /// there, as the steps before it leave them, and, with `identify`, that an item the record
     /// has an identity for is still that item, not another put at its path since; if any isn't,
-    /// it plans no items and each such path is a failure, so nothing is changed. A copy made
-    /// again only reads its source, so its identity isn't checked. A move whose two folders are
+    /// it plans no items and each such path is a failure, so nothing is changed. A copy or an
+    /// archive made again only reads its sources, so their identities aren't checked. A move whose two folders are
     /// on different volumes is copied, as is a copy made again, so each is pre-scanned and the
     /// undo waits in the lane of the first such destination's volume. A put back is a rename,
     /// so one whose Trash is on another volume than its folder fails (`crossVolume`), and
@@ -357,7 +435,7 @@ public struct OperationPlan: Equatable, Sendable {
         // The steps' paths by comparable path, so a missing folder that is one of them is
         // named as its step names it.
         var stepPaths: [String: [String]] = [:]
-        for path in steps.flatMap({ [$0.source, $0.destination].compactMap { $0 } }) {
+        for path in steps.flatMap({ $0.sources + [$0.destination].compactMap { $0 } }) {
             stepPaths[FileOperation.comparable(path), default: []].append(path)
         }
         var failures: [FileOperationError] = []
@@ -392,9 +470,8 @@ public struct OperationPlan: Equatable, Sendable {
         }
         for step in steps {
             if isCancelled() { throw CancellationError() }
-            let source = step.source
             do throws(FileOperationError) {
-                if let source {
+                for source in step.sources {
                     if let taken = left(at: source) {
                         if !taken { try gone(source) }
                     } else if try inspect(source) == nil {
@@ -418,8 +495,7 @@ public struct OperationPlan: Equatable, Sendable {
                 if let destination = step.destination {
                     // A rename that changes only case, on a volume that doesn't tell case
                     // apart, finds the item itself at its destination.
-                    var isItself = false
-                    if let source { isItself = isSamePlace(source, destination) }
+                    let isItself = step.sources.contains { isSamePlace($0, destination) }
                     if !isItself, try isTaken(destination) {
                         failures.append(
                             FileOperationError(reason: .exists, path: destination, errno: EEXIST))
@@ -430,7 +506,9 @@ public struct OperationPlan: Equatable, Sendable {
             } catch {
                 failures.append(error)
             }
-            if let source, !step.readsSource { leave(source, isTaken: false) }
+            if !step.readsSource {
+                for source in step.sources { leave(source, isTaken: false) }
+            }
             if let destination = step.destination { leave(destination, isTaken: true) }
         }
         guard failures.isEmpty else {
@@ -469,6 +547,14 @@ public struct OperationPlan: Equatable, Sendable {
                     continue
                 }
                 copied = source
+            case .make(let path, .compress):
+                do throws(ListingError) {
+                    let destination = try volume(of: path)
+                    if lane == nil { lane = destination }
+                } catch {
+                    failures.append(failure(error))
+                    continue
+                }
             case .putBack(let url, let to):
                 do throws(ListingError) {
                     if try volume(of: url.path) != volume(of: to) {
@@ -492,7 +578,7 @@ public struct OperationPlan: Equatable, Sendable {
                     continue
                 }
             }
-            guard let source = step.source ?? step.destination else {
+            guard let source = step.sources.first ?? step.destination else {
                 preconditionFailure("\(step) has neither a source nor a destination")
             }
             items.append(

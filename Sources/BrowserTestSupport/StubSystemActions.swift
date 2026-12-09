@@ -8,7 +8,8 @@ import os
 /// System actions that record what they were asked and open nothing.
 @MainActor
 public final class StubSystemActions: SystemActions {
-    public private(set) var openedFiles: [URL] = []
+    /// The files of each `openFiles` call, in the order given.
+    public private(set) var openedFileLists: [[URL]] = []
     public private(set) var openedURLs: [URL] = []
     public private(set) var copiedTexts: [String] = []
     public private(set) var revealed: [[URL]] = []
@@ -58,7 +59,10 @@ public final class StubSystemActions: SystemActions {
         }
     }
 
-    public func openFile(_ url: URL) { openedFiles.append(url) }
+    /// Every file opened, across the calls.
+    public var openedFiles: [URL] { openedFileLists.flatMap(\.self) }
+
+    public func openFiles(_ urls: [URL]) { openedFileLists.append(urls) }
     public func openURL(_ url: URL) { openedURLs.append(url) }
     public func copyToPasteboard(_ text: String) { copiedTexts.append(text) }
     public func revealInFinder(_ urls: [URL]) { revealed.append(urls) }

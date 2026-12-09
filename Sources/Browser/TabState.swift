@@ -1,28 +1,41 @@
 import Base
 
 /// A tab as plain values: its layout, with ratios, focus, focus history and zoom, and for each
-/// leaf the pane's location, view mode, Back and Forward history, selection by name and sort. The
-/// only `Codable` form of a tab; `Pane` itself isn't. It also keeps each pane's column widths, in
-/// list mode too, so they come back when the pane shows columns again
-/// (0098-column-widths-per-window.md). It leaves out the rows, the filter, hidden files, the
-/// scroll offset and the selection history, and, in column mode, every column but the focused
-/// one's folder, which is the pane's location.
+/// leaf the pane's location, view mode, Back and Forward history, selection by name and sort,
+/// and its list's expanded folders, with the selection in each in list mode; a pane in column
+/// mode keeps the folders its list comes back with (0148-list-tree.md). The only `Codable` form of
+/// a tab; `Pane` itself isn't. It also keeps each pane's column widths, in list mode too, so they
+/// come back when the pane shows columns again (0098-column-widths-per-window.md). It leaves out
+/// the rows, the filter, hidden files, the scroll offset and the selection history, and, in
+/// column mode, every column but the focused one's folder, which is the pane's location.
 public struct TabState: Codable, Equatable, Sendable {
     public struct PaneState: Equatable, Sendable {
         public let location: Location
         public let viewMode: ViewMode
         public let history: History
-        /// The selected entries' names. A name no longer in the folder is dropped on restore.
+        /// The selected entries' names in the folder's own rows. A name no longer in the folder
+        /// is dropped on restore.
         public let selection: Set<ExactName>
+        /// The entry under the cursor, in `cursorFolder`'s rows.
         public let cursor: ExactName?
         public let sortColumn: SortColumn
         public let sortAscending: Bool
         public let columnWidths: ColumnWidths
+        /// The folders expanded in the list, by path, those kept below a collapsed one among
+        /// them; in column mode, those the list comes back with (0148-list-tree.md). A restore
+        /// expands each as its parent's rows list it, in column mode at the switch to the list.
+        public let expanded: Set<Location>
+        /// The selected entries' names in expanded folders' rows, by folder; no folder with
+        /// nothing selected.
+        public let nestedSelection: [Location: Set<ExactName>]
+        /// The expanded folder whose rows hold `cursor`; nil for the folder's own rows.
+        public let cursorFolder: Location?
 
         public init(
             location: Location, viewMode: ViewMode, history: History,
             selection: Set<ExactName>, cursor: ExactName?, sortColumn: SortColumn,
-            sortAscending: Bool, columnWidths: ColumnWidths
+            sortAscending: Bool, columnWidths: ColumnWidths, expanded: Set<Location> = [],
+            nestedSelection: [Location: Set<ExactName>] = [:], cursorFolder: Location? = nil
         ) {
             self.location = location
             self.viewMode = viewMode
@@ -32,6 +45,18 @@ public struct TabState: Codable, Equatable, Sendable {
             self.sortColumn = sortColumn
             self.sortAscending = sortAscending
             self.columnWidths = columnWidths
+            self.expanded = expanded
+            self.nestedSelection = nestedSelection
+            self.cursorFolder = cursorFolder
+        }
+
+        /// The same pane with `history` and `columnWidths` in place of its own.
+        func with(history: History, columnWidths: ColumnWidths) -> PaneState {
+            PaneState(
+                location: location, viewMode: viewMode, history: history, selection: selection,
+                cursor: cursor, sortColumn: sortColumn, sortAscending: sortAscending,
+                columnWidths: columnWidths, expanded: expanded, nestedSelection: nestedSelection,
+                cursorFolder: cursorFolder)
         }
     }
 
@@ -55,14 +80,7 @@ public struct TabState: Codable, Equatable, Sendable {
             panes: Dictionary(
                 uniqueKeysWithValues: panes.map { id, pane in
                     let widths = other.panes[id]?.columnWidths ?? pane.columnWidths
-                    return (
-                        id,
-                        PaneState(
-                            location: pane.location, viewMode: pane.viewMode,
-                            history: pane.history, selection: pane.selection, cursor: pane.cursor,
-                            sortColumn: pane.sortColumn, sortAscending: pane.sortAscending,
-                            columnWidths: widths)
-                    )
+                    return (id, pane.with(history: pane.history, columnWidths: widths))
                 }))
     }
 
@@ -71,11 +89,7 @@ public struct TabState: Codable, Equatable, Sendable {
         TabState(
             layout: layout,
             panes: panes.mapValues { pane in
-                PaneState(
-                    location: pane.location, viewMode: pane.viewMode,
-                    history: transform(pane.history), selection: pane.selection,
-                    cursor: pane.cursor, sortColumn: pane.sortColumn,
-                    sortAscending: pane.sortAscending, columnWidths: pane.columnWidths)
+                pane.with(history: transform(pane.history), columnWidths: pane.columnWidths)
             })
     }
 
@@ -103,6 +117,17 @@ public struct TabState: Codable, Equatable, Sendable {
         /// Left out when no width was set, so a pane whose widths were never set stores what a
         /// file without widths holds.
         let columnWidths: StoredColumnWidths?
+        /// The expanded folders' paths, sorted by UTF-8 bytes; left out when none is.
+        let expanded: [String]?
+        /// Sorted by path the same way; left out when nothing is selected in one.
+        let nestedSelection: [StoredFolderSelection]?
+        let cursorFolder: String?
+    }
+
+    private struct StoredFolderSelection: Codable {
+        let path: String
+        /// Sorted by UTF-8 bytes.
+        let selection: [String]
     }
 
     private struct StoredColumnWidths: Codable {
@@ -121,17 +146,58 @@ public struct TabState: Codable, Equatable, Sendable {
         let path: String?
         let server: String?
         let selected: String?
+        let cursorFolder: String?
+        /// Sorted by UTF-8 bytes; left out when no folder is expanded.
+        let expanded: [String]?
 
         init(_ entry: History.Entry) {
             (path, server) = TabState.stored(entry.location)
             selected = entry.selected?.name
+            cursorFolder = entry.cursorFolder?.folderPath
+            expanded = TabState.stored(entry.expanded)
         }
 
         func entry(codingPath: [any CodingKey]) throws -> History.Entry {
             History.Entry(
                 location: try TabState.location(path: path, server: server, codingPath: codingPath),
-                selected: selected.map(ExactName.init))
+                selected: selected.map(ExactName.init),
+                cursorFolder: try TabState.folder(cursorFolder, codingPath: codingPath),
+                expanded: try TabState.folders(expanded, codingPath: codingPath))
         }
+    }
+
+    /// `folders`' paths, sorted by UTF-8 bytes, so the same folders always encode the same way;
+    /// nil for none. An expanded folder is a folder, never a server.
+    private static func stored(_ folders: Set<Location>) -> [String]? {
+        folders.isEmpty ? nil : sortedByBytes(folders.map(\.folderPath))
+    }
+
+    /// The folder stored as `path`, which must be absolute, as `location(path:server:)` reads;
+    /// nil for none.
+    private static func folder(_ path: String?, codingPath: [any CodingKey]) throws -> Location? {
+        try path.map { try location(path: $0, server: nil, codingPath: codingPath) }
+    }
+
+    /// The folders stored as `paths`, as `folder(_:codingPath:)` reads each. A folder stored
+    /// twice throws.
+    private static func folders(_ paths: [String]?, codingPath: [any CodingKey]) throws
+        -> Set<Location>
+    {
+        var folders: Set<Location> = []
+        for path in paths ?? [] {
+            guard
+                folders.insert(try location(path: path, server: nil, codingPath: codingPath))
+                    .inserted
+            else {
+                throw DecodingError.dataCorrupted(
+                    .init(codingPath: codingPath, debugDescription: "\(path) is stored twice"))
+            }
+        }
+        return folders
+    }
+
+    private static func sortedByBytes(_ strings: [String]) -> [String] {
+        strings.sorted { $0.utf8.lexicographicallyPrecedes($1.utf8) }
     }
 
     /// `location` as stored: a folder's path, or a server's host as it is written.
@@ -179,9 +245,7 @@ public struct TabState: Codable, Equatable, Sendable {
                 id: id, path: path, server: server, viewMode: pane.viewMode,
                 back: pane.history.backEntries.map(StoredEntry.init),
                 forward: pane.history.forwardEntries.map(StoredEntry.init),
-                selection: pane.selection.map(\.name).sorted {
-                    $0.utf8.lexicographicallyPrecedes($1.utf8)
-                },
+                selection: Self.sortedByBytes(pane.selection.map(\.name)),
                 cursor: pane.cursor?.name, sortColumn: pane.sortColumn,
                 sortAscending: pane.sortAscending,
                 columnWidths: pane.columnWidths.isEmpty
@@ -191,7 +255,16 @@ public struct TabState: Codable, Equatable, Sendable {
                             let (path, server) = Self.stored($0.location)
                             return StoredFolderWidth(path: path, server: server, width: $0.width)
                         },
-                        preview: pane.columnWidths.preview))
+                        preview: pane.columnWidths.preview),
+                expanded: Self.stored(pane.expanded),
+                nestedSelection: pane.nestedSelection.isEmpty
+                    ? nil
+                    : pane.nestedSelection.map {
+                        StoredFolderSelection(
+                            path: $0.key.folderPath,
+                            selection: Self.sortedByBytes($0.value.map(\.name)))
+                    }.sorted { $0.path.utf8.lexicographicallyPrecedes($1.path.utf8) },
+                cursorFolder: pane.cursorFolder?.folderPath)
         }
         try container.encode(stored, forKey: .panes)
     }
@@ -240,13 +313,31 @@ public struct TabState: Codable, Equatable, Sendable {
                     forward: try pane.forward.map { try $0.entry(codingPath: codingPath) })
                 let location = try Self.location(
                     path: pane.path, server: pane.server, codingPath: codingPath)
+                var nested: [Location: Set<ExactName>] = [:]
+                for stored in pane.nestedSelection ?? [] {
+                    let folder = try Self.location(
+                        path: stored.path, server: nil, codingPath: codingPath)
+                    guard
+                        nested.updateValue(
+                            Set(stored.selection.map(ExactName.init)), forKey: folder)
+                            == nil
+                    else {
+                        throw DecodingError.dataCorrupted(
+                            .init(
+                                codingPath: codingPath,
+                                debugDescription: "pane \(pane.id) stores \(stored.path) twice"))
+                    }
+                }
                 return (
                     pane.id,
                     PaneState(
                         location: location, viewMode: pane.viewMode, history: history,
                         selection: Set(pane.selection.map(ExactName.init)),
                         cursor: pane.cursor.map(ExactName.init), sortColumn: pane.sortColumn,
-                        sortAscending: pane.sortAscending, columnWidths: columnWidths)
+                        sortAscending: pane.sortAscending, columnWidths: columnWidths,
+                        expanded: try Self.folders(pane.expanded, codingPath: codingPath),
+                        nestedSelection: nested,
+                        cursorFolder: try Self.folder(pane.cursorFolder, codingPath: codingPath))
                 )
             })
     }

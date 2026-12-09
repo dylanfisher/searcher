@@ -64,7 +64,7 @@ private func window(settings: Settings, actions: StubSystemActions = StubSystemA
     #expect(abs(firstRow().maxY - (underBanner.maxY + shown.height)) <= 0.5)
     #expect(firstRow().maxY <= toolbarBottom + 0.5)
     if #available(macOS 26, *) {
-        #expect(pane.topCover == content.bounds.height - toolbarBottom)
+        #expect(pane.topCover == content.bounds.height - toolbarBottom + PaneTitleView.height)
     }
 }
 

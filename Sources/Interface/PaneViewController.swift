@@ -3,14 +3,14 @@ import Base
 import Browser
 import os
 
-/// One pane: its list, with an explanation over it with a way to grant access when the system
-/// refused to list the folder, or a line saying why another folder couldn't be listed, a badge in
-/// its bottom-right corner with the pane's spinner and slow or offline note while it has one, and a
-/// filter field over it after Cmd-F. The window's status bar shows the focused pane's path
-/// (`showPath(in:)`). Keys and double-clicks in the list run the app's commands on this pane, and a
-/// folder monitor keeps the rows in step with the folder. In column view the columns take the
-/// list's place, each column with its own monitor, and keys run the commands on the focused
-/// column's pane (0041-column-model.md).
+/// One pane: a row at its top with its title (`titleView`); its list, with an explanation over it
+/// with a way to grant access when the system refused to list the folder, or a line saying why
+/// another folder couldn't be listed; a badge in its bottom-right corner with the pane's spinner
+/// and slow or offline note while it has one; and a filter field over it after Cmd-F. The
+/// window's status bar shows the focused pane's path (`showPath(in:)`). Keys and double-clicks in
+/// the list run the app's commands on this pane, and a folder monitor keeps the rows in step with
+/// the folder. In column view the columns take the list's place, each column with its own
+/// monitor, and keys run the commands on the focused column's pane (0041-column-model.md).
 ///
 /// The list stays in place in every state, so the table keeps keyboard focus while a folder
 /// loads: hiding a first responder would hand focus to the next key view.
@@ -19,6 +19,12 @@ public final class PaneViewController: NSViewController {
     public let pane: Pane
     let listingViewController: ListingViewController
     let columnViewController: ColumnViewController
+    /// The row at the pane's top with its title location's icon and name, over the top of the
+    /// list or the columns; the window emphasizes the focused pane's
+    /// (docs/decisions/0149-pane-titles.md).
+    let titleView = PaneTitleView()
+    /// The type icons the title shows, the list's own cache.
+    private let iconCache: TypeIconCache
     /// The spinner and note in the status badge. In column view they show the focused column's
     /// state, as the path shows its folder.
     let status: PaneStatusView
@@ -40,13 +46,15 @@ public final class PaneViewController: NSViewController {
     /// The filter bar's height: `FilterBarView.height` while it shows, else 0.
     private var filterBarHeight: NSLayoutConstraint?
     /// Starts the list and the columns at the pane's top, under the window's toolbar and tab
-    /// strip, while the filter bar is hidden, and under the filter bar while it shows.
+    /// strip and the title row, while the filter bar is hidden, and under the filter bar while it
+    /// shows.
     private var listToTop: NSLayoutConstraint?
     private var listUnderFilter: NSLayoutConstraint?
     /// Centers the access and error messages in the room below the bars over the list.
     private var messageCenters: [NSLayoutConstraint] = []
-    /// How much of the list's top the window's bars cover, as last given to the list and the
-    /// columns (docs/decisions/0133-flat-translucent-bars.md).
+    /// How much of the list's top the window's bars and the title row cover, as last given to the
+    /// list and the columns (docs/decisions/0133-flat-translucent-bars.md,
+    /// docs/decisions/0149-pane-titles.md).
     private(set) var topCover: CGFloat = 0
     /// The filter whose result VoiceOver last heard, so a patch or reload under the same filter
     /// isn't announced again.
@@ -54,7 +62,8 @@ public final class PaneViewController: NSViewController {
     /// The view mode shown.
     private var shownViewMode: ViewMode?
     /// The pane keys acted on, and its folder, when the views last updated: a new one starts a
-    /// new type-select query and shows its own filter.
+    /// new type-select query and shows its own filter. An expanded folder's pane counts as its
+    /// list's, whose rows type-select walks and whose filter it has (0148-list-tree.md).
     private weak var shownCommandPane: Pane?
     private var shownCommandLocation: Location?
 
@@ -99,6 +108,9 @@ public final class PaneViewController: NSViewController {
         /// The runs of the user's commands; nil where there are none, and those commands are
         /// off then.
         let commandRuns: CommandRuns?
+        /// Where the Quick Actions are found and how they run; nil where there are none, and the
+        /// row menu has no Quick Actions submenu then.
+        let quickActions: QuickActions?
         /// Runs after each command, so the window shows what it changed.
         let didRunCommand: @MainActor () -> Void
     }
@@ -224,6 +236,10 @@ public final class PaneViewController: NSViewController {
     /// Counts monitor starts, so a monitor that finishes starting after a newer one was asked for
     /// is stopped instead of kept.
     private var monitorRequest = 0
+    #if DEBUG
+        /// The expanded folders' panes looked at to start their monitors. Debug builds only.
+        private(set) var branchesLookedAt = 0
+    #endif
     private let logger = Logger(category: .pane)
     /// The Go to folder sheet while it is up.
     private var goToFolderSheet: GoToFolderSheet?
@@ -243,6 +259,7 @@ public final class PaneViewController: NSViewController {
         self.pane = pane
         self.monitorsFolders = monitorsFolders
         self.status = status
+        self.iconCache = iconCache
         (statusBadge, statusBadgeContent) = Self.makeStatusBadge()
         accessDeniedView = AccessDeniedView(systemActions: pane.systemActions)
         listingViewController = ListingViewController(
@@ -301,21 +318,23 @@ public final class PaneViewController: NSViewController {
         let columns = columnViewController.view
         // Constraints rather than autoresizing: the container starts at zero size, where a list
         // frame 24 points shorter than it can't be set, and autoresizing would keep the error.
-        for view in [filterBar, list, columns, statusBadge] {
+        for view in [filterBar, list, columns, titleView, statusBadge] {
             view.translatesAutoresizingMaskIntoConstraints = false
             container.addSubview(view)
         }
         status.translatesAutoresizingMaskIntoConstraints = false
         statusBadgeContent.addSubview(status)
-        // A drag over the badge goes on to the list or the column under it.
-        statusBadgeContent.takeDrags(like: listingViewController.tableView)
-        statusBadgeContent.listClip = { [weak self] location in
-            guard let self else { return nil }
-            if pane.viewMode == .list {
-                return (listingViewController.view as? NSScrollView)?.contentView
-                    as? ListingClipView
+        // A drag over the badge or the title row goes on to the list or the column under it.
+        for content in [statusBadgeContent, titleView.content] {
+            content.takeDrags(like: listingViewController.tableView)
+            content.listClip = { [weak self] location in
+                guard let self else { return nil }
+                if pane.viewMode == .list {
+                    return (listingViewController.view as? NSScrollView)?.contentView
+                        as? ListingClipView
+                }
+                return columnViewController.listClip(under: location)
             }
-            return columnViewController.listClip(under: location)
         }
         addChild(listingViewController)
         addChild(columnViewController)
@@ -337,7 +356,11 @@ public final class PaneViewController: NSViewController {
         NSLayoutConstraint.activate(
             [
                 // Below the window's toolbar and tab strip, which the rows scroll under.
-                filterBar.topAnchor.constraint(equalTo: container.safeAreaLayoutGuide.topAnchor),
+                titleView.topAnchor.constraint(equalTo: container.safeAreaLayoutGuide.topAnchor),
+                titleView.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+                titleView.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+                titleView.heightAnchor.constraint(equalToConstant: PaneTitleView.height),
+                filterBar.topAnchor.constraint(equalTo: titleView.bottomAnchor),
                 filterBar.leadingAnchor.constraint(equalTo: container.leadingAnchor),
                 filterBar.trailingAnchor.constraint(equalTo: container.trailingAnchor),
                 filterBarHeight,
@@ -381,11 +404,12 @@ public final class PaneViewController: NSViewController {
 
     /// Gives the list and the columns the part of the pane's top that the window's toolbar and
     /// tab strip cover, read from the pane's safe area, which changes as the toolbar or the
-    /// strip shows or hides. A pane below another in a split, and the list under the filter
-    /// bar, start below the bars and get 0.
+    /// strip shows or hides, and the title row under them. A pane below another in a split
+    /// starts below the bars and gets the title row's height; the list under the filter bar,
+    /// which sits under the title row, gets 0.
     public override func viewDidLayout() {
         super.viewDidLayout()
-        let cover = filterBar.isHidden ? container.safeAreaInsets.top : 0
+        let cover = filterBar.isHidden ? container.safeAreaInsets.top + PaneTitleView.height : 0
         guard cover != topCover else { return }
         topCover = cover
         listingViewController.topCover = cover
@@ -443,11 +467,19 @@ public final class PaneViewController: NSViewController {
         table.commandTitle = { [weak self] id in self?.title(of: id) }
         table.selectTyped = { [weak self] query in self?.selectTyped(query) ?? false }
         table.openWith = { [weak self] in self?.openWithTarget() }
+        table.quickActions = { [weak self] in self?.quickActionsTarget() }
     }
 
     /// Open With acts on the pane commands act on.
     private func openWithTarget() -> OpenWithMenu.Target? {
         windowLink?.openWith.map { OpenWithMenu.Target(openWith: $0, pane: pane.commandPane) }
+    }
+
+    /// Quick Actions run on the selection of the pane commands act on, in its context.
+    private func quickActionsTarget() -> QuickActionsMenu.Target? {
+        windowLink?.quickActions.map {
+            QuickActionsMenu.Target(quickActions: $0, context: context())
+        }
     }
 
     /// Runs command `id`, its file operations tagged with the window's workspace, so the
@@ -606,10 +638,12 @@ public final class PaneViewController: NSViewController {
                 accessDeniedView.folderName = pane.location.name
             }
             shownTitleLocation = titleLocation
+            titleView.show(titleLocation, iconCache: iconCache)
             onTitleChange?()
         }
         startMonitorIfNeeded()
-        let commandPane = pane.commandPane
+        startBranchMonitorsIfNeeded()
+        let commandPane = pane.commandPane.listPane
         if shownCommandPane !== commandPane || shownCommandLocation != commandPane.location {
             shownCommandPane = commandPane
             shownCommandLocation = commandPane.location
@@ -673,7 +707,7 @@ public final class PaneViewController: NSViewController {
     /// started, so keys typed faster than the rows land are announced once. In column mode, the
     /// focused column's rows and filter.
     private func announceFilterResult() {
-        let pane = pane.commandPane
+        let pane = pane.commandPane.listPane
         guard case .loaded(let listing) = pane.state, listing.filter == pane.filter,
             listing.filter != announcedFilter
         else { return }
@@ -730,9 +764,9 @@ public final class PaneViewController: NSViewController {
     }
 
     /// The spinner and note for the pane's state, or in column mode the focused column's: the
-    /// path names that column's folder.
+    /// path names that column's folder. An expanded folder's loads show in its rows, not here.
     private func showStatus() {
-        let shown = pane.commandPane
+        let shown = pane.commandPane.listPane
         status.show(
             shown.state, location: shown.location, volumeName: shown.volumeName,
             connecting: shown.connectingShare.flatMap { $0.isShown ? $0.name : nil })
@@ -752,7 +786,7 @@ public final class PaneViewController: NSViewController {
     /// waits for the next update that brings one. The window's bar shows it in the same pass,
     /// from `onStatusChange`.
     private func showPath() {
-        let shown = pane.commandPane
+        let shown = pane.commandPane.listPane
         if case .loading = shown.state { return }
         guard let rootVolumeName = shown.rootVolumeName else { return }
         // The pane follows the focused column's folder, and its ancestors start at a share's
@@ -797,6 +831,24 @@ public final class PaneViewController: NSViewController {
             guard let self, let pane else { return false }
             return request == self.monitorRequest && pane.location == location
                 && pane.viewMode == .list
+        }
+    }
+
+    /// Starts a monitor for each expanded folder's pane when it opens and again when its volume
+    /// mounts again, as the list's own, so a file made in an expanded folder shows in its rows.
+    /// A branch's folder never changes, and a branch that closes stops the monitor handed to
+    /// it, as a column does (0148-list-tree.md). It looks only at the folders the tree hands
+    /// out (`ListTree.takePanesToWatch()`), a step per folder opened or mounted again.
+    private func startBranchMonitorsIfNeeded() {
+        guard let tree = pane.listTree else { return }
+        for branch in tree.takePanesToWatch() {
+            #if DEBUG
+                branchesLookedAt += 1
+            #endif
+            let generation = branch.monitorGeneration
+            startMonitor(for: branch) { [weak branch] in
+                branch?.monitorGeneration == generation
+            }
         }
     }
 

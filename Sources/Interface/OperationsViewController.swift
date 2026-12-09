@@ -162,7 +162,8 @@ final class OperationsViewController: NSViewController {
 
     /// Shows the runs of user commands the window lists, every one of them: a row leaves when
     /// its run does. The panel asks to be shown for a run still going `attentionDelay` after it
-    /// first saw it, as for a file operation, and for one that failed, once for each.
+    /// first saw it, as for a file operation, and for one that failed, once for each. A run
+    /// the user stopped from the panel asks for nothing.
     func show(commandRuns runs: [CommandRuns.Run]) {
         _ = view
         let wasEmpty = isEmpty
@@ -172,6 +173,8 @@ final class OperationsViewController: NSViewController {
             if CommandRunRowView.isFailed(run.phase) {
                 commandWaits.removeValue(forKey: run.id)?.cancel()
                 if commandsFailed.insert(run.id).inserted { onNeedsAttention?() }
+            } else if run.phase == .stopped {
+                commandWaits.removeValue(forKey: run.id)?.cancel()
             } else if !commandsAsked.contains(run.id), commandWaits[run.id] == nil {
                 commandWaits[run.id] = commandWait(for: run.id)
             }

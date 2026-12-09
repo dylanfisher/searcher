@@ -425,9 +425,9 @@ private func firstRowIsBelow(_ top: CGFloat, in controller: PaneViewController) 
 
     if #available(macOS 26, *) {
         #expect(inWindow(controller.view).maxY == content.bounds.maxY)
-        #expect(controller.topCover == bar)
+        #expect(controller.topCover == bar + PaneTitleView.height)
         let scrollView = try #require(controller.listingViewController.view as? NSScrollView)
-        #expect(scrollView.contentInsets.top == bar)
+        #expect(scrollView.contentInsets.top == bar + PaneTitleView.height)
         #expect(inWindow(scrollView).maxY == content.bounds.maxY)
     }
     #expect(try firstRowIsBelow(window.contentLayoutRect.maxY, in: controller))
@@ -446,7 +446,7 @@ private func firstRowIsBelow(_ top: CGFloat, in controller: PaneViewController) 
     let hidden = try barHeight(of: window)
     #expect(hidden < shown)
     if #available(macOS 26, *) {
-        #expect(controller.topCover == hidden)
+        #expect(controller.topCover == hidden + PaneTitleView.height)
     }
     #expect(try firstRowIsBelow(window.contentLayoutRect.maxY, in: controller))
 }
@@ -470,7 +470,9 @@ private func firstRowIsBelow(_ top: CGFloat, in controller: PaneViewController) 
     #expect(stripFrame.maxY <= window.contentLayoutRect.maxY + 0.5)
     if #available(macOS 26, *) {
         #expect(inWindow(controller.view).maxY == content.bounds.maxY)
-        #expect(controller.topCover == (try barHeight(of: window)) + TabStripView.height)
+        #expect(
+            controller.topCover
+                == (try barHeight(of: window)) + TabStripView.height + PaneTitleView.height)
     }
     #expect(try firstRowIsBelow(stripFrame.minY, in: controller))
 
@@ -480,13 +482,13 @@ private func firstRowIsBelow(_ top: CGFloat, in controller: PaneViewController) 
     #expect(strip.isHidden)
     let only = fixture.controller.paneViewController
     if #available(macOS 26, *) {
-        #expect(only.topCover == (try barHeight(of: window)))
+        #expect(only.topCover == (try barHeight(of: window)) + PaneTitleView.height)
     }
     #expect(try firstRowIsBelow(window.contentLayoutRect.maxY, in: only))
 }
 
-/// In a split down, only the top pane runs under the toolbar; the pane below starts its rows at
-/// its own top.
+/// In a split down, only the top pane runs under the toolbar; the pane below starts its rows
+/// below its own title row (docs/decisions/0149-pane-titles.md).
 @MainActor @Test func onlyThePaneUnderTheToolbarIsCovered() async throws {
     let fixture = try await Fixture()
     let top = fixture.tab.layout.focused
@@ -499,11 +501,11 @@ private func firstRowIsBelow(_ top: CGFloat, in controller: PaneViewController) 
     let upper = try #require(fixture.controller.paneViewController(for: top))
     let lower = try #require(fixture.controller.paneViewController(for: bottom))
 
-    #expect(lower.topCover == 0)
+    #expect(lower.topCover == PaneTitleView.height)
     let scrollView = try #require(lower.listingViewController.view as? NSScrollView)
-    #expect(scrollView.contentInsets.top == 0)
+    #expect(scrollView.contentInsets.top == PaneTitleView.height)
     if #available(macOS 26, *) {
-        #expect(upper.topCover == (try barHeight(of: fixture.window)))
+        #expect(upper.topCover == (try barHeight(of: fixture.window)) + PaneTitleView.height)
     }
     #expect(try firstRowIsBelow(fixture.window.contentLayoutRect.maxY, in: upper))
 }
@@ -531,14 +533,15 @@ private func firstRowIsBelow(_ top: CGFloat, in controller: PaneViewController) 
     let document = try #require(preview.scrollView.documentView)
     #expect(inWindow(document).maxY <= top + 0.5)
     if #available(macOS 26, *) {
-        #expect(controller.topCover == (try barHeight(of: fixture.window)))
+        #expect(
+            controller.topCover == (try barHeight(of: fixture.window)) + PaneTitleView.height)
         let scrollView = try #require(columns.view as? NSScrollView)
         #expect(scrollView.contentInsets.top == 0)
     }
 }
 
-/// The filter bar sits below the toolbar, and the list under it starts there, uncovered; closing
-/// it runs the list under the toolbar again.
+/// The filter bar sits below the toolbar and the pane's title row, and the list under it starts
+/// there, uncovered; closing it runs the list under the toolbar again.
 @MainActor @Test func theFilterBarSitsBelowTheToolbarWithTheListUnderIt() async throws {
     let fixture = try await Fixture()
     let controller = fixture.controller.paneViewController
@@ -550,7 +553,7 @@ private func firstRowIsBelow(_ top: CGFloat, in controller: PaneViewController) 
 
     let filter = inWindow(controller.filterBar)
     #expect(!controller.filterBar.isHidden)
-    #expect(filter.maxY == window.contentLayoutRect.maxY)
+    #expect(filter.maxY == window.contentLayoutRect.maxY - PaneTitleView.height)
     #expect(inWindow(controller.listingViewController.view).maxY == filter.minY)
     #expect(controller.topCover == 0)
     #expect(try firstRowIsBelow(filter.minY, in: controller))

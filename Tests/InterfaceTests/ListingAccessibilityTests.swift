@@ -134,9 +134,7 @@ private var modified: String {
 
     #expect(try fixture.rowLabel(0) == "Movie.mov, \(kind), 4 MB, \(modified), Not downloaded")
     let list = fixture.controller.listingViewController
-    let cell = try #require(
-        list.tableView(fixture.table, viewFor: fixture.table.tableColumns[0], row: 0)
-            as? NSTableCellView)
+    let cell = try list.cell(row: 0, column: fixture.table.tableColumns[0])
     let badge = try #require(
         cell.subviews.first { $0.identifier == ListingViewController.notDownloadedBadgeIdentifier })
     #expect(!badge.isHidden)

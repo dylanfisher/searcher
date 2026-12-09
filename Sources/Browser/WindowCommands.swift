@@ -106,7 +106,7 @@ public enum WindowCommands: CommandSet {
                     guard let folder = context.folder else {
                         preconditionFailure("Open in New Tab ran with no folder")
                     }
-                    context.workspace.add(Tab(pane: context.tab.focusedPane.newPane(at: folder)))
+                    openInNewTabs([folder], in: context)
                 }),
             CommandBinding(closeTab) { context in
                 context.didClosePane(context.workspace.close(context.tab.id))
@@ -114,6 +114,17 @@ public enum WindowCommands: CommandSet {
             CommandBinding(nextTab, isEnabled: hasOtherTabs) { select(1, in: $0) },
             CommandBinding(previousTab, isEnabled: hasOtherTabs) { select(-1, in: $0) },
         ]
+    }
+
+    /// Adds a tab at each of `folders`, in order, each right after the one before, all made from
+    /// the pane focused in the selected tab before the first is added. The last one added ends up
+    /// selected. Open in New Tab adds one; Open on several items adds one per selected folder.
+    @MainActor
+    static func openInNewTabs(_ folders: [Location], in context: CommandContext) {
+        let source = context.tab.focusedPane
+        for folder in folders {
+            context.workspace.add(Tab(pane: source.newPane(at: folder)))
+        }
     }
 
     @MainActor

@@ -1,7 +1,8 @@
 # 0062. File copier: a new name only, nothing partial left, progress every 100 ms
 
 - **Date:** 2026-10-22
-- **Status:** accepted
+- **Status:** accepted; amended by [0150](0150-copying-read-only-folders.md) (read-only and
+  locked folders, and the removal of a stopped copy)
 
 ## Context
 
@@ -26,8 +27,16 @@ macOS 26.6 against the boot volume and an HFS+ disk image:
 - **New names only.** `copy` throws `exists` if the destination is there before it starts. The
   operation queue decides what to do about a name that's taken.
 - **One item per call, nothing partial.** On a failure or a cancel, the copier removes what it
-  wrote at the destination with `removefile(3)`. Items finished by earlier calls stay. If the
-  removal fails, its error is the one thrown, since it says what is left on disk.
+  wrote at the destination with `Trasher.deleteMadeItem`, which opens read-only folders and
+  unlocks locked items inside the copy first. Items finished by earlier calls stay. If the
+  removal fails, its error is the one thrown, since it says what is left on disk. (Amended
+  2026-12-07, CP.1: it removed with `removefile(3)`, which failed on a finished read-only folder
+  holding anything and on a locked item, and left the copy.)
+- **Read-only and locked folders.** `copyfile` gives a new folder its source's mode and flags
+  before it fills it, and again once it is full. The callback opens each new folder that is
+  locked or lacks owner write or search when `copyfile` makes it, so its entries go in, and the
+  folder ends as its source is. (Amended 2026-12-07, CP.1, 0150: a read-only folder holding
+  anything failed the copy with `permissionDenied`.)
 - **Every error stops the copy.** The callback returns `COPYFILE_QUIT` on `COPYFILE_ERR` and keeps
   the first error, mapped by `FileOperationError(errno:path:)`. The path is the entry that failed:
   its destination for no space and exists; its source for denied access unless the source is
@@ -59,8 +68,9 @@ macOS 26.6 against the boot volume and an HFS+ disk image:
 
 ## Consequences
 
-A cancelled tree copy costs a recursive delete of what it wrote. A partial tree with a locked file
-in it can't be removed (`removefile` gets `EPERM`), so that cancel throws `permissionDenied` with
-the path and leaves the copy. Copying into a name that something else creates between the check
+A cancelled tree copy costs a recursive delete of what it wrote, which opens read-only folders
+and unlocks locked items first. (Amended 2026-12-07, CP.1: a partial tree with a locked file in
+it couldn't be removed, so that cancel threw `permissionDenied` and left the copy.) Copying into
+a name that something else creates between the check
 and the copy can put the item inside that folder. Each entry costs an `lstat` of its source and a
 `setattrlist` on its copy.

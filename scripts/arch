@@ -53,6 +53,18 @@ log_rules=(
   'public-path-log|\\\((?:[^()\n]|\([^()\n]*\))*?(?:[pP]ath|[uU][rR][lL]|[fF]older|absoluteString)(?:[^()\n]|\([^()\n]*\))*?,\s*privacy:\s*\.public\s*\)'
 )
 
+# The list reads each row's pane, entry and path through ListingViewController.item(atRow:), so
+# rows can come from more than one pane. A path built from the list's own pane in its files skips
+# that. A line ending in `// arch: not a list row` is about a row of the pane's selection, not one
+# of the list's, and may.
+row_rules=(
+  'row-path|(?<![\w.])(?:(?:self|list)\.)?pane\.(?:location\.folderChild|childLocation)\((?![^\n]*// arch: not a list row)'
+)
+row_files='Sources/Interface/ListingViewController.swift
+  Sources/Interface/ListingViewController+Drop.swift
+  Sources/Interface/ListingViewController+Thumbnails.swift
+  Sources/Interface/QuickLookController.swift Sources/Interface/RenameFieldController.swift'
+
 # hits <pattern> <path...>: each match in the Swift files at or under <path...>,
 # comment lines left out, as file:line:text. A path that doesn't exist fails
 # the script: a renamed folder would otherwise pass unchecked.
@@ -81,7 +93,7 @@ hits() {
 
 failed=0
 
-for rule in "${ui_rules[@]}" "${fs_rules[@]}" "${log_rules[@]}"; do
+for rule in "${ui_rules[@]}" "${fs_rules[@]}" "${log_rules[@]}" "${row_rules[@]}"; do
   name=${rule%%|*}
   fixture="scripts/arch-fixtures/$name.swift"
   if [ ! -f "$fixture" ]; then
@@ -94,7 +106,8 @@ for rule in "${ui_rules[@]}" "${fs_rules[@]}" "${log_rules[@]}"; do
 done
 for fixture in scripts/arch-fixtures/*.swift; do
   name=$(basename "$fixture" .swift)
-  if ! printf '%s\n' "${ui_rules[@]}" "${fs_rules[@]}" "${log_rules[@]}" | grep -q "^$name|"; then
+  if ! printf '%s\n' "${ui_rules[@]}" "${fs_rules[@]}" "${log_rules[@]}" "${row_rules[@]}" \
+    | grep -q "^$name|"; then
     printf '%s breaks no rule of scripts/arch\n' "$fixture" >&2
     failed=1
   fi
@@ -118,7 +131,10 @@ check 'UI framework imported below the interface tier' 'Sources/Base Sources/Bro
 check 'file-system call in Interface or the app' 'Sources/Interface Sources/Searcher' \
   "${fs_rules[@]}"
 check 'path logged as public' 'Sources' "${log_rules[@]}"
+check 'row path built from the pane, not ListingViewController.item(atRow:)' "$row_files" \
+  "${row_rules[@]}"
 
 [ "$failed" -eq 0 ] || exit 1
 echo "every rule catches its fixture; no UI imports in Base or Browser;" \
-  "no file-system calls in Interface or Searcher; no path logged as public"
+  "no file-system calls in Interface or Searcher; no path logged as public;" \
+  "no list row read past ListingViewController.item(atRow:)"

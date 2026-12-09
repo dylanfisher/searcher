@@ -1,7 +1,7 @@
 # 0114. A connected server is a place: one sidebar row, its shares as its rows
 
 - **Date:** 2026-10-26
-- **Status:** proposed
+- **Status:** proposed; amended by [0152](0152-share-icon-by-type.md) (a share row's icon)
 - **Amends:** [0108](0108-sidebar-locations.md): "A share is listed by its mount point";
   [0026](0026-path-bar.md): "Which volume", for folders on a share;
   [0103](0103-column-trail-from-the-root.md): the trail's first column, for folders on a share.
@@ -62,7 +62,7 @@ hand before the step that builds it.
   |---|---|---|
   | `ListingService.load` | Builds the listing from the app's `MountTable` (below), asking no share: one `.directory` entry per share, named by its mount point's last component as 0108 names a share ("main 1" for a second mount). No volume slot, stall timer or cache; hands `full`, or `notConnected` with no share mounted. | 7c |
   | `Pane` | No folder monitor, size walk, recent listing or cache. Lists again each time the `MountTable` reports a read that changed (below). | 7c |
-  | List and column rows | CoreTypes' `GenericSharepoint` icon (read as `CoreTypesIcons` reads sidebar glyphs), Kind "Volume", `--` for Size and Date Modified *(unverified)*. Entries carry the Unix epoch as their date, which no view shows, so a date sort keeps name order. | 7c |
+  | List and column rows | CoreTypes' `GenericSharepoint` icon (read as `CoreTypesIcons` reads sidebar glyphs), Kind "Volume", `--` for Size and Date Modified *(unverified)*. Entries carry the Unix epoch as their date, which no view shows, so a date sort keeps name order. (Amended 2026-12-08, SI.1, 0152: the icon is the `public.file-sharepoint` type's, from `NSWorkspace`; macOS 27.2 ships no `GenericSharepoint.icns`.) | 7c |
   | New Folder, Paste, Move Items Here, Get Info / Open in Terminal / Add to Sidebar of the pane's folder, Copy and Move to Other Pane into it | Off (`isFolder`), as Finder has no folder to put an item in. In column view 0111's rule stands: with a share selected alone and its column shown, New Folder and Paste act in the share. | 7b2 |
   | Move to Trash, Cut, Duplicate, Rename of a selected share | Off (`isFolder` of the pane's location), as Finder can't trash or rename a share *(unverified)*. Open, Open in Other Pane, Quick Look, Get Info and Copy act on the mount point as on any folder. | 7b2 |
   | Context menu of a share row | Adds `Eject “music”`, which ejects that share as the sidebar does. | 7c |

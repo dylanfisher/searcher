@@ -26,7 +26,8 @@ private struct Fixture {
     let clock = ManualClock()
     let log = Log()
 
-    init() {
+    /// A panel whose command run rows send to `commandRuns`, or to none.
+    init(commandRuns: CommandRuns? = nil) {
         let log = log
         let clock = clock
         controller = OperationsViewController(
@@ -34,6 +35,8 @@ private struct Fixture {
                 pause: { log.calls.append(.pause($0)) },
                 resume: { log.calls.append(.resume($0)) },
                 cancel: { log.calls.append(.cancel($0)) }),
+            commandControl: commandRuns.map(OperationsViewController.CommandControl.sending(to:))
+                ?? .none,
             clock: clock)
         controller.onNeedsAttention = { log.attention += 1 }
         controller.view.layoutSubtreeIfNeeded()
@@ -713,6 +716,67 @@ private let exited = CommandRuns.Phase.failed(
     #expect(row.titleLabel.stringValue == "“Pull” exited with status 1")
     #expect(row.detailLabel.stringValue == "fatal: no remote")
     #expect(row.stopButton.accessibilityLabel() == "Clear")
+}
+
+/// A stopped run whose work may go on, as a Quick Action's, says so and keeps its row until
+/// it is cleared (docs/decisions/0147-quick-actions.md).
+@MainActor @Test func aStoppedRunWhoseWorkMayOutliveItSaysTheWorkMayStillFinish() throws {
+    let fixture = Fixture()
+
+    fixture.controller.show(commandRuns: [commandRun(1, .stopped)])
+
+    let row = try #require(fixture.controller.commandRow(for: CommandRuns.ID(value: 1)))
+    #expect(row.titleLabel.stringValue == "Stopped waiting for “Pull”")
+    #expect(row.detailLabel.stringValue == "It may still finish.")
+    #expect(row.detailLabel.stringValue == CommandRunRowView.mayStillFinish)
+    #expect(row.bar.isHidden)
+    #expect(row.stopButton.isEnabled)
+    #expect(row.stopButton.accessibilityLabel() == "Clear")
+    #expect(fixture.log.attention == 0)
+}
+
+/// A run stopped within `attentionDelay` doesn't bring the panel up: the user stopped it from
+/// the panel, and its row stays (docs/decisions/0147-quick-actions.md).
+@MainActor @Test func aCommandRunStoppedBeforeTheDelayNeverAsks() async throws {
+    let fixture = Fixture()
+    fixture.controller.show(commandRuns: [commandRun(1, .running)])
+    await settle { fixture.clock.waitingSleeps == 1 }
+
+    fixture.controller.show(commandRuns: [commandRun(1, .stopped)])
+
+    await settle { fixture.clock.waitingSleeps == 0 }
+    fixture.clock.advance(by: OperationsViewController.attentionDelay)
+    #expect(fixture.log.attention == 0)
+}
+
+/// The arguments of a run that ends `stopped` or `failed`, and whether the test stops it.
+private let endedRuns: [(arguments: [String], stops: Bool)] = [
+    (["/bin/sleep", "600"], true), (["/usr/bin/false"], false),
+]
+
+/// Clear on a stopped or failed run's row takes the run out of the app's runs, through the
+/// panel's real route to them.
+@MainActor @Test(arguments: endedRuns)
+func clearOnAnEndedRunsRowClearsTheRun(arguments: [String], stops: Bool) async throws {
+    let folder = try TemporaryFolder("OperationsViewControllerTests")
+    let runs = CommandRuns(searchPath: .fixed(""), clock: ManualClock())
+    let fixture = Fixture(commandRuns: runs)
+    let id = runs.start(
+        title: "Run", arguments: arguments, in: folder.url.path, workspace: nil,
+        outlivesStop: true)
+    if stops {
+        await settle { runs.process(of: id) != nil }
+        runs.stop(id)
+    }
+    if let task = runs.task(of: id) { _ = await bounded(task) }
+    let phase = try #require(runs.runs.first?.phase)
+    #expect(stops ? phase == .stopped : CommandRunRowView.isFailed(phase))
+    fixture.controller.show(commandRuns: runs.runs)
+    let row = try #require(fixture.controller.commandRow(for: id))
+
+    row.stopButton.performClick(nil)
+
+    #expect(runs.runs.isEmpty)
 }
 
 /// A run that brought the panel up by running long asks again when it fails, so the failure

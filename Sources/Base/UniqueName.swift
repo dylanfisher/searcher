@@ -44,6 +44,16 @@ public enum UniqueName {
         return try firstFree(base, "", pathExtension, from: 2, isTaken: isTaken)
     }
 
+    /// Finder's Compress: an archive of the one item named `names` is named after the whole
+    /// name, "report.pdf.zip"; one of several items is "Archive.zip". A taken name gets " 2",
+    /// " 3" and on before ".zip", the first free (docs/decisions/0146-compress.md).
+    public static func archive<Failure: Error>(
+        of names: [String], isTaken: (String) throws(Failure) -> Bool
+    ) throws(Failure) -> String {
+        let base = names.count == 1 ? names[0] : "Archive"
+        return try firstFree(base, "", "zip", unnumberedFirst: true, isTaken: isTaken)
+    }
+
     /// Finder's New Folder: "untitled folder", then "untitled folder 2" and on.
     public static func newFolder<Failure: Error>(
         isTaken: (String) throws(Failure) -> Bool
