@@ -490,7 +490,8 @@ to the list after relaunch.
   so they are the same rows. Otherwise, a selection changed since or rows lost to a patch or a
   load, the rows are found by name, work per selected row, as before. Finding them off the main
   thread in the remap doesn't help: the report that reads them comes first. With Select All
-  over W2 and 20 folders expanded, the name lookups took about 680 ms of each sort change.
+  over W2 and 20 folders expanded, the name lookups were most of each sort change's 680 ms
+  stall.
 - **Monitors for the folders the tree hands out.** The tree keeps the panes that want a folder
   monitor, each branch's as it opens and again when its `monitorGeneration` moves, and
   `PaneViewController` takes only those at each change (`ListTree.takePanesToWatch()`). It
