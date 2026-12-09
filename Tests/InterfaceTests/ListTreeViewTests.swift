@@ -219,8 +219,8 @@ private let docsOpen: [TreeView.Row] = [
     }
 #endif
 
-/// ← on an expanded folder takes its rows away; on a row inside it, it collapses that folder
-/// and selects its row, as Finder's does.
+/// ← on an expanded folder takes its rows away; on a row inside it, it selects the folder's
+/// row and a second ← collapses it, as Finder's does.
 @MainActor @Test func leftArrowCollapsesTheSelectedFolder() async throws {
     let view = try await TreeView()
     defer { view.stop() }
@@ -235,8 +235,10 @@ private let docsOpen: [TreeView.Row] = [
     await settle { view.rows.count == 6 }
     selectAlone("inner.txt", in: try view.docs)
     view.table.run(ColumnCommands.toParent.id)
-    #expect(view.rows.map(\.name) == ["a.txt", "docs", "other.txt"])
+    #expect(view.rows.count == 6)
     #expect(view.table.selectedRowIndexes == [1])
+    view.table.run(ColumnCommands.toParent.id)
+    #expect(view.rows.map(\.name) == ["a.txt", "docs", "other.txt"])
 }
 
 /// A click on a folder's triangle expands it and a second collapses it, and the selection

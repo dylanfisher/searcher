@@ -546,24 +546,27 @@ private func treeSelection(_ fixture: PaneFixture) -> (names: [String: [String]]
     #expect(tree(pane).branch(named: "other", in: pane) == nil)
 }
 
-/// ← on a file inside an expanded folder collapses that folder and selects its row, as
-/// Finder's does.
-@MainActor @Test func collapsingOnARowInsideAFolderCollapsesTheFolderAndSelectsIt() async {
+/// ← on a file inside an expanded folder selects that folder's row and collapses nothing; ←
+/// again, on the folder's row, collapses it, as Finder's does.
+@MainActor @Test func leftOnARowInsideAFolderSelectsTheFolderThenCollapsesIt() async {
     let fixture = await expandedPane()
     let pane = fixture.pane
     selectAlone("x.txt", in: branchPane("docs", in: pane, of: pane))
 
     pane.collapseSelectedFolders()
 
-    #expect(tree(pane).count == 4)
-    #expect(tree(pane).branch(named: "docs", in: pane) == nil)
+    #expect(tree(pane).count == 7)
     #expect(selected(pane) == ["docs"])
+    #expect(tree(pane).selectedRows == [1])
     #expect(tree(pane).cursorRow == 1)
+    pane.collapseSelectedFolders()
+    #expect(tree(pane).count == 4)
+    #expect(selected(pane) == ["docs"])
 }
 
-/// ← on a row two levels down collapses the inner folder alone; ← again, on that folder's
-/// collapsed row, collapses the folder holding it.
-@MainActor @Test func eachCollapseOnANestedRowCollapsesOneLevel() async {
+/// ← on a row two levels down selects the inner folder's row; the next ← collapses it, the
+/// next selects the outer folder's row and the last collapses that.
+@MainActor @Test func leftWalksANestedRowUpALevelAtATime() async {
     let fixture = await expandedPane()
     let pane = fixture.pane
     let docs = branchPane("docs", in: pane, of: pane)
@@ -572,12 +575,17 @@ private func treeSelection(_ fixture: PaneFixture) -> (names: [String: [String]]
     selectAlone("deep.txt", in: branchPane("sub", in: docs, of: pane))
 
     pane.collapseSelectedFolders()
-
+    #expect(tree(pane).count == 8)
+    #expect(selected(docs) == ["sub"])
+    pane.collapseSelectedFolders()
     #expect(tree(pane).count == 7)
     #expect(selected(docs) == ["sub"])
     pane.collapseSelectedFolders()
-    #expect(tree(pane).count == 4)
+    #expect(tree(pane).count == 7)
     #expect(selected(pane) == ["docs"])
+    #expect(docs.selection.isEmpty)
+    pane.collapseSelectedFolders()
+    #expect(tree(pane).count == 4)
 }
 
 /// A click's flat rows go to their own folders' panes: rows of one folder are that folder's

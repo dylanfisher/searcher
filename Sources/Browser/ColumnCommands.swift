@@ -1,7 +1,7 @@
 /// → and ←. In column view: → into the column of the selected folder, ← to the column on the
 /// left, adding the parent folder's column past the first. In list view, as Finder's: → expands
-/// the selected folders and ← collapses them, or the folder holding a selected row that isn't
-/// one (0148-list-tree.md).
+/// the selected folders and ← collapses them, or on a row inside a folder selects the folder's
+/// row (0148-list-tree.md).
 public enum ColumnCommands: CommandSet {
     public static let intoFolder = Command(
         id: CommandID("column.intoFolder"), title: "Into Selected Folder",
