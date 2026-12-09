@@ -864,7 +864,9 @@ public final class ListTree {
     /// The flat rows selected in every pane, for the list to highlight. Each pane's selected rows
     /// map a run at a time, a run ending at each expanded folder's row, so Select All costs a
     /// step per run and nothing per row. A pane whose rows changed since the tree mapped them,
-    /// a queue hop ago, finds its selected rows by name in the rows the tree shows.
+    /// a queue hop ago, shows the rows it had selected in the rows the tree shows when its
+    /// selection hasn't changed since and selects as many rows in its new rows, as after a
+    /// sort; otherwise it finds its selected rows by name in them, work per selected row.
     public var selectedRows: IndexSet {
         var flat = IndexSet()
         for branch in selecting.values {
@@ -873,7 +875,15 @@ public final class ListTree {
                 let listing = pane.state.listing
             else { continue }
             var rows = pane.selection.rows(in: listing)
-            if branch.mappedVersion != pane.stateVersion {
+            if branch.mappedVersion == pane.stateVersion {
+                branch.mappedSelection = (branch.mappedVersion, pane.selectionVersion, rows)
+            } else if let kept = branch.mappedSelection, kept.mappedVersion == branch.mappedVersion,
+                kept.selectionVersion == pane.selectionVersion, kept.rows.count == rows.count
+            {
+                // A sort of 100,000 rows under Select All found each by name twice per report,
+                // about 300 ms each on the main thread (TV.11).
+                rows = kept.rows
+            } else {
                 var found = IndexSet()
                 for row in rows where row < listing.count {
                     countWork(1)

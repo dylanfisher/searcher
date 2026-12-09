@@ -491,6 +491,38 @@ private func treeSelection(_ fixture: PaneFixture) -> (names: [String: [String]]
 
         #expect(tree(pane).mainWork - treeWork < 100)
     }
+
+    /// B8: a sort with every row selected and a folder expanded. The list pane reports its
+    /// sorted rows a queue hop before the tree maps them, and the view and the status bar read
+    /// the selected rows at that report; with the selection unchanged, those are the rows it
+    /// had in the rows the tree shows, found with no work per row (TV.11).
+    @MainActor @Test func aSortUnderSelectAllFindsTheShownRowsWithNoWorkPerRow() async {
+        let fixture = PaneFixture(
+            at: "/w",
+            folders: ["/w": [folder("b1")] + wideEntries(4_000, prefix: "p"), "/w/b1": []])
+        let pane = fixture.pane
+        await settle { pane.state.isLoaded }
+        pane.expand("b1")
+        await settle { tree(pane).listing(of: branchPane("b1", in: pane, of: pane)) != nil }
+        var readWhileUnmapped = 0
+        var rowsRead: [IndexSet] = []
+        pane.onChange = {
+            let rows = tree(pane).selectedRows
+            if tree(pane).listing(of: pane)?.column != pane.state.listing?.column {
+                readWhileUnmapped += 1
+                rowsRead.append(rows)
+            }
+        }
+        pane.commandPane.selectAll()
+        let treeWork = tree(pane).mainWork
+
+        pane.setSort(.size, ascending: false)
+        await settle { tree(pane).listing(of: pane)?.column == .size }
+
+        #expect(readWhileUnmapped > 0)
+        #expect(rowsRead.allSatisfy { $0 == IndexSet(integersIn: 0..<4_001) })
+        #expect(tree(pane).mainWork - treeWork < 100)
+    }
 #endif
 
 // MARK: - The list's view

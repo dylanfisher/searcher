@@ -1,3 +1,5 @@
+import Foundation
+
 /// One level of a `ListTree`: a folder's pane and the rows the tree shows of it, with the
 /// folders expanded under them. The tree's root is the list pane itself; every other branch is
 /// an expanded folder row, whose pane, made by `Pane(branchAt:of:)`, lists, patches, sorts and is
@@ -37,6 +39,9 @@ public final class TreeBranch {
     private(set) var listing: Listing?
     /// `pane.stateVersion` when `listing` was taken.
     private(set) var mappedVersion: Int
+    /// The pane's selected rows in `listing`, read while `listing` was the pane's own: at
+    /// `mappedVersion` and the pane's `selectionVersion` then (`ListTree.selectedRows`).
+    var mappedSelection: (mappedVersion: Int, selectionVersion: Int, rows: IndexSet)?
     /// The expanded folders in `listing`, in row order.
     private(set) var children: [TreeBranch] = []
     /// `totals[i]` is the rows the first `i` children show beneath their folder rows, so a flat
