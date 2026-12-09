@@ -31,6 +31,9 @@ public final class ListTree {
     private var expanded: [Location: [String: Location]] = [:]
     /// Goes up each time the rows the tree shows change, so a view can tell when to reload.
     public private(set) var version = 0
+    /// The expanded folders' panes that want a folder monitor, not yet handed out by
+    /// `takePanesToWatch()`.
+    private var panesToWatch: [Pane] = []
     /// The branches whose panes may hold part of the selection, by pane. Each pane keeps its
     /// own `Selection` of its own rows; the tree only says which of them count, so a pane
     /// left out has nothing selected.
@@ -300,6 +303,7 @@ public final class ListTree {
             self.branchDidChange(branch)
         }
         branches[ObjectIdentifier(pane)] = branch
+        panesToWatch.append(pane)
         if restored != nil {
             selecting[ObjectIdentifier(pane)] = branch
             if pane.selection.cursor != nil { cursorBranch = branch }
@@ -452,8 +456,21 @@ public final class ListTree {
     /// reports the change.
     private func branchDidChange(_ branch: TreeBranch) {
         guard branches[ObjectIdentifier(branch.pane)] === branch else { return }
+        if branch.pane.monitorGeneration != branch.watchedGeneration {
+            branch.watchedGeneration = branch.pane.monitorGeneration
+            panesToWatch.append(branch.pane)
+        }
         remapIfStale(branch)
         owner.reportChange()
+    }
+
+    /// The panes of the expanded folders opened, or whose volume mounted again (their
+    /// `monitorGeneration` moved), since the last call and still open: each wants a folder
+    /// monitor. The view asks at each of the list's changes, and Expand All brings a change per
+    /// folder, so this costs a step per pane handed out, never one per expanded folder.
+    public func takePanesToWatch() -> [Pane] {
+        defer { panesToWatch = [] }
+        return panesToWatch.filter { branches[ObjectIdentifier($0)]?.pane === $0 }
     }
 
     private func remapIfStale(_ branch: TreeBranch) {
@@ -880,8 +897,8 @@ public final class ListTree {
             } else if let kept = branch.mappedSelection, kept.mappedVersion == branch.mappedVersion,
                 kept.selectionVersion == pane.selectionVersion, kept.rows.count == rows.count
             {
-                // A sort of 100,000 rows under Select All found each by name twice per report,
-                // about 300 ms each on the main thread (TV.11).
+                // A sort keeps the entries and the selection's names, so their rows in the rows
+                // shown are the ones kept; finding 100,000 of them by name takes about 300 ms.
                 rows = kept.rows
             } else {
                 var found = IndexSet()

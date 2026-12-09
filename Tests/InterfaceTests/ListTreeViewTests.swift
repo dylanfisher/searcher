@@ -15,7 +15,8 @@ import Testing
 /// A window at a temporary folder holding `paths`, a folder's ending in a slash, its list pane
 /// focused, its list and its folders watched, its service keeping recent listings as the app's
 /// does. By default: `a.txt`, `docs` with `inner.txt`,
-/// `sub` holding `deep.txt` and `zeta.txt`, and `other.txt`.
+/// `sub` holding `deep.txt` and `zeta.txt`, and `other.txt`. Without `monitorsFolders`, no
+/// folder is watched.
 @MainActor
 private struct TreeView {
     let folder: TemporaryFolder
@@ -27,7 +28,7 @@ private struct TreeView {
         _ paths: [String] = [
             "a.txt", "docs/", "docs/inner.txt", "docs/sub/", "docs/sub/deep.txt",
             "docs/zeta.txt", "other.txt",
-        ]
+        ], monitorsFolders: Bool = true
     ) async throws {
         folder = try TemporaryFolder("ListTreeViewTests")
         for path in paths {
@@ -55,7 +56,7 @@ private struct TreeView {
             takePaneController: { _, pane in
                 let controller = PaneViewController(
                     pane: pane, iconCache: .shared, formatter: .init(),
-                    tableView: ListingTableView(), monitorsFolders: true)
+                    tableView: ListingTableView(), monitorsFolders: monitorsFolders)
                 made.append(controller)
                 return controller
             })
@@ -65,7 +66,7 @@ private struct TreeView {
         list.tableView.registry = try AppCommands.registry()
         // No real event is being handled: no modifier is held unless a test says so.
         list.currentModifierFlags = { [] }
-        await settle { pane.state.isLoaded && pane.monitor != nil }
+        await settle { pane.state.isLoaded && (pane.monitor != nil || !monitorsFolders) }
     }
 
     var list: ListingViewController { paneController.listingViewController }
@@ -197,6 +198,26 @@ private let docsOpen: [TreeView.Row] = [
     await settle { view.rows.contains(.init(name: "new.txt", depth: 1)) }
     #expect(try view.row("new.txt") == view.row("inner.txt") + 1)
 }
+
+#if DEBUG
+    /// Each expanded folder's pane is looked at once to start its monitor, not at each of the
+    /// list's changes: Expand All brings a change per folder, and a pass over every expanded
+    /// folder at each one kept 801 folders on W3 from listing in 90 s.
+    @MainActor @Test func expandingThreeHundredFoldersLooksAtEachOnceForItsMonitor() async throws {
+        let names = (0..<300).map { String(format: "f%03d", $0) }
+        let view = try await TreeView(names.map { $0 + "/" }, monitorsFolders: false)
+        let lookedAt = view.paneController.branchesLookedAt
+
+        for name in names { view.pane.expand(name) }
+
+        await settle {
+            let tree = view.pane.listTree
+            return tree?.branchPanes.count == names.count
+                && tree?.branchPanes.allSatisfy { tree?.listing(of: $0) != nil } == true
+        }
+        #expect(view.paneController.branchesLookedAt - lookedAt == names.count)
+    }
+#endif
 
 /// ← on an expanded folder takes its rows away; on a row inside it, nothing collapses, as in
 /// Finder.

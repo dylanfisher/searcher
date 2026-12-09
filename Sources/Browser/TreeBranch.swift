@@ -42,6 +42,9 @@ public final class TreeBranch {
     /// The pane's selected rows in `listing`, read while `listing` was the pane's own: at
     /// `mappedVersion` and the pane's `selectionVersion` then (`ListTree.selectedRows`).
     var mappedSelection: (mappedVersion: Int, selectionVersion: Int, rows: IndexSet)?
+    /// The pane's `monitorGeneration` when the tree last handed it out to be watched
+    /// (`ListTree.takePanesToWatch()`).
+    var watchedGeneration: Int
     /// The expanded folders in `listing`, in row order.
     private(set) var children: [TreeBranch] = []
     /// `totals[i]` is the rows the first `i` children show beneath their folder rows, so a flat
@@ -70,6 +73,7 @@ public final class TreeBranch {
         depth = parent.map { $0.depth + 1 } ?? 0
         listing = pane.state.listing
         mappedVersion = pane.stateVersion
+        watchedGeneration = pane.monitorGeneration
     }
 
     /// Takes `newName` for a rename about to run, announced while the parent pane's rows were
