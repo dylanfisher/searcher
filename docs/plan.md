@@ -1016,7 +1016,21 @@ stream per folder, and a cap would differ from Finder; TV.7 measures it first.
 - **How:** load the branches of one Expand All in batches, or on reused threads.
 - **Test:** the `tree-expand-all` scenario's longest stall.
 - **Budget:** B10.
-- **Depends on:** TV.7's open part, for a number to compare.
+- **Depends on:** TV.11, for a run that finishes.
+- **Runs:** alone (bench step)
+
+#### TV.11 — A sort change with a tree meets B8, and Expand All's bench finishes
+- **Found:** 2026-12-08, first unlocked run of TV.7's scenarios, over screen sharing (a 60 Hz
+  virtual display; `main` misses B2 and B6 there too, so only these two results are the
+  tree's own).
+- **Sort:** `tree`'s sort change takes 728 ms median and 752 ms p95 against B8's 150 ms, with a
+  main-thread stall near 680 ms each time. Without a tree the same change takes 39 ms.
+- **Expand All:** `tree-expand-all` fails with "the expanded folders did not all list in 90 s":
+  801 folders expanded on W3, 511 folder watches. The model alone lists them in about 1 s.
+- **How:** profile both with `sample` first. Fix the cause, not the bench's wait.
+- **Test:** a test that fails without each fix; both scenarios rerun.
+- **Budget:** B8, B10.
+- **Depends on:** TV.7.
 - **Runs:** alone (bench step)
 
 #### TV.9 — One watch for the whole tree
